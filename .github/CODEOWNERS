@@ -1,0 +1,5 @@
+# Every change to build scripts, workflows and signing config needs the maintainer's review
+*                        @SRGlive
+/.github/                @SRGlive
+/.signpath/              @SRGlive
+/src/build.sh            @SRGlive

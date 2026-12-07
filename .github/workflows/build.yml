@@ -1,0 +1,40 @@
+name: build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Version consistency
+        run: python tools/check_version.py
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          cd src
+          MMQ_TOOL_PREFIX= ./build.sh
+      - name: Audit (repository + exe)
+        run: python tools/audit.py --repo . --exe src/MiniMapQuest.exe
+      - name: Package
+        run: python tools/package_release.py src/MiniMapQuest.exe dist
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MiniMapQuest-unsigned-${{ github.sha }}
+          path: dist/*
+          if-no-files-found: error
+  build-linux-crosscheck:
+    # second toolchain (Linux cross compiler) as a compile sanity check only; never used for releases
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y g++-mingw-w64-x86-64-win32
+      - run: cd src && ./build.sh

@@ -1,0 +1,110 @@
+
+// ================================================================ v0.6.6 window placement + Multiplayer button
+// The map window is a borderless popup that MMQ positions itself (g_X, g_Y). Until 0.6.5 the saved position was used as is, so after a monitor
+// was removed / re-arranged (virtual monitors, sleep, a different 5K2K / portrait layout) the window could sit outside every monitor with
+// its title strip unreachable. All monitor maths is in physical pixels (the process is Per-Monitor-V2 aware).
+// WinFitCore is pure (a list of work areas in, a rectangle out) so --win-selftest can check it with any monitor layout.
+static std::vector<RECT> WinWorkAreas() {
+    std::vector<RECT> v;
+    EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR hm, HDC, LPRECT, LPARAM lp) -> BOOL { MONITORINFO mi = {sizeof mi}; if (GetMonitorInfoW(hm, &mi)) ((std::vector<RECT>*)lp)->push_back(mi.rcWork); return TRUE; }, (LPARAM)&v);
+    if (v.empty()) { RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0); v.push_back(wa); }
+    return v;
+}
+static RECT WinPrimaryWork() {
+    MONITORINFO mi = {sizeof mi}; if (GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi)) return mi.rcWork;
+    RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0); return wa; }
+static long long WinOverlap(const RECT& a, const RECT& b) { long long w = std::min(a.right, b.right) - (long long)std::max(a.left, b.left), h = std::min(a.bottom, b.bottom) - (long long)std::max(a.top, b.top); return (w > 0 && h > 0) ? w * h : 0; }
+static RECT WinPickWork(const RECT& r, const std::vector<RECT>& ws, const POINT* pref) {   // the monitor the window belongs on
+    if (pref) { for (auto& w : ws) if (pref->x >= w.left && pref->x < w.right && pref->y >= w.top && pref->y < w.bottom) return w; }
+    long long best = 0; const RECT* bw = nullptr; for (auto& w : ws) { long long o = WinOverlap(r, w); if (o > best) { best = o; bw = &w; } }
+    if (bw) return *bw;
+    double cx = (r.left + r.right) / 2.0, cy = (r.top + r.bottom) / 2.0, bd = 1e30; bw = &ws[0];   // no overlap at all: nearest work area
+    for (auto& w : ws) { double dx = cx < w.left ? w.left - cx : cx > w.right ? cx - w.right : 0, dy = cy < w.top ? w.top - cy : cy > w.bottom ? cy - w.bottom : 0; double d = dx * dx + dy * dy; if (d < bd) { bd = d; bw = &w; } }
+    return *bw; }
+// Fit x,y,w,h fully inside one work area (shrinks w / h only when larger than the work area).
+static void WinFitCore(int& x, int& y, int& w, int& h, int minW, int minH, const std::vector<RECT>& ws, const POINT* pref, RECT* waOut = nullptr) {
+    RECT r = {x, y, x + w, y + h}; RECT wa = WinPickWork(r, ws, pref); int aw = wa.right - wa.left, ah = wa.bottom - wa.top;
+    (void)minW; (void)minH; if (w > aw) w = aw; if (h > ah) h = ah;   // larger than the work area: shrink to it
+    x = std::clamp(x, (int)wa.left, (int)(wa.right - w)); y = std::clamp(y, (int)wa.top, (int)(wa.bottom - h)); if (waOut) *waOut = wa; }
+// Can the title strip still be grabbed? (>= 100 px wide and fully tall inside some work area)
+static bool WinHeaderReachable(int x, int y, int w, int headH, const std::vector<RECT>& ws) {
+    RECT hs = {x, y, x + w, y + headH}; for (auto& a : ws) { int iw = std::min(hs.right, a.right) - std::max(hs.left, a.left), ih = std::min(hs.bottom, a.bottom) - std::max(hs.top, a.top); if (iw >= std::min(100, w) && ih >= headH - 2) return true; } return false; }
+
+static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent) {
+    if (!g_hwnd || g_full || g_ig) return false;
+    MapDef* m = FindMap(CurMap()); auto ws = WinWorkAreas(); POINT cp = {0, 0}; GetCursorPos(&cp);
+    if (g_X == -1 && g_Y == -1) { RECT p = WinPrimaryWork(); g_X = p.right - (g_collapsed ? COLLAPSED_W : g_W) - 20; g_Y = p.top + 40; }   // first start: top-right of the primary monitor's work area
+    int W = g_collapsed ? COLLAPSED_W : g_W, H = FrameHeight(m); int x = g_X, y = g_Y, w = W, h = H; RECT wa;
+    WinFitCore(x, y, w, h, g_collapsed ? W : 480, g_collapsed ? H : 260, ws, atCursor ? &cp : nullptr, &wa);
+    if (!g_collapsed) { if (w != W) g_W = w; if (h != H) g_H = h; int H2 = FrameHeight(m); if (H2 != h) { h = H2; y = std::clamp(y, (int)wa.top, std::max((int)wa.top, (int)(wa.bottom - h))); } }
+    bool ch = x != g_X || y != g_Y || w != W || h != H;
+    if (ch) { Log(L"window placement (%ls): %dx%d at %d,%d was outside the monitor work area %ld,%ld-%ld,%ld -> %dx%d at %d,%d", why, W, H, g_X, g_Y, wa.left, wa.top, wa.right, wa.bottom, w, h, x, y);
+        g_X = x; g_Y = y; IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); if (doPresent) Present(); }
+    return ch; }
+// While dragging (WM_MOVING): the title strip can never leave the work area of the monitor the cursor is on (soft limit; the full fit happens on drop).
+static void WinSoftClamp(RECT* r) {
+    POINT cp; GetCursorPos(&cp); auto ws = WinWorkAreas(); RECT wa = WinPickWork(*r, ws, &cp); int w = r->right - r->left, h = r->bottom - r->top;
+    int x = std::clamp((int)r->left, (int)wa.left - (w - 120), (int)wa.right - 120), y = std::clamp((int)r->top, (int)wa.top, std::max((int)wa.top, (int)wa.bottom - 40));
+    r->left = x; r->top = y; r->right = x + w; r->bottom = y + h; }
+static void WinClampMini() {
+    if (!g_miniHwnd) return; int W = g_mW, H = MiniTotalH(); if (g_mX == -1 && g_mY == -1) return;
+    auto ws = WinWorkAreas(); int x = g_mX, y = g_mY, w = W, h = H; WinFitCore(x, y, w, h, W, H, ws, nullptr);   // the HUD keeps its size (w / h are only shrunk on screens smaller than the HUD)
+    if (x != g_mX || y != g_mY) { Log(L"mini HUD placement: %d,%d was outside the monitors -> %d,%d", g_mX, g_mY, x, y); g_mX = x; g_mY = y; IniSet(L"mini", L"x", std::to_wstring(g_mX)); IniSet(L"mini", L"y", std::to_wstring(g_mY)); if (IsWindowVisible(g_miniHwnd)) PresentMini(); } }
+static void WinResetPos() {   // tray > Reset window position
+    if (!g_hwnd) return; if (g_ig) IngameSet(false, L"reset window position"); if (g_full) SetFull(false);
+    if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
+    RECT p = WinPrimaryWork(); MapDef* m = FindMap(CurMap()); int W = g_collapsed ? COLLAPSED_W : g_W, H = FrameHeight(m); int aw = p.right - p.left, ah = p.bottom - p.top;
+    if (!g_collapsed) { if (W > aw) { g_W = std::max(aw, 100); W = g_W; } H = FrameHeight(m); if (H > ah) { g_H = ah; H = FrameHeight(m); } }
+    g_X = p.left + (aw - W) / 2; g_Y = p.top + (ah - H) / 2; if (g_X < p.left) g_X = p.left; if (g_Y < p.top) g_Y = p.top;
+    IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); g_visible = true;
+    Log(L"reset window position: %dx%d at %d,%d (centre of the primary monitor work area %ld,%ld-%ld,%ld)", W, H, g_X, g_Y, p.left, p.top, p.right, p.bottom);
+    WinClampMini(); Present(); ShowWindow(g_hwnd, SW_SHOWNOACTIVATE); ApplyZ(); Notice(L"Window moved to the centre of the primary monitor"); Present(); }
+static void WinOnDisplayChange() {   // monitors added / removed / re-arranged / resolution or scale changed (debounced timer 31)
+    Log(L"display change: %d monitor(s)", (int)WinWorkAreas().size());
+    if (g_full && !g_ig) { bool nf = g_numFull; g_numFull = false; SetFull(false); g_numFull = nf; SetFull(true); }   // re-target the full-screen monitor (SetFull(false) already fits the windowed geometry)
+    else if (!g_ig && !IsIconic(g_hwnd)) WinClampMain(L"display change", false, true);
+    WinClampMini(); }
+static void WinKeepTick() {   // every 4 s: if the title strip became unreachable for any reason, bring the window back
+    if (!g_hwnd || g_full || g_ig || g_moving || g_rsz || IsIconic(g_hwnd) || !g_visible) return;
+    int W = g_collapsed ? COLLAPSED_W : g_W; if (g_X == -1 && g_Y == -1) return;
+    if (!WinHeaderReachable(g_X, g_Y, W, g_collapsed ? 26 : HEAD, WinWorkAreas())) WinClampMain(L"title strip was unreachable", false, true); }
+static std::wstring WinTitleText() { std::wstring t = L"Mini Map Quest " MMQ_VER;   // no room code in the title (it can show in captures)
+    if (g_mp.joined) { int s = g_mp.State(); if (s == 2) { int n = g_mp.Online(); t += L" - room online, " + std::to_wstring(n) + (n == 1 ? L" friend" : L" friends"); } else t += s == 1 ? L" - room connecting" : L" - room offline"; }
+    return t; }
+static void WinUpdateTitle() { static std::wstring last; if (!g_hwnd) return; std::wstring t = WinTitleText(); if (t != last) { last = t; SetWindowTextW(g_hwnd, t.c_str()); } }
+// Multiplayer button: the same menu as Tray > Multiplayer, opened just above the button.
+static void MpButtonMenu() {
+    HMENU s = CreatePopupMenu(); MpBuildMenu(s); RectF br; bool f = false; for (auto& b : Buttons(g_curW, g_curH, FindMap(CurMap()))) if (b.id == B_MPLAY) { br = b.r; f = true; }
+    POINT pt; if (f) { pt = {(LONG)br.X, (LONG)br.Y}; ClientToScreen(g_hwnd, &pt); } else GetCursorPos(&pt);
+    g_menu = 0; g_hover = 0; g_mInMenu = true; SetTimer(g_hwnd, 5, 60, nullptr);   // timer 5: a click outside closes the menu (same as the title menu)
+    int cmd = TrackPopupMenu(s, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, g_hwnd, nullptr); g_mInMenu = false; KillTimer(g_hwnd, 5); DestroyMenu(s);
+    if (cmd) SendMessageW(g_hwnd, WM_COMMAND, cmd, 0); Present(); }
+
+// ---- --win-selftest <outdir>: placement maths with a real multi-monitor layout (and some nasty ones)
+static int WinSelfTest(const std::wstring& dir) {
+    QMkDirs(dir); FILE* f = _wfopen((dir + L"\\win_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& t) { checks++; if (!ok) fails++; if (f) { fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", t.c_str()); fflush(f); } };
+    // a real multi-monitor PC (physical px): 5K2K primary 150% (work 0,0-5120,2088), portrait 1440x2560 at -1440,-201, two 1920x1080 at x=5120
+    std::vector<RECT> L = {{0, 0, 5120, 2088}, {-1440, -201, 0, 2359}, {5120, 1068, 7040, 2148}, {5120, -14, 7040, 1066}};
+    auto fit = [&](int x, int y, int w, int h, const POINT* pref, RECT* wa = nullptr) { WinFitCore(x, y, w, h, 480, 260, L, pref, wa); return std::vector<int>{x, y, w, h}; };
+    auto S = [](std::vector<int> v) { wchar_t b[100]; swprintf(b, 100, L"%dx%d at %d,%d", v[2], v[3], v[0], v[1]); return std::wstring(b); };
+    auto v = fit(2726, -487, 1783, 1109, nullptr); C(v == std::vector<int>{2726, 0, 1783, 1109}, L"the saved 2726,-487 (monitor gone) comes back on the 5K2K, title at the top: " + S(v));
+    v = fit(300, 400, 1783, 1109, nullptr); C(v == std::vector<int>{300, 400, 1783, 1109}, L"a window already inside a monitor is untouched: " + S(v));
+    v = fit(-1000, -500, 1476, 754, nullptr); C(v[0] == -1440 && v[1] == -201 && v[2] == 1440, L"left portrait monitor: width shrinks to 1440, moves to its top-left: " + S(v));
+    v = fit(7000, 3000, 760, 400, nullptr); C(v == std::vector<int>{6280, 1748, 760, 400}, L"far outside bottom-right -> nearest monitor (1920x1080 lower right), fully inside: " + S(v));
+    v = fit(20000, 20000, 760, 400, nullptr); C(v[0] + v[2] <= 7040 && v[1] + v[3] <= 2148 && v[0] >= 5120, L"absurd saved position -> a monitor, fully inside: " + S(v));
+    v = fit(-32000, -32000, 760, 400, nullptr); C(v[0] >= -1440 && v[1] >= -201 && v[0] + v[2] <= 7040, L"minimised-style -32000,-32000 -> on a monitor: " + S(v));
+    v = fit(5000, 100, 1783, 1109, nullptr); C(v[0] >= 5120 || v[0] + v[2] <= 5120, L"straddling two monitors -> fully on the one with the bigger share: " + S(v));
+    POINT c1 = {6000, 500}; v = fit(5000, 100, 1783, 1109, &c1); C(v[0] >= 5120 && v[1] == -14 && v[3] == 1080, L"dropped with the cursor on the upper 1080p: window goes there and shrinks to the 1080 work height: " + S(v));
+    POINT c2 = {-500, 800}; v = fit(100, 100, 1783, 1109, &c2); C(v[0] == -1440 && v[2] == 1440, L"cursor on the portrait monitor -> it lands there: " + S(v));
+    std::vector<RECT> one = {{0, 0, 1920, 1040}}; int x = 2726, y = -487, w = 1783, h = 1109; WinFitCore(x, y, w, h, 480, 260, one, nullptr); C(x == 137 && y == 0 && h == 1040, L"only one 1080p monitor left (others unplugged): window shrinks to the work area and sits on it: " + std::to_wstring(x) + L"," + std::to_wstring(y) + L" " + std::to_wstring(w) + L"x" + std::to_wstring(h));
+    std::vector<RECT> tiny = {{0, 0, 400, 300}}; x = 50; y = 50; w = 760; h = 500; WinFitCore(x, y, w, h, 480, 260, tiny, nullptr); C(x == 0 && y == 0 && w == 400 && h == 300, L"work area smaller than the minimum size: fits the work area anyway");
+    C(!WinHeaderReachable(2726, -487, 1783, 22, L), L"header at y=-487 is NOT reachable (the reported bug)"); C(WinHeaderReachable(2726, 0, 1783, 22, L), L"header at y=0 is reachable");
+    C(!WinHeaderReachable(-3000, 100, 800, 22, L), L"header left of every monitor is not reachable"); C(WinHeaderReachable(-1500, 100, 800, 22, L), L"header mostly on the left monitor is reachable");
+    C(WinHeaderReachable(5000, 100, 1783, 22, L), L"straddling the boundary keeps the header reachable (no forced snap while it can be grabbed)");
+    C(!WinHeaderReachable(100, 2080, 800, 22, L), L"header cut off by the bottom of the work area is not reachable");
+    // live monitors of this PC: every clamp result is inside some work area
+    auto live = WinWorkAreas(); bool allIn = true; int n = 0; for (int tx : {-20000, -3000, 0, 2500, 6000, 20000}) for (int ty : {-20000, -600, 0, 900, 3000, 20000}) { int a = tx, b = ty, cw = 1200, ch = 700; WinFitCore(a, b, cw, ch, 480, 260, live, nullptr); n++; bool in = false; for (auto& wa : live) if (a >= wa.left && b >= wa.top && a + cw <= wa.right && b + ch <= wa.bottom) in = true; if (!in) allIn = false; }
+    wchar_t lb[200]; swprintf(lb, 200, L"this PC: %d monitor work area(s); %d random saved positions all end fully inside one", (int)live.size(), n); C(allIn, lb);
+    { RECT a = {-5000, -900, -4000, -200}; WinSoftClamp(&a); C(a.right - a.left == 1000 && a.bottom - a.top == 700, L"soft clamp keeps the size"); }
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 2 : 0; }

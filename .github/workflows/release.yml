@@ -1,0 +1,88 @@
+name: release
+# Runs only for version tags. Every job runs on GitHub-hosted runners (SignPath verifies this for OSS projects).
+on:
+  push:
+    tags: ['v*']
+permissions:
+  contents: write   # create the GitHub release
+  actions: read     # SignPath reads the workflow run
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          install: mingw-w64-x86_64-gcc
+      - name: Version consistency (tag must match)
+        run: python tools/check_version.py --tag ${{ github.ref_name }}
+      - name: Build
+        shell: msys2 {0}
+        run: |
+          cd src
+          MMQ_TOOL_PREFIX= ./build.sh
+      - name: Audit
+        run: python tools/audit.py --repo . --exe src/MiniMapQuest.exe
+      - name: Stage the file to sign (zip root contains MiniMapQuest.exe)
+        shell: bash
+        run: |
+          mkdir -p to-sign && cp src/MiniMapQuest.exe to-sign/
+      - name: Upload unsigned artifact
+        id: upload-unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: unsigned-exe
+          path: to-sign/*
+          if-no-files-found: error
+
+      # ---- SignPath signing (inactive until configured: set the repository variables/secret listed in docs/RELEASING.md) ----
+      # Prerequisites (see docs/RELEASING.md): SignPath Foundation approved the project, the GitHub trusted build system is linked,
+      # artifact configuration from .signpath/artifact-configuration.xml, signing policy with manual approval.
+      - name: Submit signing request to SignPath (manual approval required)
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        uses: signpath/github-action-submit-signing-request@v3   # pin to a commit SHA when enabling
+        with:
+          api-token: '${{ secrets.SIGNPATH_API_TOKEN }}'
+          organization-id: '${{ vars.SIGNPATH_ORGANIZATION_ID }}'
+          project-slug: '${{ vars.SIGNPATH_PROJECT_SLUG }}'
+          signing-policy-slug: '${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}'
+          github-artifact-id: '${{ steps.upload-unsigned.outputs.artifact-id }}'
+          wait-for-completion: true
+          output-artifact-directory: 'signed'
+      - name: Use the signed exe
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: bash
+        run: |
+          # the signed output is a zip with the signed MiniMapQuest.exe at its root
+          cd signed && (unzip -o *.zip || true) && cp -f MiniMapQuest.exe ../src/MiniMapQuest.exe
+      - name: Verify the signature (only when signed)
+        if: ${{ vars.SIGNPATH_ORGANIZATION_ID != '' }}
+        shell: pwsh
+        run: |
+          $s = Get-AuthenticodeSignature src/MiniMapQuest.exe; $s | Format-List
+          if ($s.Status -ne 'Valid') { throw "signature is not valid: $($s.Status)" }
+
+      - name: Package
+        run: python tools/package_release.py src/MiniMapQuest.exe dist
+      - name: Release notes (with the code signing policy line SignPath requires on release pages)
+        shell: bash
+        run: |
+          {
+            echo "## Mini Map Quest ${{ github.ref_name }}"
+            echo
+            awk '/^## /{n++} n==1' CHANGELOG.md | tail -n +2
+            echo
+            echo "**First run:** the map data (about 320 MB, tarkov.dev, non-commercial) is downloaded after you approve it; see docs/MAPDATA.md. SHA-256 of the zip: see the .sha256 file."
+            echo
+            echo "## Code signing policy"
+            echo "Free code signing provided by [SignPath.io](https://signpath.io), certificate by [SignPath Foundation](https://signpath.org). Signed files come only from this repository's release workflow and each release is approved manually; roles and privacy policy: [README](https://github.com/${{ github.repository }}#code-signing-policy), [PRIVACY.md](https://github.com/${{ github.repository }}/blob/main/PRIVACY.md)."
+            ${{ vars.SIGNPATH_ORGANIZATION_ID == '' && 'echo; echo "**This release is NOT code-signed yet** (signing is being set up); Windows will show an unknown-publisher warning."' || '' }}
+          } > release_notes.md
+      - name: Create GitHub release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${{ github.ref_name }}" dist/* --title "Mini Map Quest ${{ github.ref_name }}" --notes-file release_notes.md ${{ vars.SIGNPATH_ORGANIZATION_ID == '' && '--prerelease' || '' }}

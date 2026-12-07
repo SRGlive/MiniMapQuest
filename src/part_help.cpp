@@ -1,0 +1,131 @@
+
+// ================================================================ v0.6.7 in-app Getting started / Help window
+// Opened by the "?" button on the map window, by Tray > "Getting started / Help", and (public build only) once on the first run.
+// A plain resizable window with read-only text: no network, no sounds, nothing is written except [help] in the ini.
+static HWND g_helpHwnd = nullptr, g_helpEdit = nullptr, g_helpChk = nullptr, g_helpCopy = nullptr, g_helpClose = nullptr; static HFONT g_helpFont = nullptr; static int g_helpDpi = 96;
+enum { HELP_CHK = 9101, HELP_COPY, HELP_CLOSE };
+static std::wstring HelpText() {
+    std::wstring t; auto L_ = [&](const wchar_t* s) { t += s; t += L"\r\n"; };
+#ifdef MMQ_PUBLIC
+    const bool pub = true;
+#else
+    const bool pub = false;
+#endif
+    L_(L"MINI MAP QUEST " MMQ_VER);
+    L_(L"A free, open-source, unofficial map overlay for Escape from Tarkov (Windows). Not affiliated with or endorsed by Battlestate Games.");
+    L_(L"Besides the log files and screenshot file names, MMQ checks whether EscapeFromTarkov.exe is running (process list and window position; no handle to the game is opened) and, for optional gunfight tagging, reads the peak level of the game audio session (nothing is recorded; [gunfight_meter] enabled=0 turns it off).");
+    L_(L"It reads only the game's log files (to know the map) and the file names of your screenshots (they contain your position). It never touches the game process: no injection, no memory reading, no key or mouse sending. It plays no sounds and changes no audio or Windows settings.");
+    L_(L"");
+    L_(L"1. INSTALL AND FIRST RUN");
+    L_(L"- There is no installer. Unzip the release zip into a normal folder you can write to, for example C:\\Users\\<you>\\MiniMapQuest. Do not run it from inside the zip and do not put it in Program Files: MMQ keeps its settings, pins and data next to MiniMapQuest.exe.");
+    L_(L"- If you downloaded the zip in a browser or from Discord, right-click the zip > Properties > tick Unblock > OK BEFORE unzipping. This removes the 'downloaded from the internet' mark and avoids extra warnings.");
+    L_(L"- FIRST RUN: a privacy notice appears (you can switch multiplayer off for good), and because the map data is not inside the program, MMQ asks before downloading it (about 320 MB, from the project release page, checked with SHA-256, unpacked next to the exe). To do it again later: start MiniMapQuest.exe --download-data. By hand: docs\\MAPDATA.md.");
+    L_(L"- Double-click MiniMapQuest.exe. The map window opens and a tray icon appears next to the clock (it may be under the ^ arrow). MMQ never starts with Windows by itself; start it each time you want it.");
+    L_(L"- The map is picked automatically from the Tarkov log files. If it is wrong, or nothing is detected yet, click the Map button in the bottom strip and choose one.");
+    L_(L"- To close it: the X button at the right of the bottom strip, or tray icon > Exit Mini Map Quest.");
+    L_(L"");
+    L_(L"2. WINDOWS WARNINGS AND CODE SIGNING");
+    L_(L"- Official releases from the project's GitHub page are code-signed: free code signing provided by SignPath.io, certificate by SignPath Foundation. Windows shows that name as the publisher. A very new release can still show 'Windows protected your PC' for a while until Windows learns it: More info > Run anyway.");
+    L_(L"- Builds you compile yourself, or take from the CI 'artifacts' of a commit, are NOT signed and give the unknown-publisher warning. Smart App Control (Windows 11, Enforce mode) blocks unsigned programs and has no Run anyway button; MMQ never changes that setting.");
+    L_(L"- Check a download: PowerShell in the folder:  Get-FileHash .\\MiniMapQuest.exe   and compare with the SHA256 listed on the release page.");
+    L_(L"- MMQ does not download or run other programs. Its only network use: the one-time map-data download you approve (section 1) and multiplayer after you join a room (section 5).");
+    L_(L"");
+    L_(pub ? L"3. THE MAP WINDOW" : L"2. THE MAP WINDOW");
+    L_(L"- Move it: drag the dark title strip at the top (it shows the version). Resize: drag an edge or corner. Lost or off-screen: tray icon > Reset window position.");
+    L_(L"- Mouse wheel zooms; drag the map to pan; click a marker for its info card; right-click the map to add a note or spot.");
+    L_(L"- Bottom buttons (hover one for a tooltip): Loot, POI, Spawns, Lyr (layers on/off, size, colour), Multiplayer, Zoom, Map, Clear pins, Shots, Track, Quests, Mini; at the right: ? (this help), full screen, minimise, exit. Floor buttons appear on the right edge on maps with several floors.");
+    L_(L"- Pins and your route: take a screenshot in Tarkov with your screenshot key (this guide assumes Insert; check Settings > Control). MMQ reads the position from the file name, drops a pin with a facing arrow and, with Track on, draws your route. Shots must be ON in the bottom strip.");
+    L_(L"- Mini HUD (Num*): a small always-on-top map. In-game map (Num/): a large map on the Tarkov monitor, Esc closes it. Both follow the same map and pins.");
+    L_(L"- OBS: tray icon > OBS mode makes plain windows that OBS Window Capture can see (transparency is off in that mode).");
+    L_(L"- F1 (with the map window focused) shows a one-page overview of every button and key.");
+    L_(L"");
+    L_(pub ? L"4. HOTKEYS (numpad; NumLock must be ON)" : L"3. HOTKEYS (numpad; NumLock must be ON)");
+    L_(L"  Num+ / Num-        zoom in / out");
+    L_(L"  Num8 Num2 Num4 Num6   pan up / down / left / right");
+    L_(L"  Num9 / Num3        floor up / down (maps with several floors)");
+    L_(L"  Num5               info: walk the nearest valuables, keys, caches (double-tap = next category)");
+    L_(L"  Num0               recentre on your newest pin");
+    L_(L"  Num*               mini HUD on / off");
+    L_(L"  Num/               in-game map on the Tarkov monitor (Esc closes)");
+    L_(L"  Ctrl+Num/          cycle mini HUD / full screen / windowed");
+    L_(L"  F1                 help overview (map window focused)");
+    L_(L"  Ctrl+Z             undo your last track edit or team edit");
+    L_(L"No numpad (laptop)? Every key can be changed in MiniMapQuest.ini under [numpad] (exit MMQ first). Numpad keys only work while a map view is shown.");
+    L_(L"");
+    L_(pub ? L"5. MULTIPLAYER: CREATE OR JOIN A ROOM, STEP BY STEP" : L"4. MULTIPLAYER: CREATE OR JOIN A ROOM, STEP BY STEP");
+    L_(L"Everyone in the room needs Mini Map Quest (the same or a newer version) and a normal internet connection. No account, no port forwarding.");
+    L_(L"To START a room (one person):");
+    L_(L"  1. Click the Multiplayer button in the bottom strip (or tray icon > Multiplayer).");
+    L_(L"  2. Choose 'Create a room (new code)...'. Type the name your friends will see and press OK.");
+    L_(L"  3. MMQ makes a code like E-ABCD-EFGH-JKMN and copies it to your clipboard. Send it to your friends yourself (Discord, text). Anyone who has the code can join, so only share it with people you trust.");
+    L_(L"To JOIN (everyone else):");
+    L_(L"  1. Click Multiplayer > 'Join a room (paste code)...'.");
+    L_(L"  2. Paste the code, type your name, press OK.");
+    L_(L"You are in when the Multiplayer button shows a green dot and a number (friends online). A hollow amber dot means connecting or offline: MMQ keeps working alone and retries by itself.");
+    L_(L"Once you are in:");
+    L_(L"  - Friends appear as coloured arrows with names, with their route as a dashed line. A position is sent each time a player takes an in-game screenshot, so ask everyone to take one now and then.");
+    L_(L"  - Right-click the map > 'Ping here' shows a pulsing marker to everyone for 2 minutes.");
+    L_(L"  - Multiplayer > click a friend in the list to centre the map on them. 'Send my position and route' off = you only watch.");
+    L_(L"  - Team layer: tick 'Add new map items to the team layer' in the Multiplayer menu, then right-click the map to add spots, notes and POIs everyone in the room sees (teal ring). Deletes can be undone from 'Recent team changes / restore'.");
+    L_(L"To LEAVE: Multiplayer > 'Leave room (stop sending)'. Nothing is sent when you are not in a room.");
+    L_(L"Privacy: messages go through a free public broker (EMQX or HiveMQ) over an encrypted connection and are additionally encrypted with a key made from the room code, so the broker only sees random bytes. Your Windows user name is not sent; only the name you type and your map position / route.");
+    L_(L"If the room will not connect: check the code, check that your firewall allows outbound HTTPS-style connections (ports 8084 / 8884), and that everyone is on a recent version. The window title and the bottom-strip button show the room state.");
+    L_(L"");
+    L_(pub ? L"6. FILES AND TROUBLESHOOTING" : L"5. FILES AND TROUBLESHOOTING");
+    L_(L"- MiniMapQuest.ini: all settings (exit MMQ before editing). MiniMapQuest.log: what MMQ did (tray > Open log). pins\\ and tracks\\: your pins and routes. data\\: quests, your own notes and the team layer. maps\\: map images and data.");
+    L_(L"- Wrong map / no map: Map button > pick it. No pins: check Shots is ON and [tarkov] screenshots in the ini points to your Tarkov Screenshots folder (default Documents\\Escape from Tarkov\\Screenshots).");
+    L_(L"- The window opens behind others: tray icon > Show map. Off-screen on a multi-monitor setup: tray icon > Reset window position.");
+    L_(L"- Multiplayer off switch: Multiplayer menu > untick Allow multiplayer (uses the network). Privacy details: PRIVACY.md.");
+    L_(L"- UNINSTALL: close MMQ (tray icon > Exit), then delete its folder. MMQ installs nothing, writes no registry keys, adds no startup entry, service or scheduled task. Your pins/notes live in that folder too (copy data\\ and pins\\ first if you want them).");
+    L_(L"- More detail: docs\\GUIDE.md and press F1 in the map window.");
+    L_(L"");
+    if (pub) { L_(L"Map data comes from the tarkov.dev community project (see THIRD_PARTY_NOTICES.md; non-commercial use). Escape from Tarkov is a trademark of Battlestate Games Limited; this tool is not affiliated with them."); L_(L""); }
+    L_(L"You can open this window again any time: the ? button on the map window, or tray icon > Getting started / Help.");
+    return t; }
+static void HelpLayout() {
+    if (!g_helpHwnd) return; RECT rc; GetClientRect(g_helpHwnd, &rc); auto S = [&](int v) { return MulDiv(v, g_helpDpi, 96); };
+    int m = S(10), bh = S(28), cw = rc.right, ch = rc.bottom, by = ch - m - bh;
+    MoveWindow(g_helpEdit, m, m, cw - 2 * m, std::max(S(60), by - 2 * m), TRUE);
+    MoveWindow(g_helpChk, m, by + S(4), S(300), S(22), TRUE); MoveWindow(g_helpClose, cw - m - S(90), by, S(90), bh, TRUE); MoveWindow(g_helpCopy, cw - m - S(90) - S(8) - S(110), by, S(110), bh, TRUE); }
+static void HelpFont(HWND h) { UINT d = 96; typedef UINT(WINAPI * GDW)(HWND); if (auto f = (GDW)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")) d = f(h); if (!d) d = 96; g_helpDpi = (int)d;
+    if (g_helpFont) DeleteObject(g_helpFont); g_helpFont = CreateFontW(-MulDiv(10, g_helpDpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
+    for (HWND c : {g_helpEdit, g_helpChk, g_helpCopy, g_helpClose}) if (c) SendMessageW(c, WM_SETFONT, (WPARAM)g_helpFont, TRUE); }
+static LRESULT CALLBACK HelpProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    switch (msg) {
+    case WM_CREATE: {
+        HINSTANCE hi = GetModuleHandleW(nullptr);
+        g_helpEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10, h, nullptr, hi, nullptr);
+        g_helpChk = CreateWindowExW(0, L"BUTTON", L"Show this window every time MMQ starts", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CHK, hi, nullptr);
+        g_helpCopy = CreateWindowExW(0, L"BUTTON", L"Copy text", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_COPY, hi, nullptr);
+        g_helpClose = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CLOSE, hi, nullptr);
+        HelpFont(h); SetWindowTextW(g_helpEdit, HelpText().c_str()); SendMessageW(g_helpEdit, EM_SETSEL, 0, 0);
+        SendMessageW(g_helpChk, BM_SETCHECK, IniD(L"help", L"show_at_start", 0) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); return 0; }
+    case WM_SIZE: HelpLayout(); return 0;
+    case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = {MulDiv(520, g_helpDpi, 96), MulDiv(380, g_helpDpi, 96)}; return 0;
+    case WM_DPICHANGED: { HelpFont(h); RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); HelpLayout(); return 0; }
+    case WM_CTLCOLORSTATIC: if ((HWND)l == g_helpEdit) { SetTextColor((HDC)w, RGB(20, 20, 20)); SetBkColor((HDC)w, RGB(255, 255, 255)); return (LRESULT)GetStockObject(WHITE_BRUSH); } break;
+    case WM_COMMAND: switch (LOWORD(w)) {
+        case HELP_CLOSE: DestroyWindow(h); return 0;
+        case HELP_CHK: IniSet(L"help", L"show_at_start", SendMessageW(g_helpChk, BM_GETCHECK, 0, 0) == BST_CHECKED ? L"1" : L"0"); return 0;
+        case HELP_COPY: { std::wstring t = HelpText(); if (OpenClipboard(h)) { EmptyClipboard(); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * 2); if (g) { memcpy(GlobalLock(g), t.c_str(), (t.size() + 1) * 2); GlobalUnlock(g); SetClipboardData(CF_UNICODETEXT, g); } CloseClipboard(); } return 0; } }
+        break;
+    case WM_KEYDOWN: if (w == VK_ESCAPE) { DestroyWindow(h); return 0; } break;
+    case WM_CLOSE: DestroyWindow(h); return 0;
+    case WM_DESTROY: g_helpHwnd = nullptr; g_helpEdit = g_helpChk = g_helpCopy = g_helpClose = nullptr; if (g_helpFont) { DeleteObject(g_helpFont); g_helpFont = nullptr; } return 0;
+    }
+    return DefWindowProcW(h, msg, w, l); }
+static void HelpOpen(bool firstRun) {
+    if (g_helpHwnd) { ShowWindow(g_helpHwnd, SW_RESTORE); SetForegroundWindow(g_helpHwnd); return; }
+    HINSTANCE hi = GetModuleHandleW(nullptr); static bool reg = false;
+    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = HelpProc; wc.hInstance = hi; wc.lpszClassName = L"MMQHelpWnd"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); RegisterClassW(&wc); reg = true; }
+    int W = 760, H = 700; auto ws = WinWorkAreas(); RECT mr = {0, 0, 0, 0}; if (g_hwnd && !IsIconic(g_hwnd)) GetWindowRect(g_hwnd, &mr); RECT wa = WinPickWork(mr, ws, nullptr);
+    W = std::min(W, (int)(wa.right - wa.left) - 40); H = std::min(H, (int)(wa.bottom - wa.top) - 40); int x = wa.left + ((wa.right - wa.left) - W) / 2, y = wa.top + ((wa.bottom - wa.top) - H) / 2;
+    std::wstring title = L"Mini Map Quest " MMQ_VER L" - Getting started";
+    g_helpHwnd = CreateWindowExW(WS_EX_APPWINDOW, L"MMQHelpWnd", title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, W, H, nullptr, nullptr, hi, nullptr);
+    if (!g_helpHwnd) { Log(L"help window: CreateWindow failed (%lu)", GetLastError()); return; }
+    HelpFont(g_helpHwnd); HelpLayout(); ShowWindow(g_helpHwnd, SW_SHOW); SetForegroundWindow(g_helpHwnd); IniSet(L"help", L"seen", L"1"); Log(L"help window opened%ls", firstRun ? L" (first run)" : L""); }
+static void HelpFirstRun() {   // public build: once on the first run (and again at every start when the box is ticked)
+#ifdef MMQ_PUBLIC
+    if (IniD(L"help", L"seen", 0) == 0 || IniD(L"help", L"show_at_start", 0) != 0) HelpOpen(true);
+#endif
+}

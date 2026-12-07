@@ -1,0 +1,2395 @@
+
+// ---------------------------------------------------------------- own loot data (data\loot\<map>.json) — hand-editable; preferred over maps\<map>.layers.txt when present
+// Schema v1: { schema, map, points:[{ id, category, x, z, y?, floor, name, note?, source?, method?, needs_review? }] }
+// floor: "ground" or an id from maps\floors\<map>\floors.txt (e.g. "2nd","underground"). App sets LPoint.fl from this.
+// In-map Edit loot dialog exposes optional per-point "source"; SaveOwnLoot preserves source/method/plans/needs_review/id.
+static std::wstring OwnLootDir() { return g_dir + L"\\data\\loot"; }
+static std::wstring OwnLootFile(const std::wstring& key) { return OwnLootDir() + L"\\" + key + L".json"; }
+static std::wstring OwnPoiDir() { return g_dir + L"\\data\\poi"; }
+static std::wstring OwnPoiFile(const std::wstring& key) { return OwnPoiDir() + L"\\" + key + L".json"; }
+static std::wstring OwnNotesDir() { return g_dir + L"\\data\\notes"; }
+static std::wstring OwnNotesFile(const std::wstring& key) { return OwnNotesDir() + L"\\" + key + L".json"; }
+static std::wstring OwnExportsDir() { return g_dir + L"\\exports"; }
+static std::wstring OwnDataBackupRoot() { return g_dir + L"\\data_backups"; }
+static int FloorIdToIndex(const MapDef& m, const std::wstring& id) {
+    if (id.empty() || Lower(id) == L"ground" || id == L"-" || id == L"g") return -1;
+    for (int i = 0; i < (int)m.floors.size(); i++) if (m.floors[i].id == id || Lower(m.floors[i].id) == Lower(id)) return i;
+    return -2;   // unknown id
+}
+static void ApplyOwnLoot(MapDef& m) {
+    std::wstring path = OwnLootFile(m.key); std::string raw;
+    if (!ReadAll(path, raw)) return;   // no own file -> keep layers.txt
+    JV root; JParser jp;
+    if (!jp.parse(raw, root) || root.t != JV::OBJ) { Log(L"own loot %ls: unreadable (%hs) — keeping layers.txt", path.c_str(), jp.err.c_str()); return; }
+    const JV* pts = root.get("points");
+    if (!pts || pts->t != JV::ARR || pts->a.empty()) { Log(L"own loot %ls: no points[] — keeping layers.txt", path.c_str()); return; }
+    std::vector<LPoint> neu; int badCat = 0, badFloor = 0, withFloor = 0;
+    for (auto& o : pts->a) {
+        if (o.t != JV::OBJ) continue;
+        std::wstring cat = JS(o, "category"); if (cat.empty()) cat = JS(o, "layer");
+        int li = -1; for (int i = 0; i < L_COUNT; i++) if (cat == LNAME[i]) { li = i; break; }
+        if (li < 0) { badCat++; continue; }
+        double x = 0, z = 0, y = 0;
+        if (const JV* v = o.get("x")) if (v->t == JV::NUM) x = v->n;
+        if (const JV* v = o.get("z")) if (v->t == JV::NUM) z = v->n;
+        if (const JV* v = o.get("y")) if (v->t == JV::NUM) y = v->n;
+        std::wstring name = JS(o, "name"); if (name.empty()) name = JS(o, "label");
+        std::wstring note = JS(o, "note"); if (note.empty()) note = JS(o, "card");
+        std::wstring flid = JS(o, "floor"); if (flid.empty()) flid = JS(o, "level");
+        int fi = FloorIdToIndex(m, flid);
+        if (fi == -2) { badFloor++; fi = -1; }
+        LPoint p; p.layer = li; p.x = x; p.z = z; p.y = y; p.text = name; p.card = note; p.fl = fi;
+        p.id = JS(o, "id"); p.source = JS(o, "source"); p.method = JS(o, "method");
+        if (const JV* nr = o.get("needs_review")) p.needsReview = (nr->t == JV::BOOL && nr->b) || (nr->t == JV::NUM && nr->n != 0);
+        if (const JV* pl = o.get("plans")) if (pl->t == JV::ARR) for (auto& x : pl->a) if (x.t == JV::STR) p.plans.push_back(QW(x.s));
+        if (fi >= 0 || (flid.size() && Lower(flid) == L"ground")) withFloor++;
+        neu.push_back(p);
+    }
+    if (neu.empty()) { Log(L"own loot %ls: 0 usable points — keeping layers.txt", path.c_str()); return; }
+    m.pts.swap(neu); m.ownLoot = true;
+    m.ptsY = true;   // own data assigns floors explicitly — enable fade / loot-by-floor even when y==0
+    std::wstring extra;
+    if (badCat) extra += L", skipped bad category x" + std::to_wstring(badCat);
+    if (badFloor) extra += L", unknown floor id x" + std::to_wstring(badFloor) + L" -> ground";
+    Log(L"own loot %ls: loaded %d points (replaced layers.txt)%ls", path.c_str(), (int)m.pts.size(), extra.c_str());
+    (void)withFloor;
+}
+static bool SaveOwnLoot(const MapDef& m, std::wstring* err) {
+    // Writes schema v1 JSON from m.pts. Preserves per-point source/method/plans/needs_review/id and unknown root keys.
+    if (!QMkDirs(OwnLootDir())) { if (err) *err = L"could not create data\\loot"; return false; }
+    std::wstring path = OwnLootFile(m.key);
+    JV root = JV::Obj();
+    { std::string raw; JV prev; JParser jp;
+      if (ReadAll(path, raw) && jp.parse(raw, prev) && prev.t == JV::OBJ) root = prev; }
+    root.set("schema", JV::Num(1));
+    root.set("app", JV::Str("Mini Map Quest"));
+    root.set("map", JV::Str(QU8(m.key)));
+    root.set("version", JV::Str("0.4.1"));
+    root.set("updated", JV::Str(QU8(QNow())));
+    if (!root.get("source")) root.set("source", JV::Str("Mini Map Quest SaveOwnLoot"));
+    if (!root.get("coordinates")) root.set("coordinates", JV::Str("Game world x/z; y optional; floor = ground or floors.txt id"));
+    JV fla = JV::Arr(); fla.a.push_back(JV::Str("ground")); for (auto& f : m.floors) fla.a.push_back(JV::Str(QU8(f.id))); root.set("floors", fla);
+    JV arr = JV::Arr();
+    for (size_t i = 0; i < m.pts.size(); i++) {
+        auto& p = m.pts[i]; JV o = JV::Obj();
+        if (!p.id.empty()) o.set("id", JV::Str(QU8(p.id)));
+        else { char idb[64]; snprintf(idb, 64, "%s-%04zu", QU8(m.key).c_str(), i + 1); o.set("id", JV::Str(idb)); }
+        o.set("category", JV::Str(QU8(LNAME[p.layer])));
+        o.set("x", JV::Num(p.x)); o.set("z", JV::Num(p.z)); o.set("y", JV::Num(p.y));
+        o.set("floor", JV::Str(p.fl < 0 || p.fl >= (int)m.floors.size() ? "ground" : QU8(m.floors[p.fl].id)));
+        o.set("name", JV::Str(QU8(p.text)));
+        if (!p.card.empty()) o.set("note", JV::Str(QU8(p.card)));
+        if (!p.source.empty()) o.set("source", JV::Str(QU8(p.source)));
+        if (!p.method.empty()) o.set("method", JV::Str(QU8(p.method)));
+        if (!p.plans.empty()) { JV pla = JV::Arr(); for (auto& s : p.plans) pla.a.push_back(JV::Str(QU8(s))); o.set("plans", pla); }
+        if (p.needsReview) o.set("needs_review", JV::Bool(true));
+        arr.a.push_back(o);
+    }
+    root.set("points", arr);
+    std::string out; JWrite(root, out, 0); out += '\n';
+    std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { if (err) *err = L"could not write temp file"; return false; }
+    DWORD wr = 0; BOOL ok = WriteFile(h, out.data(), (DWORD)out.size(), &wr, nullptr); CloseHandle(h);
+    if (!ok || wr != out.size()) { DeleteFileW(tmp.c_str()); if (err) *err = L"write failed"; return false; }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(tmp.c_str()); if (err) *err = L"replace failed"; return false; }
+    Log(L"own loot saved: %ls (%d points)", path.c_str(), (int)m.pts.size()); return true;
+}
+
+static const wchar_t* POI_KIND_NAME[6] = {L"place", L"exit", L"transit", L"btr", L"spawn", L"door"};
+static int PoiKindFromName(const std::wstring& s) { for (int i = 0; i < 6; i++) if (s == POI_KIND_NAME[i]) return i; return -1; }
+static void ApplyOwnPoi(MapDef& m) {
+    std::wstring path = OwnPoiFile(m.key); std::string raw;
+    if (!ReadAll(path, raw)) return;
+    JV root; JParser jp;
+    if (!jp.parse(raw, root) || root.t != JV::OBJ) { Log(L"own poi %ls: unreadable (%hs) — keeping poi.txt", path.c_str(), jp.err.c_str()); return; }
+    const JV* arr = root.get("pois");
+    if (!arr || arr->t != JV::ARR || arr->a.empty()) { Log(L"own poi %ls: no pois[] — keeping poi.txt", path.c_str()); return; }
+    std::vector<Poi> neu; int bad = 0;
+    for (auto& o : arr->a) {
+        if (o.t != JV::OBJ) continue;
+        int ki = PoiKindFromName(JS(o, "kind")); if (ki < 0) { bad++; continue; }
+        int tier = 0; if (const JV* v = o.get("tier")) if (v->t == JV::NUM) tier = (int)v->n;
+        double x = 0, z = 0, y = 0;
+        if (const JV* v = o.get("x")) if (v->t == JV::NUM) x = v->n;
+        if (const JV* v = o.get("z")) if (v->t == JV::NUM) z = v->n;
+        if (const JV* v = o.get("y")) if (v->t == JV::NUM) y = v->n;
+        std::wstring name = JS(o, "name"); if (name.empty()) name = JS(o, "text");
+        std::wstring flid = JS(o, "floor"); int fi = FloorIdToIndex(m, flid); if (fi == -2) fi = -1;
+        Poi p; p.kind = ki; p.tier = tier; p.x = x; p.z = z; p.y = y; p.text = name; p.fl = fi;
+        if (ki == P_PLACE) p.tier = std::clamp(p.tier, 1, 3);
+        if (ki == P_SPAWN && p.tier <= 0) p.tier = 1;
+        neu.push_back(p);
+    }
+    if (neu.empty()) { Log(L"own poi %ls: 0 usable — keeping poi.txt", path.c_str()); return; }
+    m.pois.swap(neu); m.ownPoi = true;
+    std::wstring extra; if (bad) extra = L", skipped " + std::to_wstring(bad);
+    Log(L"own poi %ls: loaded %d pois (replaced poi.txt)%ls", path.c_str(), (int)m.pois.size(), extra.c_str());
+}
+static bool SaveOwnPoi(const MapDef& m, std::wstring* err) {
+    if (!QMkDirs(OwnPoiDir())) { if (err) *err = L"could not create data\\poi"; return false; }
+    JV root = JV::Obj();
+    root.set("schema", JV::Num(1)); root.set("app", JV::Str("Mini Map Quest")); root.set("map", JV::Str(QU8(m.key)));
+    root.set("version", JV::Str("0.4.0")); root.set("updated", JV::Str(QU8(QNow()))); root.set("source", JV::Str("Mini Map Quest SaveOwnPoi"));
+    JV arr = JV::Arr();
+    for (auto& p : m.pois) {
+        JV o = JV::Obj(); o.set("kind", JV::Str(QU8(POI_KIND_NAME[p.kind]))); o.set("tier", JV::Num(p.tier));
+        o.set("x", JV::Num(p.x)); o.set("z", JV::Num(p.z)); o.set("y", JV::Num(p.y));
+        o.set("floor", JV::Str(p.fl < 0 || p.fl >= (int)m.floors.size() ? "ground" : QU8(m.floors[p.fl].id)));
+        o.set("name", JV::Str(QU8(p.text)));
+        arr.a.push_back(o);
+    }
+    root.set("pois", arr);
+    std::string out; JWrite(root, out, 0); out += '\n';
+    std::wstring path = OwnPoiFile(m.key), tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { if (err) *err = L"could not write temp file"; return false; }
+    DWORD wr = 0; BOOL ok = WriteFile(h, out.data(), (DWORD)out.size(), &wr, nullptr); CloseHandle(h);
+    if (!ok || wr != out.size()) { DeleteFileW(tmp.c_str()); if (err) *err = L"write failed"; return false; }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(tmp.c_str()); if (err) *err = L"replace failed"; return false; }
+    Log(L"own poi saved: %ls (%d pois)", path.c_str(), (int)m.pois.size()); return true;
+}
+static void ApplyOwnNotes(MapDef& m) {
+    std::wstring path = OwnNotesFile(m.key); std::string raw;
+    if (!ReadAll(path, raw)) return;
+    JV root; JParser jp;
+    if (!jp.parse(raw, root) || root.t != JV::OBJ) { Log(L"own notes %ls: unreadable (%hs)", path.c_str(), jp.err.c_str()); return; }
+    const JV* arr = root.get("notes");
+    if (!arr || arr->t != JV::ARR) return;
+    std::vector<MapNote> neu;
+    for (auto& o : arr->a) {
+        if (o.t != JV::OBJ) continue;
+        MapNote n; n.id = JS(o, "id"); n.title = JS(o, "title"); if (n.title.empty()) n.title = JS(o, "name");
+        n.text = JS(o, "text"); if (n.text.empty()) n.text = JS(o, "note");
+        if (const JV* v = o.get("x")) if (v->t == JV::NUM) n.x = v->n;
+        if (const JV* v = o.get("z")) if (v->t == JV::NUM) n.z = v->n;
+        if (const JV* v = o.get("y")) if (v->t == JV::NUM) n.y = v->n;
+        std::wstring flid = JS(o, "floor"); int fi = FloorIdToIndex(m, flid); n.fl = (fi == -2) ? -1 : fi;
+        if (n.id.empty()) { char b[64]; snprintf(b, 64, "%s-note-%04zu", QU8(m.key).c_str(), neu.size() + 1); n.id = Utf8(b); }
+        neu.push_back(n);
+    }
+    m.notes.swap(neu);
+    Log(L"own notes %ls: loaded %d note(s)", path.c_str(), (int)m.notes.size());
+}
+static bool SaveOwnNotes(const MapDef& m, std::wstring* err) {
+    if (!QMkDirs(OwnNotesDir())) { if (err) *err = L"could not create data\\notes"; return false; }
+    JV root = JV::Obj();
+    root.set("schema", JV::Num(1)); root.set("app", JV::Str("Mini Map Quest")); root.set("map", JV::Str(QU8(m.key)));
+    root.set("version", JV::Str("0.4.0")); root.set("updated", JV::Str(QU8(QNow()))); root.set("source", JV::Str("Mini Map Quest SaveOwnNotes"));
+    JV arr = JV::Arr();
+    for (size_t i = 0; i < m.notes.size(); i++) {
+        auto& n = m.notes[i]; JV o = JV::Obj();
+        std::wstring id = n.id; if (id.empty()) { char b[64]; snprintf(b, 64, "%s-note-%04zu", QU8(m.key).c_str(), i + 1); id = Utf8(b); }
+        o.set("id", JV::Str(QU8(id))); o.set("x", JV::Num(n.x)); o.set("z", JV::Num(n.z)); o.set("y", JV::Num(n.y));
+        o.set("floor", JV::Str(n.fl < 0 || n.fl >= (int)m.floors.size() ? "ground" : QU8(m.floors[n.fl].id)));
+        o.set("title", JV::Str(QU8(n.title))); o.set("text", JV::Str(QU8(n.text)));
+        arr.a.push_back(o);
+    }
+    root.set("notes", arr);
+    std::string out; JWrite(root, out, 0); out += '\n';
+    std::wstring path = OwnNotesFile(m.key), tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { if (err) *err = L"could not write temp file"; return false; }
+    DWORD wr = 0; BOOL ok = WriteFile(h, out.data(), (DWORD)out.size(), &wr, nullptr); CloseHandle(h);
+    if (!ok || wr != out.size()) { DeleteFileW(tmp.c_str()); if (err) *err = L"write failed"; return false; }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(tmp.c_str()); if (err) *err = L"replace failed"; return false; }
+    Log(L"own notes saved: %ls (%d notes)", path.c_str(), (int)m.notes.size()); return true;
+}
+// Locked doors (P_DOOR) have no Y in maps\*.poi.txt. Assign fl so "Loot by floor" can hide off-floor doors.
+// Priority: explicit poi.y -> FloorAt; F1–F4 / basement label hint; nearest heighted loot Y within 25 m -> FloorAt;
+// unique floor-plan coverage at XY; else ground. Maps without floor overlays are left alone (fl stays -1).
+static bool FloorCoveredXZ(const MapDef& m, const MapDef::FloorDef& F, double x, double z) {
+    if (F.covZ < 0 || F.cov.empty()) return true;
+    double r = m.rot * 3.14159265358979323846 / 180.0, rx = x * cos(r) - z * sin(r), rz = x * sin(r) + z * cos(r), s = pow(2.0, F.covZ);
+    long long tx = (long long)floor(s * (m.t[0] * rx + m.t[1]) / 256.0), ty = (long long)floor(s * (-m.t[2] * rz + m.t[3]) / 256.0);
+    return F.cov.count((tx << 32) | (ty & 0xffffffffLL)) > 0;
+}
+static int FloorHintFromText(const MapDef& m, const std::wstring& text) {
+    // Returns floor index, -1 = ground, -2 = no hint found.
+    std::wstring t = Lower(text);
+    for (size_t i = 0; i + 1 < t.size(); i++) {
+        if (t[i] != L'f' || t[i + 1] < L'1' || t[i + 1] > L'4') continue;
+        if (i > 0 && iswalnum(t[i - 1])) continue;
+        if (i + 2 < t.size() && iswalnum(t[i + 2])) continue;
+        int n = t[i + 1] - L'0';
+        if (n == 1) return -1;
+        static const wchar_t* ids[] = { L"", L"", L"2nd", L"3rd", L"4th" };
+        int fi = FloorIdToIndex(m, ids[n]);
+        return fi == -2 ? -2 : fi;   // unknown id -> treat as no hint
+    }
+    if (t.find(L"basement") != std::wstring::npos || t.find(L"underground") != std::wstring::npos) {
+        int fi = FloorIdToIndex(m, L"underground"); if (fi >= 0) return fi;
+        fi = FloorIdToIndex(m, L"bunkers"); if (fi >= 0) return fi;
+        return -1;
+    }
+    return -2;
+}
+static int FloorUniqueCover(const MapDef& m, double x, double z) {
+    int hit = -1, n = 0;
+    for (int i = 0; i < (int)m.floors.size(); i++) {
+        if (m.floors[i].covZ < 0 || m.floors[i].cov.empty()) continue;
+        if (!FloorCoveredXZ(m, m.floors[i], x, z)) continue;
+        n++; hit = i;
+    }
+    return n == 1 ? hit : -1;
+}
+static void AssignDoorFloors(MapDef& m) {
+    if (m.floors.empty()) return;
+    int nDoor = 0, fromY = 0, fromHint = 0, fromNear = 0, fromCov = 0, asGround = 0;
+    for (auto& p : m.pois) {
+        if (p.kind != P_DOOR) continue;
+        nDoor++;
+        if (fabs(p.y) > 0.01) { p.fl = FloorAt(m, p.x, p.y, p.z); fromY++; continue; }
+        int hi = FloorHintFromText(m, p.text);
+        if (hi != -2) { p.fl = hi; fromHint++; continue; }
+        double best = 25.0 * 25.0, by = 0; bool found = false;
+        for (auto& q : m.pts) {
+            if (fabs(q.y) <= 0.01) continue;
+            double dx = q.x - p.x, dz = q.z - p.z, d = dx * dx + dz * dz;
+            if (d < best) { best = d; by = q.y; found = true; }
+        }
+        if (found) { p.y = by; p.fl = FloorAt(m, p.x, by, p.z); fromNear++; continue; }
+        int ci = FloorUniqueCover(m, p.x, p.z);
+        if (ci >= 0) { p.fl = ci; fromCov++; continue; }
+        p.fl = -1; asGround++;
+    }
+    if (nDoor) Log(L"map %ls: door floors %d (y=%d hint=%d nearY=%d cov=%d ground=%d)", m.key.c_str(), nDoor, fromY, fromHint, fromNear, fromCov, asGround);
+}
+
+
+static void Text(Graphics& g, const std::wstring& s, float x, float y, float size, Color c, bool bold = false, bool shadow = true);
+// ================================================================ v0.5.0 layer styles (Layers panel): on/off, size, colour per map element type, saved in [layer_styles]
+// colour "default" = the built-in colours (exactly as up to 0.4.3); size 1.0 = built-in size. Defaults = how 0.4.3 looks (facing arrow + party off).
+enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_COUNT };
+static const wchar_t* LYKEY[LY_COUNT] = {L"track", L"pins", L"facing", L"loot", L"poi", L"extracts", L"btr", L"doors", L"spawns", L"quests", L"notes", L"num5", L"party", L"share", L"team"};
+static const wchar_t* LYTITLE[LY_COUNT] = {L"Track / trace line", L"Pins", L"Facing arrow (newest pin)", L"Loot markers", L"POI labels (T1-T3)", L"Extracts + transits", L"BTR stops", L"Locked doors",
+    L"Spawns", L"Quest highlights", L"Map notes", L"Num5 ring", L"Party members (party.txt)", L"Friends (multiplayer)", L"Team map layer (room)"};
+static const bool LYDEFON[LY_COUNT] = {true, true, false, true, true, true, true, true, true, true, true, true, false, false, true};
+static const Color LYDEFCOL[LY_COUNT] = {Color(255, 90, 230, 255), Color(255, 255, 40, 40), Color(255, 255, 230, 40), Color(255, 255, 196, 0), Color(255, 255, 240, 205), Color(255, 90, 235, 110),
+    Color(255, 255, 160, 60), Color(255, 225, 175, 110), Color(255, 70, 170, 255), Color(255, 220, 90, 255), Color(255, 255, 210, 60), Color(255, 255, 230, 80), Color(255, 120, 255, 150), Color(255, 120, 200, 255), Color(255, 0, 220, 200)};   // swatch for "default"
+struct LyStyle { bool on = true; float size = 1.f; bool hasCol = false; Color col; };
+static LyStyle g_ly[LY_COUNT];
+static const Color LYPAL[9] = {Color(255, 255, 60, 60), Color(255, 255, 150, 40), Color(255, 255, 230, 40), Color(255, 90, 235, 110), Color(255, 80, 230, 255), Color(255, 80, 140, 255), Color(255, 190, 110, 255), Color(255, 255, 110, 200), Color(255, 255, 255, 255)};
+static bool LyOn(int i) { return g_ly[i].on; }
+static float LySz(int i) { return g_ly[i].size; }
+static Color LyCol(int i, Color def) { return g_ly[i].hasCol ? Color(def.GetA(), g_ly[i].col.GetR(), g_ly[i].col.GetG(), g_ly[i].col.GetB()) : def; }
+static std::wstring LyColStr(int i) { if (!g_ly[i].hasCol) return L"default"; wchar_t b[16]; swprintf(b, 16, L"#%02X%02X%02X", g_ly[i].col.GetR(), g_ly[i].col.GetG(), g_ly[i].col.GetB()); return b; }
+static void SaveLayerStyle(int i) { wchar_t b[32]; std::wstring k = LYKEY[i];
+    IniSet(L"layer_styles", (k + L"_on").c_str(), g_ly[i].on ? L"1" : L"0"); swprintf(b, 32, L"%.2f", g_ly[i].size); IniSet(L"layer_styles", (k + L"_size").c_str(), b); IniSet(L"layer_styles", (k + L"_color").c_str(), LyColStr(i)); }
+static void LoadLayerStyles() {
+    for (int i = 0; i < LY_COUNT; i++) { std::wstring k = LYKEY[i]; LyStyle& L = g_ly[i]; L = LyStyle(); L.on = LYDEFON[i];
+        std::wstring on = IniGet(g_ini, L"layer_styles", (k + L"_on").c_str(), L""), sz = IniGet(g_ini, L"layer_styles", (k + L"_size").c_str(), L""), co = Lower(IniGet(g_ini, L"layer_styles", (k + L"_color").c_str(), L""));
+        bool missing = on.empty() || sz.empty() || co.empty();
+        if (!on.empty()) L.on = _wtoi(on.c_str()) != 0; if (!sz.empty()) L.size = (float)std::clamp(_wtof(sz.c_str()), 0.25, 4.0);
+        if (!co.empty() && co != L"default") { std::wstring h = co[0] == L'#' ? co.substr(1) : co; unsigned v = 0; if (h.size() == 6 && swscanf(h.c_str(), L"%x", &v) == 1) { L.hasCol = true; L.col = Color(255, (BYTE)(v >> 16), (BYTE)(v >> 8), (BYTE)v); } }
+        if (missing) SaveLayerStyle(i); } }   // write the defaults once so they can be edited in the ini
+// v0.5.2: Track sub-toggles (nested under the Track row in Layers) + gunfight heuristic from recent Insert screenshots
+static bool g_trackDirTicks = true, g_gunAim = true, g_gunHist = true;   // v0.5.3: g_gunHist = draw persisted gunfight marks
+static void LoadSubToggles() { std::wstring a = IniGet(g_ini, L"layer_styles", L"track_dir_ticks", L""), b = IniGet(g_ini, L"layer_styles", L"gunfight_aim", L"");
+    if (!a.empty()) g_trackDirTicks = _wtoi(a.c_str()) != 0; else IniSet(L"layer_styles", L"track_dir_ticks", L"1");
+    if (!b.empty()) g_gunAim = _wtoi(b.c_str()) != 0; else IniSet(L"layer_styles", L"gunfight_aim", L"1");
+    std::wstring c = IniGet(g_ini, L"layer_styles", L"gunfight_history", L""); if (!c.empty()) g_gunHist = _wtoi(c.c_str()) != 0; else IniSet(L"layer_styles", L"gunfight_history", L"1"); }
+struct ShotRec { ULONGLONG t; double x, z; };
+static std::vector<ShotRec> g_shotRing;   // last few screenshot positions (GetTickCount64), newest last
+static const ULONGLONG GF_WINDOW = 60000; static const double GF_CLUSTER = 35.0;
+static void ShotRingAdd(double x, double z) { g_shotRing.push_back({GetTickCount64(), x, z}); if (g_shotRing.size() > 16) g_shotRing.erase(g_shotRing.begin()); }
+// v0.5.3: ADS+fire evidence from a low-level mouse hook in THIS process only (WH_MOUSE_LL; observes, never injects or blocks input,
+// never touches the game process). Fire event = LMB down while RMB is held, or LMB within 1.5 s after RMB down. Callback only stores ticks.
+static HHOOK g_mouseHook = nullptr; static bool g_hookFailed = false;
+static volatile LONG g_rmbHeld = 0; static volatile LONG64 g_rmbTick = 0; static volatile LONG64 g_fireRing[8] = {0}; static volatile LONG g_fireIdx = 0;
+static LRESULT CALLBACK MouseLLProc(int code, WPARAM wp, LPARAM lp) {
+    if (code == HC_ACTION) { LONG64 t = (LONG64)GetTickCount64();
+        if (wp == WM_RBUTTONDOWN) { InterlockedExchange64(&g_rmbTick, t); InterlockedExchange(&g_rmbHeld, 1); }
+        else if (wp == WM_RBUTTONUP) InterlockedExchange(&g_rmbHeld, 0);
+        else if (wp == WM_LBUTTONDOWN && (g_rmbHeld || (g_rmbTick && t - g_rmbTick <= 1500))) { LONG i = InterlockedIncrement(&g_fireIdx); InterlockedExchange64(&g_fireRing[i & 7], t); } }
+    return CallNextHookEx(nullptr, code, wp, lp); }
+static void MouseHookInstall() {
+#ifdef MMQ_OSS
+    g_hookFailed = true; return;   // open-source build: no global input hook of any kind (screenshots + audio meter only)
+#endif
+    g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, MouseLLProc, GetModuleHandleW(nullptr), 0);
+    if (!g_mouseHook) { g_hookFailed = true; Log(L"WARNING: mouse hook (WH_MOUSE_LL) install failed (err %lu) - gunfight falls back to clustered screenshots only", GetLastError()); }
+    else Log(L"mouse hook installed (ADS+fire detection for gunfight)"); }
+static void MouseHookRemove() { if (g_mouseHook) { UnhookWindowsHookEx(g_mouseHook); g_mouseHook = nullptr; Log(L"mouse hook removed"); } }
+static bool MouseRecentFire() { if (g_hookFailed) return true; ULONGLONG now = GetTickCount64();
+    for (int i = 0; i < 8; i++) { LONG64 t = g_fireRing[i]; if (t && now - (ULONGLONG)t <= GF_WINDOW) return true; } return false; }
+// ================================================================ v0.5.5 gunfire detection: Tarkov audio SESSION peak meter + LMB + raid view
+// BattlEye-safe by design: reads only the Windows per-session peak meter (IAudioMeterInformation::GetPeakValue) of the
+// EscapeFromTarkov.exe audio session - no capture/loopback client, no device/mixer/volume changes, no game memory, no injection,
+// no SendInput. LMB state = GetAsyncKeyState (read only). Raid view = foreground window belongs to Tarkov AND cursor hidden.
+struct GfAudioCfg { bool enabled = true; double peakMin = 0.45, deltaMin = 0.25; int windowMs = 85, burstMs = 3000, tagMs = 750, holdMs = 10000, spacingMs = 55; std::wstring proc = L"EscapeFromTarkov.exe"; };
+static GfAudioCfg g_gfa;
+static std::vector<IAudioMeterInformation*> g_meters; static DWORD g_meterPid = 0; static bool g_meterBound = false; static std::wstring g_meterState;
+static ULONGLONG g_meterNextBind = 0; static double g_peakBase = 0, g_peakNow = 0; static bool g_lmbWas = false; static ULONGLONG g_armUntil = 0, g_lastAudioShotTick = 0, g_lastConfirm = 0;
+static std::vector<ULONGLONG> g_audioShots; static int g_gfTagged = 0, g_burstN = 0; static ULONGLONG g_burstStart = 0; static bool g_comOk = false;
+static void GfAudioLoad() {
+    auto def = [](const wchar_t* k, const wchar_t* v) { if (IniGet(g_ini, L"gunfight_meter", k, L"").empty()) IniSet(L"gunfight_meter", k, v); };
+    def(L"enabled", L"1"); def(L"peak_min", L"0.45"); def(L"delta_min", L"0.25"); def(L"window_ms", L"85"); def(L"burst_ms", L"3000"); def(L"tag_screenshot_ms", L"750");
+    def(L"fight_hold_ms", L"10000"); def(L"auto_spacing_ms", L"55"); def(L"process", L"EscapeFromTarkov.exe");
+    g_gfa.enabled = IniD(L"gunfight_meter", L"enabled", 1) != 0; g_gfa.peakMin = IniD(L"gunfight_meter", L"peak_min", 0.45); g_gfa.deltaMin = IniD(L"gunfight_meter", L"delta_min", 0.25);
+    g_gfa.windowMs = (int)IniD(L"gunfight_meter", L"window_ms", 85); g_gfa.burstMs = (int)IniD(L"gunfight_meter", L"burst_ms", 3000); g_gfa.tagMs = (int)IniD(L"gunfight_meter", L"tag_screenshot_ms", 750);
+    g_gfa.holdMs = (int)IniD(L"gunfight_meter", L"fight_hold_ms", 10000); g_gfa.spacingMs = (int)IniD(L"gunfight_meter", L"auto_spacing_ms", 55); g_gfa.proc = IniGet(g_ini, L"gunfight_meter", L"process", L"EscapeFromTarkov.exe");
+    Log(L"gunfight_meter: enabled=%d peak_min=%.2f delta_min=%.2f window_ms=%d burst_ms=%d tag_screenshot_ms=%d fight_hold_ms=%d process=%ls", (int)g_gfa.enabled, g_gfa.peakMin, g_gfa.deltaMin, g_gfa.windowMs, g_gfa.burstMs, g_gfa.tagMs, g_gfa.holdMs, g_gfa.proc.c_str()); }
+static DWORD FindProcPid(const std::wstring& name) { HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (s == INVALID_HANDLE_VALUE) return 0;
+    PROCESSENTRY32W pe = {}; pe.dwSize = sizeof(pe); DWORD pid = 0; std::wstring ln = Lower(name);
+    if (Process32FirstW(s, &pe)) do { if (Lower(pe.szExeFile) == ln) { pid = pe.th32ProcessID; break; } } while (Process32NextW(s, &pe));
+    CloseHandle(s); return pid; }
+static void MeterRelease() { for (auto* m : g_meters) m->Release(); g_meters.clear(); g_meterBound = false; }
+static void MeterState(const std::wstring& st) { if (st != g_meterState) { g_meterState = st; Log(L"gunfight meter: %ls", st.c_str()); } }
+static void MeterBind() {   // default render endpoint -> session manager -> sessions of the Tarkov PID -> peak meters (read only)
+    MeterRelease(); DWORD pid = FindProcPid(g_gfa.proc); g_meterPid = pid;
+    if (!pid) { MeterState(L"bind FAILED - " + g_gfa.proc + L" not running (fallback: ADS+fire mouse evidence)"); return; }
+    IMMDeviceEnumerator* en = nullptr; IMMDevice* dev = nullptr; IAudioSessionManager2* mgr = nullptr; IAudioSessionEnumerator* se = nullptr; wchar_t err[160] = L"";
+    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
+    if (FAILED(hr)) swprintf(err, 160, L"MMDeviceEnumerator 0x%08lX", (unsigned long)hr);
+    else if (FAILED(hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) swprintf(err, 160, L"default render 0x%08lX", (unsigned long)hr);
+    else if (FAILED(hr = dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr))) swprintf(err, 160, L"session manager 0x%08lX", (unsigned long)hr);
+    else if (FAILED(hr = mgr->GetSessionEnumerator(&se))) swprintf(err, 160, L"session enumerator 0x%08lX", (unsigned long)hr);
+    else { int n = 0; se->GetCount(&n);
+        for (int i = 0; i < n; i++) { IAudioSessionControl* sc = nullptr; if (FAILED(se->GetSession(i, &sc)) || !sc) continue; IAudioSessionControl2* s2 = nullptr;
+            if (SUCCEEDED(sc->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&s2)) && s2) { DWORD sp = 0;
+                if (SUCCEEDED(s2->GetProcessId(&sp)) && sp == pid) { IAudioMeterInformation* mi = nullptr; if (SUCCEEDED(sc->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&mi)) && mi) g_meters.push_back(mi); }
+                s2->Release(); }
+            sc->Release(); }
+        if (g_meters.empty()) swprintf(err, 160, L"no audio session for pid %lu on default render device (%d sessions)", pid, n); }
+    if (se) se->Release(); if (mgr) mgr->Release(); if (dev) dev->Release(); if (en) en->Release();
+    if (!g_meters.empty()) { g_meterBound = true; wchar_t b[160]; swprintf(b, 160, L"bound OK - %ls pid %lu, %d session meter(s)", g_gfa.proc.c_str(), pid, (int)g_meters.size()); MeterState(b); }
+    else MeterState(std::wstring(L"bind FAILED - ") + err + L" (fallback: ADS+fire mouse evidence)"); }
+static bool MeterPeak(double& pk) { pk = 0; bool ok = false; for (auto* m : g_meters) { float v = 0; if (SUCCEEDED(m->GetPeakValue(&v))) { ok = true; pk = std::max(pk, (double)v); } } return ok; }
+static bool IsInActiveRaidView() { HWND fg = GetForegroundWindow(); if (!fg || !g_meterPid) return false; DWORD p = 0; GetWindowThreadProcessId(fg, &p); if (p != g_meterPid) return false;
+    CURSORINFO ci = {}; ci.cbSize = sizeof(ci); if (!GetCursorInfo(&ci)) return false; return !(ci.flags & CURSOR_SHOWING); }   // inventory / stash / menus show the cursor
+static bool RecentAudioFire() { return g_lastAudioShotTick && GetTickCount64() - g_lastAudioShotTick <= (ULONGLONG)g_gfa.holdMs; }
+static bool AudioPrimary() { return g_gfa.enabled && g_meterBound; }
+static void MouseHookSync() {   // v0.5.6: no WH_MOUSE_LL while meter is primary OR Tarkov is not running (idle = no global mouse hook)
+    bool want = !AudioPrimary() && g_meterPid != 0; if (want && !g_mouseHook && !g_hookFailed) MouseHookInstall(); else if (!want && g_mouseHook) MouseHookRemove(); }
+static void MeterTick() {   // ~12 ms timer
+    MouseHookSync();
+    if (!g_gfa.enabled || !g_comOk) return; ULONGLONG now = GetTickCount64();
+    if (!g_meterBound || g_meterPid == 0) { if (now >= g_meterNextBind) { MeterBind(); g_meterNextBind = now + (g_meterPid ? 3000u : 10000u); } if (!g_meterBound) return; }
+    double pk; if (!MeterPeak(pk)) { MeterState(L"session lost - rebinding"); MeterRelease(); g_meterNextBind = now + 500; return; }
+    static ULONGLONG chk = 0; if (now - chk > 3000) { chk = now; DWORD pid = FindProcPid(g_gfa.proc); if (pid != g_meterPid) { MeterState(L"Tarkov pid changed - rebinding"); MeterRelease(); g_meterPid = 0; g_meterNextBind = now; return; } }
+    g_peakNow = pk; bool lmb = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, raid = IsInActiveRaidView();
+    if (!lmb) { g_peakBase = 0.90 * g_peakBase + 0.10 * pk; g_armUntil = 0; }
+    else if (!g_lmbWas) g_armUntil = now + g_gfa.windowMs;   // press edge: arm
+    else if (g_lastConfirm && now - g_lastConfirm >= (ULONGLONG)g_gfa.spacingMs && now - g_lastConfirm <= 400) g_armUntil = now + g_gfa.windowMs;   // full-auto hold: keep re-arming while shots keep coming
+    g_lmbWas = lmb;
+    if (lmb && raid && now <= g_armUntil && pk >= g_gfa.peakMin && pk - g_peakBase >= g_gfa.deltaMin && (!g_lastConfirm || now - g_lastConfirm >= (ULONGLONG)g_gfa.spacingMs)) {
+        g_lastConfirm = now; g_lastAudioShotTick = now; g_armUntil = 0; g_audioShots.push_back(now); if (g_audioShots.size() > 64) g_audioShots.erase(g_audioShots.begin());
+        if (!g_burstStart || now - g_burstStart > (ULONGLONG)g_gfa.burstMs) { if (g_burstN) Log(L"gunfire burst: %d shot(s)", g_burstN); g_burstStart = now; g_burstN = 0; }
+        g_burstN++; if (g_burstN == 1) Log(L"gunfire confirmed (peak %.2f base %.2f)", pk, g_peakBase); } }
+static bool RecentFire() { if (AudioPrimary()) return RecentAudioFire(); return MouseRecentFire(); }
+static bool GunfightActive() {
+    if (AudioPrimary()) return RecentAudioFire();   // v0.5.5: audio-confirmed shots in raid view start the live cone on their own
+    // fallback (meter not bound): v0.5.3 clustered screenshots AND recent ADS+fire mouse event
+    ULONGLONG now = GetTickCount64(); std::vector<const ShotRec*> r; for (auto& s : g_shotRing) if (now - s.t <= GF_WINDOW) r.push_back(&s);
+    if (r.size() < 3) return false; double md = 0;
+    for (size_t i = 0; i < r.size(); i++) for (size_t j = i + 1; j < r.size(); j++) md = std::max(md, hypot(r[i]->x - r[j]->x, r[i]->z - r[j]->z));
+    return md <= GF_CLUSTER && MouseRecentFire(); }
+static void GfTagShot() { ULONGLONG now = GetTickCount64();   // called for every new positioned screenshot
+    if (g_lastAudioShotTick && (now - g_lastAudioShotTick <= (ULONGLONG)g_gfa.tagMs || RecentAudioFire())) { g_gfTagged++; Log(L"screenshot tagged as gunfire (%llu ms after last audio shot)", (unsigned long long)(now - g_lastAudioShotTick)); } }
+static void DrawGunAim(Graphics& g, float x, float y, float dx, float dy, float k) {   // muzzle / flashlight cone: semi-transparent warm wedge + thin centre ray, no arrowhead
+    float L = 34.f * k, half = 0.33f; float c = cosf(half), sn = sinf(half);
+    float ax = dx * c - dy * sn, ay = dx * sn + dy * c, bx = dx * c + dy * sn, by = -dx * sn + dy * c;
+    GraphicsPath gp; gp.AddLine(x, y, x + ax * L, y + ay * L); gp.AddArc(x - L, y - L, 2 * L, 2 * L, atan2f(ay, ax) * 57.29578f, half * 2 * 57.29578f * -1.f); gp.CloseFigure();
+    SolidBrush fb(Color(110, 255, 90, 40)); g.FillPath(&fb, &gp); Pen ol(Color(220, 150, 40, 15), 1.4f * std::max(0.7f, k)); ol.SetLineJoin(LineJoinRound); g.DrawPath(&ol, &gp);
+    Pen ray(Color(220, 255, 140, 60), 1.f * std::max(0.7f, k)); g.DrawLine(&ray, x, y, x + dx * L * 1.05f, y + dy * L * 1.05f); (void)bx; (void)by; }
+static void DrawGunAimFaint(Graphics& g, float x, float y, float dx, float dy, float k) {   // v0.5.3 history marker: fainter, smaller cone
+    float L = 34.f * k, half = 0.33f; float c = cosf(half), sn = sinf(half); float ax = dx * c - dy * sn, ay = dx * sn + dy * c;
+    GraphicsPath gp; gp.AddLine(x, y, x + ax * L, y + ay * L); gp.AddArc(x - L, y - L, 2 * L, 2 * L, atan2f(ay, ax) * 57.29578f, half * 2 * 57.29578f * -1.f); gp.CloseFigure();
+    SolidBrush fb(Color(55, 255, 120, 60)); g.FillPath(&fb, &gp); Pen ol(Color(130, 150, 60, 25), 1.f); g.DrawPath(&ol, &gp);
+    SolidBrush dot(Color(170, 200, 70, 30)); g.FillEllipse(&dot, x - 2.f, y - 2.f, 4.f, 4.f); }
+// v0.5.3: when a fight ends, freeze ONE marker = newest track/pin pose (same pose the live cone used)
+static void GfFreeze() { if (g_pinsMap.empty()) return; if (AudioPrimary() && g_gfTagged == 0) { Log(L"gunfight marker skipped (no screenshot during audio fight)"); return; } g_gfTagged = 0; GfMark mk;
+    if (g_trackOn && !g_trk.empty()) { auto& t = g_trk.back(); mk = {t.x, t.y, t.z, t.fx, t.fz, t.when}; } else if (!g_pins.empty()) { auto& t = g_pins.back(); mk = {t.x, t.y, t.z, t.fx, t.fz, t.when}; } else return;
+    if (!g_gf.empty()) { auto& l = g_gf.back(); if (hypot(l.x - mk.x, l.z - mk.z) < 3 && l.fx * mk.fx + l.fz * mk.fz > 0.98) return; }
+    g_gf.push_back(mk); SaveGunfights(); Log(L"gunfight marker %d saved on %ls: x=%.1f z=%.1f aim (%.3f,%.3f)", (int)g_gf.size(), g_pinsMap.c_str(), mk.x, mk.z, mk.fx, mk.fz); }
+static void ScaledIcon(float k, const std::function<void()>& fn) { float s = g_mkScale; g_mkScale = s * k; fn(); g_mkScale = s; }
+// ---- party members (stub, layer off by default): pins\party.txt, one "name,x,z" per line in game coordinates (same as pin x / z), '#' = comment. Re-read when the file changes.
+struct PartyM { std::wstring name; double x, z; };
+static std::vector<PartyM> g_party; static FILETIME g_partyFt = {0, 0}; static ULONGLONG g_partyChk = 0;
+static void PartyLoad() {
+    ULONGLONG now = GetTickCount64(); if (g_partyChk && now - g_partyChk < 1500) return; g_partyChk = now ? now : 1;
+    std::wstring p = g_dir + L"\\pins\\party.txt"; WIN32_FILE_ATTRIBUTE_DATA fa; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa)) { g_party.clear(); g_partyFt = {0, 0}; return; }
+    if (CompareFileTime(&fa.ftLastWriteTime, &g_partyFt) == 0) return; g_partyFt = fa.ftLastWriteTime; g_party.clear();
+    FILE* f = _wfopen(p.c_str(), L"r, ccs=UTF-8"); if (!f) return; wchar_t line[512];
+    while (fgetws(line, 512, f)) { std::wstring l = line; while (!l.empty() && (l.back() == L'\n' || l.back() == L'\r' || l.back() == L' ')) l.pop_back(); size_t a = l.find(L','); if (l.empty() || l[0] == L'#' || l[0] == L';' || a == std::wstring::npos) continue;
+        size_t b = l.find(L',', a + 1); if (b == std::wstring::npos) continue; PartyM pm; pm.name = l.substr(0, a); while (!pm.name.empty() && pm.name[0] == L' ') pm.name.erase(0, 1);
+        pm.x = _wtof(l.substr(a + 1, b - a - 1).c_str()); pm.z = _wtof(l.substr(b + 1).c_str()); if (g_party.size() < 32) g_party.push_back(pm); }
+    fclose(f); }
+// v0.6.6 window placement + Multiplayer button (part_win.cpp)
+static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void MpButtonMenu(); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
+// v0.6.1 multiplayer (part_net.cpp)
+static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim); static std::wstring MpHeadSuffix();
+static void MpOnShot(const std::wstring& map, double x, double y, double z, double fx, double fz); static void MpTrayAppend(HMENU m); static bool MpTrayCmd(int id);
+static void MpOnAppMsg(UINT msg); static void MpRenderDemo(MapDef* m); static int NetSelfTest(const std::wstring& dir, bool online); static void MpOnTimer(); static void MpStartup(); static void MpShutdown(); static bool MpJoined(); static void MpOnMapChange();
+static void DrawParty(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim) {
+    MpDraw(g, m, mx, my, sc, u0, v0, W, H, slim);   // v0.6.1 friends (Layers > Friends)
+    if (!LyOn(LY_PARTY) || !m) return; PartyLoad(); float k = (slim ? 0.75f : 1.f) * LySz(LY_PARTY); Color c = LyCol(LY_PARTY, LYDEFCOL[LY_PARTY]);
+    for (auto& p : g_party) { double u, v; ToImg(*m, p.x, p.z, u, v); float x = (float)(mx + (u - u0) * sc), y = (float)(my + (v - v0) * sc); if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue;
+        float r = 6.f * k; SolidBrush b(c); Pen o(Color(255, 0, 0, 0), 2.f * k); Pen w(Color(255, 255, 255, 255), 1.2f * k);
+        g.FillEllipse(&b, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&o, x - r - 1, y - r - 1, 2 * r + 2, 2 * r + 2); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
+        if (!p.name.empty()) Text(g, p.name, x + r + 2, y - 8 * k, (slim ? 9.5f : 11.f) * std::max(0.8f, LySz(LY_PARTY)), c, true); } }
+// ---- facing arrow on the current position (= newest pin, its stored facing p.fx / p.fz)
+static void DrawFacing(Graphics& g, float x, float y, float dx, float dy, float k) {
+    Color c = LyCol(LY_FACING, LYDEFCOL[LY_FACING]); float s = k * LySz(LY_FACING);
+    float tip = 40.f * s, back = 12.f * s, wing = 10.f * s, notch = 18.f * s;   // navigation arrow just ahead of the dot (dot stays visible), pointing where the screenshot looked
+    float px = -dy, py = dx;
+    PointF a[4] = {{x + dx * tip, y + dy * tip}, {x + dx * back + px * wing, y + dy * back + py * wing}, {x + dx * notch, y + dy * notch}, {x + dx * back - px * wing, y + dy * back - py * wing}};
+    Pen o(Color(255, 0, 0, 0), 3.2f * std::max(0.6f, s)); o.SetLineJoin(LineJoinRound); g.DrawPolygon(&o, a, 4); SolidBrush b(c); g.FillPolygon(&b, a, 4);
+    Pen w(Color(255, 255, 255, 255), 1.f * std::max(0.6f, s)); w.SetLineJoin(LineJoinRound); g.DrawPolygon(&w, a, 4); }
+
+// ---------------------------------------------------------------- rendering
+static void DrawKey(Graphics& g, float x, float y, Color c) {
+    Pen pn(Color(255, 0, 0, 0), 4.f); Pen pc(c, 2.2f);
+    g.DrawEllipse(&pn, x - 5.f, y - 4.f, 7.f, 7.f); g.DrawLine(&pn, x + 2.f, y, x + 10.f, y);
+    g.DrawEllipse(&pc, x - 5.f, y - 4.f, 7.f, 7.f); g.DrawLine(&pc, x + 2.f, y, x + 10.f, y); g.DrawLine(&pc, x + 8.f, y, x + 8.f, y + 4.f); g.DrawLine(&pc, x + 5.5f, y, x + 5.5f, y + 3.f);
+}
+static void DrawMarker0(Graphics& g, int layer, float x, float y, Color c) {
+    SolidBrush b(c); Pen k(Color(230, 0, 0, 0), 1.2f); SolidBrush kb(Color(255, 0, 0, 0));
+    auto poly = [&](std::initializer_list<PointF> pl) { std::vector<PointF> v(pl); g.FillPolygon(&b, v.data(), (int)v.size()); g.DrawPolygon(&k, v.data(), (int)v.size()); };
+    auto rect = [&](float rx, float ry, float rw, float rh) { g.FillRectangle(&b, rx, ry, rw, rh); g.DrawRectangle(&k, rx, ry, rw, rh); };
+    auto stroke = [&](auto fn) { Pen o(Color(255, 0, 0, 0), 4.2f); Pen p(c, 2.2f); fn(o); fn(p); };
+    switch (layer) {
+    case L_VALUABLE: poly({{x, y - 4.5f}, {x + 4.5f, y}, {x, y + 4.5f}, {x - 4.5f, y}}); break;
+    case L_KEY: DrawKey(g, x - 2, y, c); break;
+    case L_JACKET: rect(x - 4.f, y - 4.f, 8.f, 8.f); break;
+    case L_SAFE: { Pen w(Color(255, 255, 255, 255), 1.6f); g.FillRectangle(&b, x - 5.5f, y - 5.5f, 11.f, 11.f); g.DrawRectangle(&w, x - 5.5f, y - 5.5f, 11.f, 11.f); g.FillEllipse(&kb, x - 1.5f, y - 1.5f, 3.f, 3.f); break; }
+    case L_CACHE: poly({{x, y - 5.5f}, {x + 5.5f, y + 4.5f}, {x - 5.5f, y + 4.5f}}); break;
+    case L_AMMO: rect(x - 5.f, y - 2.5f, 10.f, 5.f); g.FillRectangle(&kb, x + 1.f, y - 2.5f, 1.2f, 5.f); break;            // bullet bar
+    case L_ARMOR: poly({{x - 4.5f, y - 4.5f}, {x + 4.5f, y - 4.5f}, {x + 4.5f, y}, {x, y + 5.f}, {x - 4.5f, y}}); break;     // shield
+    case L_BPDOCS: poly({{x - 3.5f, y - 5.f}, {x + 1.5f, y - 5.f}, {x + 3.5f, y - 3.f}, {x + 3.5f, y + 5.f}, {x - 3.5f, y + 5.f}}); break;   // document
+    case L_CRATE: { Pen o(Color(255, 0, 0, 0), 4.f), p(c, 2.f); g.DrawRectangle(&o, x - 4.f, y - 4.f, 8.f, 8.f); g.DrawRectangle(&p, x - 4.f, y - 4.f, 8.f, 8.f); g.DrawLine(&p, x - 4.f, y - 4.f, x + 4.f, y + 4.f); break; }
+    case L_DEADSCAV: stroke([&](Pen& p) { g.DrawLine(&p, x - 4.f, y - 4.f, x + 4.f, y + 4.f); g.DrawLine(&p, x + 4.f, y - 4.f, x - 4.f, y + 4.f); }); break;   // X
+    case L_DUFFLE: g.FillEllipse(&b, x - 5.5f, y - 3.f, 11.f, 6.f); g.DrawEllipse(&k, x - 5.5f, y - 3.f, 11.f, 6.f); break;
+    case L_FILING: rect(x - 3.5f, y - 5.f, 7.f, 10.f); g.DrawLine(&k, x - 3.5f, y - 1.7f, x + 3.5f, y - 1.7f); g.DrawLine(&k, x - 3.5f, y + 1.7f, x + 3.5f, y + 1.7f); break;
+    case L_GRENADE: g.FillEllipse(&b, x - 4.f, y - 3.f, 8.f, 8.f); g.DrawEllipse(&k, x - 4.f, y - 3.f, 8.f, 8.f); rect(x - 1.5f, y - 5.5f, 3.f, 2.5f); break;
+    case L_LOOSE: g.FillEllipse(&kb, x - 2.8f, y - 2.8f, 5.6f, 5.6f); g.FillEllipse(&b, x - 1.9f, y - 1.9f, 3.8f, 3.8f); break;   // dot
+    case L_MEDS: { SolidBrush rb(Color(255, 220, 40, 40)); poly({{x - 1.8f, y - 5.f}, {x + 1.8f, y - 5.f}, {x + 1.8f, y - 1.8f}, {x + 5.f, y - 1.8f}, {x + 5.f, y + 1.8f}, {x + 1.8f, y + 1.8f}, {x + 1.8f, y + 5.f}, {x - 1.8f, y + 5.f}, {x - 1.8f, y + 1.8f}, {x - 5.f, y + 1.8f}, {x - 5.f, y - 1.8f}, {x - 1.8f, y - 1.8f}});
+        g.FillRectangle(&rb, x - 0.8f, y - 3.5f, 1.6f, 7.f); g.FillRectangle(&rb, x - 3.5f, y - 0.8f, 7.f, 1.6f); break; }   // white cross, red plus
+    case L_MONEY: { g.FillEllipse(&b, x - 4.5f, y - 4.5f, 9.f, 9.f); g.DrawEllipse(&k, x - 4.5f, y - 4.5f, 9.f, 9.f); Pen d(Color(255, 0, 60, 40), 1.3f); g.DrawEllipse(&d, x - 2.f, y - 2.f, 4.f, 4.f); break; }  // coin
+    case L_OTHER: stroke([&](Pen& p) { g.DrawEllipse(&p, x - 3.5f, y - 3.5f, 7.f, 7.f); }); break;   // ring
+    case L_PC: rect(x - 5.f, y - 4.f, 10.f, 6.5f); g.FillRectangle(&b, x - 1.f, y + 2.5f, 2.f, 2.f); g.FillRectangle(&b, x - 3.f, y + 4.f, 6.f, 1.5f); break;   // monitor
+    case L_PROV: poly({{x - 5.f, y - 4.f}, {x + 5.f, y - 4.f}, {x, y + 5.f}}); break;    // inverted triangle
+    case L_TOOLBOX: rect(x - 5.f, y - 2.f, 10.f, 6.f); { Pen o(Color(255, 0, 0, 0), 3.f), p(c, 1.5f); g.DrawRectangle(&o, x - 2.f, y - 4.5f, 4.f, 2.5f); g.DrawRectangle(&p, x - 2.f, y - 4.5f, 4.f, 2.5f); } break;
+    case L_WEAPONBOX: rect(x - 6.5f, y - 2.5f, 13.f, 5.f); g.DrawLine(&k, x - 2.f, y - 2.5f, x - 2.f, y + 2.5f); g.DrawLine(&k, x + 2.f, y - 2.5f, x + 2.f, y + 2.5f); break;   // long box
+    case L_WEAPONMODS: poly({{x - 2.5f, y - 4.5f}, {x + 2.5f, y - 4.5f}, {x + 5.f, y}, {x + 2.5f, y + 4.5f}, {x - 2.5f, y + 4.5f}, {x - 5.f, y}}); break;   // hexagon
+    }
+}
+static void DrawMarker(Graphics& g, int layer, float x, float y, Color c) {
+    if (g_mkScale == 1.f) { DrawMarker0(g, layer, x, y, c); return; }
+    GraphicsState st = g.Save(); g.TranslateTransform(x, y); g.ScaleTransform(g_mkScale, g_mkScale); DrawMarker0(g, layer, 0, 0, c); g.Restore(st); }
+static void DrawMarker(Graphics& g, int layer, float x, float y) { DrawMarker(g, layer, x, y, LCOL[layer]); }
+static void Text(Graphics& g, const std::wstring& s, float x, float y, float size, Color c, bool bold, bool shadow) {
+    FontFamily ff(L"Segoe UI"); Font f(&ff, size, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    if (shadow) { SolidBrush sb(Color(220, 0, 0, 0)); for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx || dy) g.DrawString(s.c_str(), -1, &f, PointF(x + dx, y + dy), &sb); }
+    SolidBrush br(c); g.DrawString(s.c_str(), -1, &f, PointF(x, y), &br);
+}
+static float TextW(const std::wstring& s, float size, bool bold) {
+    static HDC dc = CreateCompatibleDC(nullptr); Graphics g(dc); FontFamily ff(L"Segoe UI"); Font f(&ff, size, bold ? FontStyleBold : FontStyleRegular, UnitPixel);
+    RectF r; g.MeasureString(s.c_str(), -1, &f, PointF(0, 0), &r); return r.Width;
+}
+static const int HEAD = 22, ROWH = 26, COLLAPSED_W = 410;
+// ---- POI icons + colours
+static const Color PCOL[6] = {Color(255, 255, 244, 214), Color(255, 90, 235, 110), Color(255, 80, 220, 255), Color(255, 255, 160, 60), Color(255, 235, 235, 235), Color(255, 225, 175, 110)};
+static void DrawPoiIcon0(Graphics& g, int kind, float x, float y, Color c);
+static void DrawPoiIcon(Graphics& g, int kind, float x, float y, Color c) {
+    if (g_mkScale != 1.f) { GraphicsState st = g.Save(); g.TranslateTransform(x, y); g.ScaleTransform(g_mkScale, g_mkScale); DrawPoiIcon0(g, kind, 0, 0, c); g.Restore(st); return; }
+    DrawPoiIcon0(g, kind, x, y, c); }
+static void DrawPoiIcon0(Graphics& g, int kind, float x, float y, Color c) {
+    SolidBrush b(c); Pen k(Color(240, 0, 0, 0), 1.3f);
+    switch (kind) {
+    case P_EXIT: { g.FillEllipse(&b, x - 5.f, y - 5.f, 10.f, 10.f); g.DrawEllipse(&k, x - 5.f, y - 5.f, 10.f, 10.f); Pen a(Color(255, 0, 60, 0), 1.8f);
+        g.DrawLine(&a, x, y + 3.f, x, y - 3.f); g.DrawLine(&a, x - 2.5f, y - 0.5f, x, y - 3.f); g.DrawLine(&a, x + 2.5f, y - 0.5f, x, y - 3.f); break; }
+    case P_TRANSIT: { PointF d[4] = {{x, y - 6.f}, {x + 6.f, y}, {x, y + 6.f}, {x - 6.f, y}}; g.FillPolygon(&b, d, 4); g.DrawPolygon(&k, d, 4); break; }
+    case P_BTR: { g.FillRectangle(&b, x - 6.f, y - 3.5f, 12.f, 7.f); g.DrawRectangle(&k, x - 6.f, y - 3.5f, 12.f, 7.f); SolidBrush kb(Color(255, 40, 30, 10)); g.FillEllipse(&kb, x - 4.5f, y + 1.f, 3.f, 3.f); g.FillEllipse(&kb, x + 1.5f, y + 1.f, 3.f, 3.f); break; }
+    case P_SPAWN: { Pen o(Color(255, 0, 0, 0), 3.2f), p(c, 1.6f); g.DrawEllipse(&o, x - 3.5f, y - 3.5f, 7.f, 7.f); g.DrawEllipse(&p, x - 3.5f, y - 3.5f, 7.f, 7.f); break; }
+    case P_DOOR: { g.FillRectangle(&b, x - 3.5f, y - 5.f, 7.f, 10.f); g.DrawRectangle(&k, x - 3.5f, y - 5.f, 7.f, 10.f); SolidBrush kb(Color(255, 40, 20, 0)); g.FillEllipse(&kb, x + 0.5f, y - 0.5f, 2.f, 2.f); break; }
+    default: { SolidBrush kb(Color(255, 0, 0, 0)); g.FillEllipse(&kb, x - 2.5f, y - 2.5f, 5.f, 5.f); g.FillEllipse(&b, x - 1.6f, y - 1.6f, 3.2f, 3.2f); }
+    }
+}
+// ---- spawn categories: poi 'spawn' lines carry a category mask in the tier field (tarkov.dev sides/categories); shown per category = g_poi bits SP_SHIFT..
+enum { SP_PMC, SP_PSCAV, SP_AISCAV, SP_SNIPER, SP_BOSS, SP_OTHER, SP_COUNT };
+static const int SP_SHIFT = 8, SP_ALLMASK = ((1 << SP_COUNT) - 1) << SP_SHIFT;
+static const wchar_t* SPNAME[SP_COUNT] = {L"PMC", L"Player Scav", L"AI Scav", L"Sniper", L"Boss", L"Other AI"};
+static const wchar_t* SPMENU[SP_COUNT] = {L"PMC spawns", L"Player Scav spawns", L"AI Scav spawns", L"Sniper Scavs", L"Bosses", L"Other AI"};
+static const Color SPCOL[SP_COUNT] = {Color(255, 70, 170, 255), Color(255, 255, 214, 70), Color(255, 205, 175, 120), Color(255, 255, 120, 210), Color(255, 255, 60, 60), Color(255, 185, 125, 255)};
+static const int SPPRIO[SP_COUNT] = {SP_BOSS, SP_OTHER, SP_SNIPER, SP_PMC, SP_PSCAV, SP_AISCAV};   // a point with several types shows the first ticked one
+static bool SpOn(int c) { return ((g_poi >> (SP_SHIFT + c)) & 1) != 0; }
+static std::wstring SpField(const Poi& p, int i) { size_t b = p.text.find(L'|'); if (b == std::wstring::npos) return i == 0 ? p.text : L""; return i == 0 ? p.text.substr(0, b) : p.text.substr(b + 1); }
+// v0.5.9 spawn categories: single bosses / other AI names can be hidden ([poi] spawn_hide = name|name, case-insensitive)
+static std::set<std::wstring> g_spHide; static bool g_spHideLoaded = false;
+static std::vector<std::wstring> SpSplit(const std::wstring& s) { std::vector<std::wstring> v; for (size_t q = 0; q < s.size();) { size_t e = s.find(L", ", q); if (e == std::wstring::npos) e = s.size(); std::wstring t = s.substr(q, e - q); if (!t.empty()) v.push_back(t); q = e + 2; } return v; }
+static void SpHideLoad() { if (g_spHideLoaded) return; g_spHideLoaded = true; std::wstring v = IniGet(g_ini, L"poi", L"spawn_hide", L"") + L"|";
+    for (size_t a = 0, b; (b = v.find(L'|', a)) != std::wstring::npos; a = b + 1) { std::wstring t = Lower(v.substr(a, b - a)); if (!t.empty()) g_spHide.insert(t); } }
+static void SpHideSave() { std::wstring v; for (auto& t : g_spHide) { if (!v.empty()) v += L"|"; v += t; } IniSet(L"poi", L"spawn_hide", v); }
+static bool SpNameHidden(const std::wstring& n) { SpHideLoad(); return g_spHide.count(Lower(n)) > 0; }
+static bool SpAllHidden(const Poi& p, int c) { if (c != SP_BOSS && c != SP_OTHER) return false; auto v = SpSplit(SpField(p, c == SP_BOSS ? 0 : 1)); if (v.empty()) return false; for (auto& n : v) if (!SpNameHidden(n)) return false; return true; }
+static int SpVis(const Poi& p) { for (int c : SPPRIO) if (((p.tier >> c) & 1) && SpOn(c) && !SpAllHidden(p, c)) return c; return -1; }
+static std::wstring SpLabel(const Poi& p, int c) {
+    if (c == SP_BOSS) { std::wstring s = SpField(p, 0); return s.empty() ? L"Boss" : s; }
+    if (c == SP_OTHER) { std::wstring s = SpField(p, 1); return s.empty() ? L"Other AI" : s; }
+    return SPNAME[c]; }
+static std::wstring SpTip(const Poi& p) {   // hover text: every type of the point
+    std::wstring s; for (int c = 0; c < SP_COUNT; c++) if ((p.tier >> c) & 1) { if (!s.empty()) s += L", "; s += c == SP_BOSS || c == SP_OTHER ? SpLabel(p, c) : std::wstring(SPNAME[c]); }
+    return s; }
+static int CountSpawn(MapDef* m, int c) { int n = 0; if (m) for (auto& p : m->pois) if (p.kind == P_SPAWN && ((p.tier >> c) & 1)) n++; return n; }
+static std::vector<std::wstring> SpNameList(MapDef* m, int c) { std::vector<std::wstring> v; if (m) for (auto& p : m->pois) if (p.kind == P_SPAWN && ((p.tier >> c) & 1)) for (auto& t : SpSplit(SpField(p, c == SP_BOSS ? 0 : 1))) if (std::find(v.begin(), v.end(), t) == v.end()) v.push_back(t); return v; }
+static std::wstring SpNames(MapDef* m, int c) {   // distinct boss / other AI names on this map
+    std::vector<std::wstring> v;
+    if (m) for (auto& p : m->pois) if (p.kind == P_SPAWN && ((p.tier >> c) & 1)) { std::wstring s = SpField(p, c == SP_BOSS ? 0 : 1);
+        for (size_t q = 0; q < s.size();) { size_t e = s.find(L", ", q); if (e == std::wstring::npos) e = s.size(); std::wstring t = s.substr(q, e - q); if (!t.empty() && std::find(v.begin(), v.end(), t) == v.end()) v.push_back(t); q = e + 2; } }
+    std::wstring r; for (auto& t : v) { if (!r.empty()) r += L", "; r += t; } return r; }
+static void DrawSpawnIcon0(Graphics& g, int c, float x, float y, Color col) {
+    SolidBrush b(col); Pen k(Color(240, 0, 0, 0), 1.3f);
+    switch (c) {
+    case SP_PMC: { g.FillEllipse(&b, x - 4.5f, y - 4.5f, 9.f, 9.f); g.DrawEllipse(&k, x - 4.5f, y - 4.5f, 9.f, 9.f); SolidBrush w(Color(255, 255, 255, 255)); g.FillEllipse(&w, x - 1.3f, y - 1.3f, 2.6f, 2.6f); break; }   // filled dot
+    case SP_PSCAV: { Pen o(Color(255, 0, 0, 0), 3.6f), p(col, 2.f); g.DrawEllipse(&o, x - 4.f, y - 4.f, 8.f, 8.f); g.DrawEllipse(&p, x - 4.f, y - 4.f, 8.f, 8.f); break; }   // ring
+    case SP_AISCAV: g.FillRectangle(&b, x - 3.5f, y - 3.5f, 7.f, 7.f); g.DrawRectangle(&k, x - 3.5f, y - 3.5f, 7.f, 7.f); break;   // square
+    case SP_SNIPER: { Pen o(Color(255, 0, 0, 0), 3.4f), p(col, 1.7f); for (Pen* q : {&o, &p}) { g.DrawEllipse(q, x - 3.5f, y - 3.5f, 7.f, 7.f);   // crosshair
+            g.DrawLine(q, x - 6.f, y, x - 2.f, y); g.DrawLine(q, x + 2.f, y, x + 6.f, y); g.DrawLine(q, x, y - 6.f, x, y - 2.f); g.DrawLine(q, x, y + 2.f, x, y + 6.f); } break; }
+    case SP_BOSS: { PointF st[10]; for (int i = 0; i < 10; i++) { float a = -1.5707963f + i * 0.6283185f, r = i % 2 ? 2.8f : 6.8f; st[i] = PointF(x + r * cosf(a), y + 0.5f + r * sinf(a)); }   // star
+        g.FillPolygon(&b, st, 10); g.DrawPolygon(&k, st, 10); break; }
+    default: { PointF t[3] = {{x, y - 5.5f}, {x + 5.5f, y + 4.5f}, {x - 5.5f, y + 4.5f}}; g.FillPolygon(&b, t, 3); g.DrawPolygon(&k, t, 3); break; }   // triangle (other AI)
+    }
+}
+static void DrawSpawnIcon(Graphics& g, int c, float x, float y, Color col) {
+    if (g_mkScale != 1.f) { GraphicsState st = g.Save(); g.TranslateTransform(x, y); g.ScaleTransform(g_mkScale, g_mkScale); DrawSpawnIcon0(g, c, 0, 0, col); g.Restore(st); return; }
+    DrawSpawnIcon0(g, c, x, y, col); }
+
+// ---- buttons (bottom strip; in collapsed mode the single strip holds title + Show + Shots)
+enum { B_NONE = 0, B_HIDE, B_ALL, B_L0, B_L4 = B_L0 + 4, B_ZOOM, B_MAP, B_CLEAR, B_SHOTS, B_SHOW, B_T1, B_T2, B_T3, B_EXITS, B_BTR, B_SPAWNS, B_DOORS, B_LOOT, B_POI,
+       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */ };
+static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 0 none, 1 loot, 2 POI, 3 Clear options (right-click Clear), 4 Track options (right-click Track), 5 Spawns, 6 Map picker
+static bool g_full = false; static int g_fsX = 0, g_fsY = 0, g_fsW = 0, g_fsH = 0;   // full screen + the normal geometry to restore
+struct Card { bool on = false; int layer = 0; double x = 0, z = 0; std::wstring text; RectF r, xr; }; static Card g_card;
+struct Tip { bool on = false; std::wstring text; double wx = 0, wz = 0; }; static Tip g_tip, g_mTip;
+static bool g_hoverOn = true; static POINT g_tipPt = {-1, -1}, g_mTipPt = {-1, -1};
+struct Btn { int id; RectF r; std::wstring label, tip; Color col; bool lit; int layer; };
+static int CountLayer(MapDef* m, int li) { int n = 0; if (m) for (auto& p : m->pts) if (p.layer == li) n++; return n; }
+static int CountPoi(MapDef* m, int kind, int tier = 0) { int n = 0; if (m) for (auto& p : m->pois) if (p.kind == kind && (!tier || p.tier == tier)) n++; return n; }
+// ================================================================ v0.5.8 extract selector: pick one exit / transit per map ([extract] <map>=<name>)
+// The pick gets a double ring + name on every view, an edge arrow when it is off screen, and distance / direction from the newest
+// track point (or pin) in the head line and the mini HUD bar. [extract] only_selected=1 hides the other exits.
+static std::wstring CompassDir(double du, double dv);
+static std::map<std::wstring, std::wstring> g_extSel; static bool g_extOnly = false, g_extLoaded = false, g_extRound = false;
+static void ExtLoad() { if (g_extLoaded) return; g_extLoaded = true; g_extOnly = IniD(L"extract", L"only_selected", 0) != 0;
+    for (auto& mm : g_maps) { std::wstring v = IniGet(g_ini, L"extract", mm.key.c_str(), L""); if (!v.empty()) g_extSel[mm.key] = v; } }
+static std::vector<const Poi*> ExtList(MapDef* m) { std::vector<const Poi*> v; if (!m) return v; for (int k : {P_EXIT, P_TRANSIT}) for (auto& p : m->pois) if (p.kind == k) v.push_back(&p); return v; }
+static const Poi* ExtSel(MapDef* m) { ExtLoad(); if (!m) return nullptr; auto it = g_extSel.find(m->key); if (it == g_extSel.end()) return nullptr;
+    for (auto& p : m->pois) if ((p.kind == P_EXIT || p.kind == P_TRANSIT) && p.text == it->second) return &p; return nullptr; }
+static void ExtSet(MapDef* m, const std::wstring& name) { if (!m) return; ExtLoad(); if (name.empty()) g_extSel.erase(m->key); else g_extSel[m->key] = name;
+    IniSet(L"extract", m->key.c_str(), name); Log(L"extract on %ls: %ls", m->key.c_str(), name.empty() ? L"(none)" : name.c_str()); }
+static bool ExtHidden(MapDef* m, const Poi& p) { if (!g_extOnly || (p.kind != P_EXIT && p.kind != P_TRANSIT)) return false; const Poi* e = ExtSel(m); return e && e != &p; }
+static bool ExtRef(MapDef* m, double& x, double& z) {   // newest own position on this map: track point, else pin
+    if (!m || g_pinsMap != m->key) return false;
+    if (g_trackOn && !g_trk.empty()) { x = g_trk.back().x; z = g_trk.back().z; return true; }
+    if (!g_pins.empty()) { x = g_pins.back().x; z = g_pins.back().z; return true; } return false; }
+static std::wstring ExtDist(MapDef* m) {   // "120 m NE" or empty
+    const Poi* e = ExtSel(m); double x, z; if (!e || !ExtRef(m, x, z)) return L"";
+    double u0, v0, u1, v1; ToImg(*m, x, z, u0, v0); ToImg(*m, e->x, e->z, u1, v1); wchar_t b[48]; swprintf(b, 48, L"%.0f m %ls", hypot(e->x - x, e->z - z), CompassDir(u1 - u0, v1 - v0).c_str()); return b; }
+// ring on the pick; when it is outside the view rect / mini shape, an arrow at the edge pointing to it (with the distance)
+static void DrawExtSel(Graphics& g, MapDef* m, float mx, float my, float mw, float mh, double sc, double u0, double v0, bool round) {
+    const Poi* e = ExtSel(m); if (!e) return; double u, v; ToImg(*m, e->x, e->z, u, v); float x = (float)(mx + (u - u0) * sc), y = (float)(my + (v - v0) * sc);
+    Color c(255, 90, 255, 120); float cx = mx + mw / 2, cy = my + mh / 2, ins = 16.f; bool inside;
+    if (round) { float rx = mw / 2 - ins, ry = mh / 2 - ins, dx = (x - cx) / std::max(1.f, rx), dy = (y - cy) / std::max(1.f, ry); inside = dx * dx + dy * dy <= 1; }
+    else inside = x >= mx + ins && x <= mx + mw - ins && y >= my + ins && y <= my + mh - ins;
+    if (inside) { Pen sh(Color(180, 0, 0, 0), 4.f), p1(c, 2.f); for (float r : {10.f, 15.f}) { g.DrawEllipse(&sh, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&p1, x - r, y - r, 2 * r, 2 * r); }
+        if (((g_poi >> 3) & 1) && LyOn(LY_EXTRACTS)) return;   // the exit label is already drawn by DrawPois
+        std::wstring lab = L"\u25B6 " + e->text; float tw = TextW(lab, 12.f, true), lx = x + 18; if (lx + tw > mx + mw - 4) lx = x - 18 - tw; Text(g, lab, lx, y - 9, 12.f, c, true); return; }
+    float dx = x - cx, dy = y - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy)), ux = dx / len, uy = dy / len, t;
+    if (round) { float rx = mw / 2 - ins, ry = mh / 2 - ins; t = 1.f / sqrtf((ux * ux) / (rx * rx) + (uy * uy) / (ry * ry)); }
+    else { float tx = fabsf(ux) > 1e-4f ? (mw / 2 - ins) / fabsf(ux) : 1e9f, ty = fabsf(uy) > 1e-4f ? (mh / 2 - ins) / fabsf(uy) : 1e9f; t = std::min(tx, ty); }
+    float ax = cx + ux * t, ay = cy + uy * t, px = -uy, py = ux;
+    PointF tri[3] = {{ax + ux * 9, ay + uy * 9}, {ax - ux * 5 + px * 7, ay - uy * 5 + py * 7}, {ax - ux * 5 - px * 7, ay - uy * 5 - py * 7}};
+    SolidBrush fb(c); Pen o(Color(220, 0, 0, 0), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
+    std::wstring d = ExtDist(m); if (!d.empty()) { float tw = TextW(d, 10.f, true); float lx = std::clamp(ax - ux * 14 - tw / 2, mx + 2, mx + mw - tw - 2), ly = std::clamp(ay - uy * 14 - 7, my + 2, my + mh - 16); Text(g, d, lx, ly, 10.f, c, true); } }
+static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr) {
+    std::vector<Btn> v; const float fs = 12.f, pad = 6.f, gap = 3.f, bh = 22.f; float y = 0, x = 10.f; int rows = 1;
+    auto add = [&](int id, const std::wstring& lab, const std::wstring& tip, Color col, bool lit, int layer = -1, float extra = 0) {
+        float w = TextW(lab, fs, true) + 2 * pad + extra; if (x + w > W - 10 && x > 10.f) { x = 10.f; y += ROWH; rows++; }
+        v.push_back({id, RectF(x, y, w, bh), lab, tip, col, lit, layer}); x += w + gap; };
+    if (g_collapsed) {
+        y = 2.f; x = (float)W - 6.f; // right-aligned
+        std::wstring sl = g_shots ? L"Shots ON" : L"Shots OFF"; float ws = TextW(sl, fs, true) + 2 * pad, wsh = TextW(L"Show map", fs, true) + 2 * pad;
+        v.push_back({B_SHOTS, RectF(x - ws, y, ws, bh), sl, L"React to new EFT screenshots (Insert): drop a pin and open the map", Color(255, 90, 210, 120), g_shots, -1});
+        v.push_back({B_SHOW, RectF(x - ws - gap - wsh, y, wsh, bh), L"Show map", L"Expand the map window", Color(255, 230, 230, 230), true, -1});
+        for (auto& b : v) b.r.X -= 26.f + gap;
+        v.push_back({B_EXIT, RectF(x - 26.f, y, 26.f, bh), L"\u2715", L"Exit Mini Map Quest", Color(255, 255, 90, 90), false, -1});
+        return v;
+    }
+    if (QuestViewActive()) add(B_QCLEAR, L"\u2715 Clear quest", L"Clear the quest highlight (also Esc, clicking the QUEST banner, or picking the same quest again). The track is saved first; pins and track are kept.", Color(255, 255, 90, 200), true);
+    int non = 0; for (int i = 0; i < L_COUNT; i++) if ((g_layers >> i) & 1) non++;
+    add(B_LOOT, L"Loot " + std::to_wstring(non) + L"/" + std::to_wstring(L_COUNT) + L" \u25B4", L"Loot layers: one checkbox per loot type, plus All / None", Color(255, 255, 196, 0), g_menu == 1 || non > 0);
+    int pon = 0; for (int i : {0, 1, 2, 3, 4, 6}) if ((g_poi >> i) & 1) pon++;
+    add(B_POI, L"POI " + std::to_wstring(pon) + L"/6 \u25B4", L"Points of interest: label tiers T1/T2/T3, exits, BTR stops, locked doors", Color(255, 255, 236, 190), g_menu == 2 || pon > 0);
+    { int son = 0, first = -1; for (int c : SPPRIO) if (SpOn(c)) { son++; if (first < 0) first = c; }
+      add(B_SPAWNS, L"Spawns " + std::to_wstring(son) + L"/" + std::to_wstring((int)SP_COUNT) + L" \u25B4", L"Spawn points by type (tarkov.dev): PMC, Player Scav, AI Scav, Sniper, Boss, Other AI - one checkbox each",
+          SPCOL[first >= 0 ? first : SP_PMC], g_menu == 5 || son > 0, 500 + (first >= 0 ? first : SP_PMC), 14.f); }
+    { int lon = 0; for (int i = 0; i < LY_COUNT; i++) if (g_ly[i].on) lon++;
+      add(B_LAYERS, L"Lyr \u25B4", L"Layers: every map element type on/off, size and colour (saved in the ini, [layer_styles]). " + std::to_wstring(lon) + L"/" + std::to_wstring((int)LY_COUNT) + L" on", Color(255, 200, 230, 160), g_menu == 7); }
+    { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }   // v0.6.6: same menu as Tray > Multiplayer
+    add(B_ZOOM, L"Zoom " + std::to_wstring(g_zoom) + L"x", L"Cycle zoom 1x up to this map's maximum (2..25x, centred on the newest pin). Mouse wheel zooms at the cursor; drag the map to pan.", Color(255, 120, 190, 255), g_zoom > 1);
+    std::wstring ml = g_manual == L"auto" ? L"Map: Auto (" + (FindMap(g_logMap) ? FindMap(g_logMap)->title : (g_logMap.empty() ? std::wstring(L"?") : g_logMap)) + L")" : L"Map: " + FindMap(g_manual)->title;
+    add(B_MAP, ml + L" \u25B4", L"Pick the map: Auto (from the EFT logs) or any map. Right-click: OBS mode", Color(255, 230, 200, 120), g_menu == 6 || g_manual != L"auto");
+    add(B_CLEAR, L"Clear pins", g_clearShots ? L"Remove this map's pins AND send the images in the EFT Screenshots folder to the Recycle Bin. Right-click for options." : L"Remove the pins on this map. Right-click for options (also clear screenshots folder).", Color(255, 255, 120, 100), g_menu == 3);
+    add(B_SHOTS, g_shots ? L"Shots ON" : L"Shots OFF", L"React to new EFT screenshots (Insert): drop a pin, zoom to it, open the map", Color(255, 90, 210, 120), g_shots);
+    add(B_TRACK, g_trackOn ? L"Track ON" : L"Track", g_trackOn ? L"Track ON: your screenshots (Insert) extend a route line instead of dropping pins. Right-click: clear / save track" : L"Track: when ON, your screenshots draw a route instead of pins (manual - nothing is sent to the game). Right-click: clear / save", Color(255, 90, 230, 255), g_trackOn);
+    if (g_trackOn || !g_trk.empty()) add(B_TCLRBTN, L"Clear track " + std::to_wstring(g_trk.size()), L"Clear the track route on this map (a backup is saved in pin_backups first). Pins are kept." + std::wstring(g_trackOn ? L"" : L" The track is hidden while Track is OFF."), Color(255, 255, 140, 110), false);
+    add(B_QUESTS, L"Quests", L"Open the quest manager (PvE / PvP / PvP Seasonal). Same as the tray menu. If it is already open, bring it to the front.", Color(255, 180, 160, 255), g_qHwnd != nullptr);
+    add(B_MINI, L"Mini", L"Mini-map: show a small always-on-top HUD next to this window (press Mini again to close it)", Color(255, 120, 220, 255), g_mini);
+    {   // window controls, right-aligned: stick-to-bottom toggle, minimise, exit
+        float bw[4] = {0.f, 26.f, 26.f, 26.f}, need = bw[1] + bw[2] + bw[3] + 26.f + 3 * gap;   // full screen, minimise, exit (Hide / On top removed)
+        float rx = (float)W - 10.f - need; if (rx < x) { y += ROWH; rows++; rx = (float)W - 10.f - need; }
+        v.push_back({B_HELP, RectF(rx, y, 26.f, bh), L"?", L"Getting started / help: install, hotkeys, the map window and multiplayer step by step (also tray icon > Getting started / Help; F1 = key overview)", Color(255, 120, 200, 255), false, -1});
+        rx += 26.f + gap;
+        v.push_back({B_FULL, RectF(rx, y, bw[3], bh), L"", g_full ? L"Leave full screen (or double-click the strip)" : L"Full screen on this monitor (double-click the strip to restore)", Color(255, 220, 220, 220), g_full, -1});
+        rx += bw[3] + gap;
+        v.push_back({B_MIN, RectF(rx, y, bw[1], bh), L"\u2013", L"Minimise to the taskbar", Color(255, 220, 220, 220), false, -1});
+        v.push_back({B_EXIT, RectF(rx + bw[1] + gap, y, bw[2], bh), L"\u2715", L"Exit Mini Map Quest (saves settings)", Color(255, 255, 90, 90), false, -1});
+    }
+    int foot = rows * ROWH + 8; if (footOut) *footOut = foot;
+    for (auto& b : v) b.r.Y += (float)(H - foot + 3);
+    if (m && m->img && !m->floors.empty() && H > HEAD + 120) {   // floor selector: a column on the right edge of the map, top floor first (also Num9 / Num3, tray, right-click)
+        auto st = FloorStack(m); int cur = CurFloor(m); float w = 0; for (int fi : st) w = std::max(w, TextW(FloorName(m, fi), fs, true) + 2 * pad);
+        w = std::max(w, TextW(L"Loot by floor", fs, true) + 2 * pad);
+        float fy = (float)HEAD + 36.f, fx = (float)W - 10.f - w;
+        for (int k = (int)st.size() - 1; k >= 0; k--) { int fi = st[k];
+            v.push_back({B_FLOOR0 + 1 + fi, RectF(fx, fy, w, bh), FloorName(m, fi), L"Floor: " + FloorName(m, fi) + (fi < 0 ? L" (plain map)" : L" (tarkov.dev floor plan over the dimmed ground)") + L".  Numpad 9 / 3 = floor up / down whenever the map or mini HUD is shown. New screenshots pick the floor from your height.",
+                Color(255, 150, 235, 170), fi == cur, -1}); fy += bh + 3; }
+        fy += 5; v.push_back({B_LOOTBYFLOOR, RectF(fx, fy, w, bh), L"Loot by floor", L"When ON, only loot and locked doors on the selected floor are shown. Loot uses height/own-data floor; doors use FloorAt (borrowed nearby loot height, F1–F4 labels, or unique plan coverage). When OFF, all loot/doors shown (off-floor loot faded). Maps without floors hide this.",
+            Color(255, 255, 196, 0), g_lootByFloor, -1}); }
+    return v;
+}
+static void DrawButtons(Graphics& g, const std::vector<Btn>& bs) {
+    FontFamily ff(L"Segoe UI"); Font f(&ff, 12.f, FontStyleBold, UnitPixel);
+    for (auto& b : bs) {
+        bool hov = b.id == g_hover; Color bg = b.lit ? Color(255, (BYTE)(b.col.GetR() * 0.30), (BYTE)(b.col.GetG() * 0.30), (BYTE)(b.col.GetB() * 0.30)) : Color(255, 36, 38, 42);
+        if (hov) bg = Color(255, std::min(255, bg.GetR() + 30), std::min(255, bg.GetG() + 30), std::min(255, bg.GetB() + 30));
+        SolidBrush br(bg); g.FillRectangle(&br, b.r); Pen bp(b.lit ? b.col : Color(255, 80, 82, 88), b.lit ? 1.6f : 1.f); g.DrawRectangle(&bp, b.r);
+        float tx = b.r.X + 6; if (b.layer >= 500) { DrawSpawnIcon(g, b.layer - 500, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; }
+        else if (b.layer >= 100) { DrawPoiIcon(g, b.layer - 100, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += b.layer == 100 + P_BTR ? 16 : 14; }
+        else if (b.layer >= 0) { DrawMarker(g, b.layer, b.r.X + 11, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; }
+        if (b.id == B_FULL) { Pen ip(Color(255, 225, 225, 225), 1.4f); float cx = b.r.X + b.r.Width / 2, cy = b.r.Y + b.r.Height / 2;
+            if (!g_full) g.DrawRectangle(&ip, cx - 5.5f, cy - 5.f, 11.f, 10.f);
+            else { g.DrawRectangle(&ip, cx - 5.5f, cy - 2.5f, 8.f, 7.5f); g.DrawLine(&ip, cx - 3.f, cy - 5.f, cx + 5.5f, cy - 5.f); g.DrawLine(&ip, cx + 5.5f, cy - 5.f, cx + 5.5f, cy + 2.5f); }
+            continue; }
+        SolidBrush tb(b.lit ? b.col : Color(255, 170, 170, 170)); g.DrawString(b.label.c_str(), -1, &f, PointF(tx, b.r.Y + 3), &tb);
+    }
+}
+
+// ---- popup menus (drawn inside the overlay window, so they never take focus from the game)
+static int g_spRows = SP_COUNT;   // rows in the Spawns popup (types + nested names)
+static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
+    std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
+    auto bs = Buttons(W, H, m); RectF anchor; for (auto& b : bs) if (b.id == (g_menu == 1 ? B_LOOT : g_menu == 5 ? B_SPAWNS : B_POI)) anchor = b.r;
+    float top = anchor.Y; for (auto& b : bs) top = std::min(top, b.r.Y);
+    const float rh = 21.f;
+    if (g_menu == 7) {   // v0.5.0 Layers panel: one row per element type: [x] name   - size +   colour swatch (click = next colour, last = default)
+        for (auto& b : bs) if (b.id == B_LAYERS) anchor = b.r;
+        float pw = 420, ph = 30 + (LY_COUNT + 3) * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = std::max(4.f, top - ph - 4); panel = RectF(px, py, pw, ph);
+        v.push_back({B_LYRESET, RectF(px + pw - 120, py + 5, 114, 20), L"Reset defaults", L"", Color(255, 230, 230, 230), false, -1});
+        for (int i = 0; i < LY_COUNT; i++) { float y = py + 30 + (i + (i > LY_TRACK ? 3 : 0)) * rh;
+            if (i == LY_TRACK) {   // v0.5.2: nested sub-rows under Track (on/off only)
+                v.push_back({B_LYSUB0, RectF(px + 30, y + rh, 208, rh - 1), L"\u21B3 Direction ticks", L"", LyCol(LY_TRACK, LYDEFCOL[LY_TRACK]), g_trackDirTicks, -7});
+                v.push_back({B_LYSUB0 + 1, RectF(px + 30, y + 2 * rh, 208, rh - 1), L"\u21B3 Gunfight aim (during fights)", L"", Color(255, 255, 90, 40), g_gunAim, -7});
+                v.push_back({B_LYSUB0 + 2, RectF(px + 30, y + 3 * rh, 208, rh - 1), L"\u21B3 Gunfight history", L"", Color(255, 200, 120, 80), g_gunHist, -7}); }
+            v.push_back({B_LY0 + 4 * i, RectF(px + 6, y, 232, rh - 1), LYTITLE[i], L"", LyCol(i, LYDEFCOL[i]), g_ly[i].on, -7});
+            v.push_back({B_LY0 + 4 * i + 1, RectF(px + 244, y + 1, 22, rh - 3), L"\u2212", L"", Color(255, 230, 230, 230), false, -8});
+            v.push_back({B_LY0 + 4 * i + 2, RectF(px + 312, y + 1, 22, rh - 3), L"+", L"", Color(255, 230, 230, 230), false, -8});
+            v.push_back({B_LY0 + 4 * i + 3, RectF(px + 342, y + 1, 70, rh - 3), g_ly[i].hasCol ? LyColStr(i) : L"default", L"", LyCol(i, LYDEFCOL[i]), g_ly[i].hasCol, -9}); }
+        return v; }
+    if (g_menu == 6) {   // Map picker: Auto + every loaded map (two columns when long)
+        for (auto& b : bs) if (b.id == B_MAP) anchor = b.r;
+        int n = (int)g_maps.size() + 1, cols = n > 8 ? 2 : 1, rows = (n + cols - 1) / cols; float cw = 190.f, pw = cols * cw + 12, ph = 30 + rows * rh + 8;
+        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        for (int i = 0; i < n; i++) { std::wstring lab = i == 0 ? L"Auto (EFT logs)" : g_maps[i - 1].title; bool cur = i == 0 ? g_manual == L"auto" : g_manual == g_maps[i - 1].key;
+            if (i == 0 && FindMap(g_logMap)) lab += L": " + FindMap(g_logMap)->title;
+            v.push_back({B_MMAP0 + i, RectF(px + 6 + (i / rows) * cw, py + 30 + (i % rows) * rh, cw - 4, rh - 1), lab, L"", Color(255, 230, 200, 120), cur, -5}); }
+        return v; }
+    if (g_menu == 4) {
+        for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
+        float pw = 260, ph = 30 + 2 * rh + 12, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_TCLEAR, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Clear track (" + std::to_wstring(g_trk.size()) + L" points)", L"", Color(255, 255, 120, 100), false, -6});
+        v.push_back({B_TSAVE, RectF(px + 6, py + 32 + rh, pw - 12, rh - 1), L"Save track (CSV + PNG to tracks folder)", L"", Color(255, 90, 230, 255), false, -6});
+        return v; }
+    if (g_menu == 5) {   // Spawns: one checkbox per type (icon + colour = legend), All / None; v0.5.9: each boss / other AI name nested below its type
+        auto bn = SpNameList(m, SP_BOSS), on = SpNameList(m, SP_OTHER); g_spRows = SP_COUNT + (int)bn.size() + (int)on.size();
+        float pw = 340, ph = 30 + g_spRows * rh + 48, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_SPALL, RectF(px + pw - 104, py + 5, 46, 20), L"All", L"", Color(255, 230, 230, 230), (g_poi & SP_ALLMASK) == SP_ALLMASK, -1});
+        v.push_back({B_SPNONE, RectF(px + pw - 54, py + 5, 48, 20), L"None", L"", Color(255, 230, 230, 230), (g_poi & SP_ALLMASK) == 0, -1});
+        int row = 0, k = 0;
+        for (int c = 0; c < SP_COUNT; c++) { std::wstring lab = std::wstring(SPMENU[c]) + L"  " + std::to_wstring(CountSpawn(m, c));
+            v.push_back({B_MSPAWN0 + c, RectF(px + 6, py + 30 + row * rh, pw - 12, rh - 1), lab, L"", SPCOL[c], SpOn(c), 500 + c}); row++;
+            if (c == SP_BOSS || c == SP_OTHER) for (auto& n : (c == SP_BOSS ? bn : on)) { if (k < 64) v.push_back({B_SPNAME0 + k, RectF(px + 30, py + 30 + row * rh, pw - 36, rh - 1), L"\u21B3 " + n, L"", SPCOL[c], SpOn(c) && !SpNameHidden(n), -5}); row++; k++; } }
+        return v; }
+    if (g_menu == 3) {
+        for (auto& b : bs) if (b.id == B_CLEAR) anchor = b.r;
+        float pw = 290, ph = 30 + 3 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_MCLRSHOTS, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Also clear screenshots folder", L"", Color(255, 255, 160, 120), g_clearShots, -5});
+        v.push_back({B_MCLRTRACK, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Also clear track (" + std::to_wstring(g_trk.size()) + L" points)", L"", Color(255, 90, 230, 255), g_clearTrack, -5});
+        v.push_back({B_MCLRNOW, RectF(px + 6, py + 32 + 2 * rh, pw - 12, rh - 1), g_clearShots ? L"Clear pins + screenshots now" : L"Clear pins now", L"", Color(255, 255, 120, 100), false, -6});
+        return v;
+    }
+    if (g_menu == 8) {   // v0.5.8 extract picker: only-selected toggle, None, every exit / transit of this map
+        auto ex = ExtList(m); const Poi* sel = ExtSel(m); float pw = 300, ph = 30 + (ex.size() + 2) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_EXTONLY, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Only show the selected extract", L"", Color(255, 90, 255, 120), g_extOnly, -5});
+        v.push_back({B_EXT0, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"None (no extract selected)", L"", Color(255, 220, 220, 225), sel == nullptr, -5});
+        for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (2 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"", PCOL[ex[i]->kind], ex[i] == sel, 100 + ex[i]->kind});
+        return v; }
+    if (g_menu == 1) {
+        int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0; float cw = 200.f, pw = 2 * cw + 12, ph = 30 + (rows + 1 + flRow) * rh + 8;
+        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_MHOVER, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Hover labels (name under the mouse)", L"", Color(255, 250, 245, 200), g_hoverOn, -5});
+        if (flRow) v.push_back({B_LOOTBYFLOOR, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Loot by floor (only active floor)", L"When ON, only loot and locked doors on the selected floor are shown. When OFF, all are shown (off-floor loot faded).", Color(255, 150, 235, 170), g_lootByFloor, -5});
+        v.push_back({B_MALL, RectF(px + pw - 104, py + 5, 46, 20), L"All", L"", Color(255, 230, 230, 230), (g_layers & L_ALLMASK) == L_ALLMASK, -1});
+        v.push_back({B_MNONE, RectF(px + pw - 54, py + 5, 48, 20), L"None", L"", Color(255, 230, 230, 230), (g_layers & L_ALLMASK) == 0, -1});
+        static const int order[L_COUNT] = {L_VALUABLE, L_KEY, L_CACHE, L_SAFE, L_JACKET, L_AMMO, L_ARMOR, L_BPDOCS, L_CRATE, L_DEADSCAV, L_DUFFLE,
+                                           L_FILING, L_GRENADE, L_LOOSE, L_MEDS, L_MONEY, L_OTHER, L_PC, L_PROV, L_TOOLBOX, L_WEAPONBOX, L_WEAPONMODS};
+        for (int k = 0; k < L_COUNT; k++) { int li = order[k]; float x = px + 6 + (k / rows) * cw, y = py + 30 + (1 + flRow) * rh + (k % rows) * rh;
+            v.push_back({B_MLOOT0 + li, RectF(x, y, cw - 4, rh - 1), std::wstring(LTITLE[li]) + L"  " + std::to_wstring(CountLayer(m, li)), Clickable(li) ? L"click" : L"", LCOL[li], ((g_layers >> li) & 1) != 0, li}); }
+    } else {
+        static const int bits[6] = {0, 1, 2, 3, 4, 6};
+        static const wchar_t* names[6] = {L"T1  major areas", L"T2  smaller spots", L"T3  minor callouts", L"Exits + transits", L"BTR stops", L"Locked doors"};
+        int counts[6] = {CountPoi(m, P_PLACE, 1), CountPoi(m, P_PLACE, 2), CountPoi(m, P_PLACE, 3), CountPoi(m, P_EXIT) + CountPoi(m, P_TRANSIT), CountPoi(m, P_BTR), CountPoi(m, P_DOOR)};
+        static const int icon[6] = {-2, -3, -4, 100 + P_EXIT, 100 + P_BTR, 100 + P_DOOR};
+        float pw = 260, ph = 30 + 7 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        { const Poi* e = ExtSel(m); v.push_back({B_EXTPICK, RectF(px + 6, py + 32 + 6 * rh, pw - 12, rh - 1), L"Extract: " + (e ? e->text : std::wstring(L"none")) + L"  \u25B8", L"", Color(255, 90, 255, 120), false, -6}); }   // v0.5.8
+        for (int k = 0; k < 6; k++) { Color c = k < 3 ? (k == 0 ? Color(255, 255, 240, 205) : k == 1 ? Color(255, 220, 228, 238) : Color(255, 180, 192, 205)) : PCOL[k == 3 ? P_EXIT : k == 4 ? P_BTR : P_DOOR];
+            v.push_back({B_MPOI0 + bits[k], RectF(px + 6, py + 30 + k * rh, pw - 12, rh - 1), std::wstring(names[k]) + L"  " + std::to_wstring(counts[k]), L"", c, ((g_poi >> bits[k]) & 1) != 0, icon[k]}); }
+    }
+    return v;
+}
+// v0.5.1: every popup stays fully inside the client area. It opens upward from its button; if that runs past the top it is moved down
+// (it may cover the button bar); if it is taller than the window, the rows scroll (mouse wheel) under a fixed header (title, All / None / Reset).
+static int g_menuScroll = 0, g_menuScrollMax = 0, g_menuLast = 0; static const float MENU_HDR = 28.f;
+static std::vector<Btn> MenuItems(int W, int H, MapDef* m, RectF& panel) {
+    auto v = MenuItems0(W, H, m, panel); if (v.empty()) { g_menuScrollMax = 0; return v; }
+    if (g_menu != g_menuLast) { g_menuLast = g_menu; g_menuScroll = 0; }
+    const float top = 4.f, bot = (float)H - 4.f, left = 4.f, right = (float)W - 4.f;
+    float dx = 0, dy = 0; if (panel.GetRight() > right) dx = right - panel.GetRight(); if (panel.X + dx < left) dx = left - panel.X; if (panel.Y < top) dy = top - panel.Y;
+    panel.X += dx; panel.Y += dy; for (auto& b : v) { b.r.X += dx; b.r.Y += dy; }
+    if (panel.Width > right - left) panel.Width = right - left;
+    float over = panel.GetBottom() - bot; g_menuScrollMax = over > 0 ? (int)ceil(over) : 0; g_menuScroll = std::clamp(g_menuScroll, 0, g_menuScrollMax);
+    if (over > 0) { panel.Height = bot - panel.Y; float hdr = panel.Y + MENU_HDR; std::vector<Btn> o;
+        for (auto& b : v) { if (b.r.Y < hdr - 1) { o.push_back(b); continue; } b.r.Y -= (float)g_menuScroll; if (b.r.Y >= hdr - 1 && b.r.GetBottom() <= panel.GetBottom() + 0.5f) o.push_back(b); }
+        v.swap(o); }
+    return v; }
+static void MenuScroll(int notches) { if (!g_menu || g_menuScrollMax <= 0) return; g_menuScroll = std::clamp(g_menuScroll - notches * 63, 0, g_menuScrollMax); }
+static void DrawMenuScrollHint(Graphics& g, const RectF& p) {   // small up / down arrows at the right edge when the rows scroll
+    if (g_menuScrollMax <= 0) return; g.ResetClip(); SolidBrush on(Color(255, 230, 230, 120)), off(Color(255, 80, 80, 86)); float x = p.GetRight() - 12, y0 = p.Y + MENU_HDR + 2, y1 = p.GetBottom() - 4;
+    PointF up[3] = {{x - 5, y0 + 6}, {x + 5, y0 + 6}, {x, y0}}; g.FillPolygon(g_menuScroll > 0 ? &on : &off, up, 3);
+    PointF dn[3] = {{x - 5, y1 - 6}, {x + 5, y1 - 6}, {x, y1}}; g.FillPolygon(g_menuScroll < g_menuScrollMax ? &on : &off, dn, 3);
+    float th = std::max(14.f, (y1 - y0 - 16) * (p.Height - MENU_HDR) / (p.Height - MENU_HDR + g_menuScrollMax)), ty = y0 + 8 + (y1 - y0 - 16 - th) * g_menuScroll / (float)g_menuScrollMax;
+    SolidBrush tb(Color(200, 160, 160, 170)); g.FillRectangle(&tb, x - 1.5f, ty, 3.f, th); }
+static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
+    RectF p; auto items = MenuItems(W, H, m, p); if (items.empty()) return; GraphicsState mst = g.Save(); g.SetClip(p); struct MenuRestore { Graphics& g; GraphicsState s; ~MenuRestore() { g.Restore(s); } } mres{g, mst};
+    const float sy = (float)g_menuScroll;
+    SolidBrush bg(Color(248, 22, 24, 28)); g.FillRectangle(&bg, p); Pen bp(Color(255, 120, 120, 128), 1.f); g.DrawRectangle(&bp, p);
+    FontFamily ff(L"Segoe UI"); Font fb(&ff, 12.f, FontStyleBold, UnitPixel), fr(&ff, 12.f, FontStyleRegular, UnitPixel);
+    SolidBrush hb(Color(255, 235, 235, 235));
+    if (g_menu == 7) { g.DrawString(L"Layers (on / size / colour)", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
+        for (auto& b : items) { bool hov = b.id == g_hover; int li = (b.id - B_LY0) / 4;
+            if (b.layer == -1 || b.layer == -8) { SolidBrush br(hov ? Color(255, 70, 72, 78) : Color(255, 44, 46, 52)); g.FillRectangle(&br, b.r); Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r);
+                RectF tr; g.MeasureString(b.label.c_str(), -1, &fb, PointF(0, 0), &tr); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + (b.r.Width - tr.Width) / 2, b.r.Y + (b.r.Height - tr.Height) / 2), &hb);
+                if (b.layer == -8 && (b.id - B_LY0) % 4 == 1) { wchar_t t[16]; swprintf(t, 16, L"%.2gx", g_ly[li].size); RectF sr; g.MeasureString(t, -1, &fr, PointF(0, 0), &sr); SolidBrush sb(Color(255, 220, 220, 225)); g.DrawString(t, -1, &fr, PointF(b.r.X + 23 + (44 - sr.Width) / 2, b.r.Y + 1), &sb); }
+                continue; }
+            if (hov) { SolidBrush br(Color(255, 50, 52, 60)); g.FillRectangle(&br, b.r); }
+            if (b.layer == -7) { float cx = b.r.X + 3, cy = b.r.Y + 4; Pen cp(Color(255, 170, 170, 176), 1.2f); g.DrawRectangle(&cp, cx, cy, 12.f, 12.f);
+                if (b.lit) { Pen ck(Color(255, 120, 230, 120), 2.f); g.DrawLine(&ck, cx + 2.5f, cy + 6.f, cx + 5.f, cy + 9.f); g.DrawLine(&ck, cx + 5.f, cy + 9.f, cx + 10.f, cy + 3.f); }
+                SolidBrush tb(b.lit ? Color(255, 235, 235, 235) : Color(255, 150, 150, 156)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 22, b.r.Y + 2), &tb); continue; }
+            if (b.layer == -9) { SolidBrush sw(b.col); g.FillRectangle(&sw, b.r.X + 2, b.r.Y + 3, 14.f, b.r.Height - 6); Pen pp(Color(255, 0, 0, 0), 1.f); g.DrawRectangle(&pp, b.r.X + 2, b.r.Y + 3, 14.f, b.r.Height - 6);
+                Font fs(&ff, 10.f, FontStyleRegular, UnitPixel); SolidBrush tb(Color(255, 200, 200, 205)); g.DrawString(b.label.c_str(), -1, &fs, PointF(b.r.X + 20, b.r.Y + 2), &tb); } }
+        Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146));
+        { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR)); g.DrawString(L"Colour: click to cycle (after the last colour it goes back to default). Saved in MiniMapQuest.ini [layer_styles]. The loot / POI / spawn menus still pick which types are shown.", -1, &fs, RectF(p.X + 8, p.Y + 30 + (LY_COUNT + 3) * 21.f + 2 - sy, p.Width - 16, 30), nullptr, &gb); g.Restore(fs0); }
+        DrawMenuScrollHint(g, p); return; }
+    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 4 ? L"Track (route from your screenshots)" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
+    for (auto& b : items) {
+        bool hov = b.id == g_hover;
+        if (b.id == B_MALL || b.id == B_MNONE || b.id == B_SPALL || b.id == B_SPNONE) { SolidBrush br(hov ? Color(255, 70, 72, 78) : Color(255, 44, 46, 52)); g.FillRectangle(&br, b.r); Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r);
+            RectF tr; g.MeasureString(b.label.c_str(), -1, &fb, PointF(0, 0), &tr); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + (b.r.Width - tr.Width) / 2, b.r.Y + 3), &hb); continue; }
+        if (hov) { SolidBrush br(Color(255, 50, 52, 60)); g.FillRectangle(&br, b.r); }
+        if (b.layer == -6) { Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r); SolidBrush tb(b.col); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + 8, b.r.Y + 2), &tb); continue; }
+        if (b.layer == -5) { float cx = b.r.X + 3, cy = b.r.Y + 4; Pen cp(Color(255, 170, 170, 176), 1.2f); g.DrawRectangle(&cp, cx, cy, 12.f, 12.f);
+            if (b.lit) { Pen ck(Color(255, 120, 230, 120), 2.f); g.DrawLine(&ck, cx + 2.5f, cy + 6.f, cx + 5.f, cy + 9.f); g.DrawLine(&ck, cx + 5.f, cy + 9.f, cx + 10.f, cy + 3.f); }
+            SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 22, b.r.Y + 2), &tb);
+            if (b.id != B_MCLRSHOTS) continue; Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 130, 130, 136)); g.DrawString(L"(to Recycle Bin)", -1, &fs, PointF(b.r.X + 196, b.r.Y + 4), &gb); continue; }
+        float cx = b.r.X + 3, cy = b.r.Y + 4; Pen cp(Color(255, 170, 170, 176), 1.2f); g.DrawRectangle(&cp, cx, cy, 12.f, 12.f);
+        if (b.lit) { Pen ck(Color(255, 120, 230, 120), 2.f); g.DrawLine(&ck, cx + 2.5f, cy + 6.f, cx + 5.f, cy + 9.f); g.DrawLine(&ck, cx + 5.f, cy + 9.f, cx + 10.f, cy + 3.f); }
+        float ix = b.r.X + 29, iy = b.r.Y + b.r.Height / 2;
+        if (b.layer >= 500) DrawSpawnIcon(g, b.layer - 500, ix, iy, b.col); else if (b.layer >= 100) DrawPoiIcon(g, b.layer - 100, ix, iy, b.col); else if (b.layer >= 0) DrawMarker(g, b.layer, ix, iy, b.col);
+        else { Font ft(&ff, b.layer == -2 ? 12.f : 11.f, b.layer == -2 ? FontStyleBold : FontStyleRegular, UnitPixel); SolidBrush tb(b.col); g.DrawString(L"Aa", -1, &ft, PointF(ix - 9, iy - 8), &tb); }
+        SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 42, b.r.Y + 2), &tb);
+        if (!b.tip.empty()) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 130, 130, 136)); RectF tr; g.MeasureString(b.label.c_str(), -1, &fr, PointF(0, 0), &tr); g.DrawString(L"info card", -1, &fs, PointF(b.r.X + 44 + tr.Width, b.r.Y + 4), &gb); }
+    }
+    if (g_menu == 5) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146)); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
+        g.DrawString(L"Hover a spawn to see all its types. A point with several types shows the first ticked one: Boss > Other AI > Sniper > PMC > Player Scav > AI Scav.", -1, &fs,
+            RectF(p.X + 8, p.Y + 30 + g_spRows * 21.f + 3 - sy, p.Width - 16, 44), nullptr, &gb); }
+    DrawMenuScrollHint(g, p);
+}
+// ---- info card for Keys / Valuables / Caches
+static void DrawCard(Graphics& g, float mx, float my, float mw, float mh, float px, float py) {
+    if (!g_card.on) return;
+    FontFamily ff(L"Segoe UI"); Font ft(&ff, 13.f, FontStyleBold, UnitPixel), fb(&ff, 12.f, FontStyleRegular, UnitPixel), fh(&ff, 10.5f, FontStyleRegular, UnitPixel);
+    std::wstring title = g_card.text, body; size_t nl = title.find(L'\n'); if (nl != std::wstring::npos) { body = title.substr(nl + 1); title = title.substr(0, nl); }
+    while (!body.empty() && body[0] == L'\n') body.erase(0, 1);
+    const float cw = 360.f; RectF tr, br; StringFormat sf; g.MeasureString(title.c_str(), -1, &ft, RectF(0, 0, cw - 52, 1000), &sf, &tr);
+    g.MeasureString(body.empty() ? L" " : body.c_str(), -1, &fb, RectF(0, 0, cw - 20, 2000), &sf, &br);
+    float ch = 10 + tr.Height + 6 + (body.empty() ? 0 : br.Height) + 22;
+    float cx = px + 16, cy = py - 20; if (cx + cw > mx + mw - 4) cx = px - 16 - cw; cx = std::clamp(cx, mx + 4, mx + mw - cw - 4); cy = std::clamp(cy, my + 4, std::max(my + 4, my + mh - ch - 4));
+    g_card.r = RectF(cx, cy, cw, ch); g_card.xr = RectF(cx + cw - 24, cy + 4, 20, 20);
+    SolidBrush bg(Color(250, 18, 20, 24)); g.FillRectangle(&bg, g_card.r); Pen bp(LCOL[g_card.layer], 1.6f); g.DrawRectangle(&bp, g_card.r);
+    Pen lp(Color(200, 255, 255, 255), 1.f); g.DrawLine(&lp, px, py, std::clamp(px, cx, cx + cw), std::clamp(py, cy, cy + ch));
+    DrawMarker(g, g_card.layer, cx + 14, cy + 4 + tr.Height / 2 + 6, LCOL[g_card.layer]);
+    SolidBrush tb(LCOL[g_card.layer]); g.DrawString(title.c_str(), -1, &ft, RectF(cx + 26, cy + 8, cw - 52, tr.Height + 4), &sf, &tb);
+    bool hov = g_hover == B_CARDX; SolidBrush xb(hov ? Color(255, 200, 60, 60) : Color(255, 60, 62, 70)); g.FillRectangle(&xb, g_card.xr);
+    Pen xp(Color(255, 240, 240, 240), 1.8f); RectF& x = g_card.xr; g.DrawLine(&xp, x.X + 6, x.Y + 6, x.X + 14, x.Y + 14); g.DrawLine(&xp, x.X + 14, x.Y + 6, x.X + 6, x.Y + 14);
+    SolidBrush wb(Color(255, 225, 225, 225)); if (!body.empty()) g.DrawString(body.c_str(), -1, &fb, RectF(cx + 10, cy + 10 + tr.Height + 6, cw - 20, br.Height + 4), &sf, &wb);
+    SolidBrush gb(Color(255, 120, 120, 128)); g.DrawString(L"tarkov.dev data    click elsewhere or X to close", -1, &fh, PointF(cx + 10, cy + ch - 17), &gb);
+}
+static int FrameHeight(MapDef* m) {
+    if (g_collapsed) return 26;
+    Buttons(g_W, 0, m, &g_foot); const int FOOT = g_foot;
+    if (g_H > 0) return std::max(g_H, HEAD + 120 + FOOT);   // size chosen by dragging the edges
+    if (!m || !m->img) return HEAD + 160 + FOOT;
+    double fu0, fv0, fu1, fv1; FitRect(m, fu0, fv0, fu1, fv1); int mh = (int)((double)g_W * (fv1 - fv0) / (fu1 - fu0)); return HEAD + std::min(mh, g_maxH - HEAD - FOOT) + FOOT;
+}
+static void ClampView(MapDef* m, double vw, double vh) {
+    if (!m || !m->img) return; double iw = m->img->GetWidth(), ih = m->img->GetHeight();
+    if (g_cu < 0) { g_cu = iw / 2; g_cv = ih / 2; }
+    g_cu = vw >= iw ? iw / 2 : std::clamp(g_cu, vw / 2, iw - vw / 2); g_cv = vh >= ih ? ih / 2 : std::clamp(g_cv, vh / 2, ih - vh / 2);
+}
+static std::wstring HeadText(MapDef* m) {
+    std::wstring k = CurMap();
+    std::wstring s = m ? m->title : (k.empty() ? L"Map: unknown" : L"Map: " + k + L" (not supported)");
+    s += L"   pins: " + std::to_wstring(g_pins.size()); if (!g_pins.empty()) s += L"  last " + g_pins.back().when;
+    if (const Poi* e = ExtSel(m)) { std::wstring d = ExtDist(m); s += L"   \u25B6 " + e->text + (d.empty() ? L"" : L"  " + d); }   // v0.5.8
+    s += MpHeadSuffix();   // v0.6.1
+    if (!g_notice.empty() && GetTickCount64() < g_noticeUntil) s += L"   - " + g_notice;
+    return s;
+}
+
+// ---- hi-res tiles: maps\tiles\<map>\<z>\<x>_<y>.jpg (tarkov.dev tile grid; base image is the zoom-m.zoom stitch offset by origin)
+struct TileEnt { Bitmap* b; ULONGLONG used; };
+static std::map<std::wstring, TileEnt> g_tiles; static ULONGLONG g_tileTick = 0;
+static Bitmap* GetTileP(const std::wstring& p, bool argb) {
+    auto it = g_tiles.find(p); if (it != g_tiles.end()) { it->second.used = ++g_tileTick; return it->second.b; }
+    Bitmap* b = nullptr; if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) { b = Bitmap::FromFile(p.c_str()); if (b && b->GetLastStatus() != Ok) { delete b; b = nullptr; } }
+    if (b && argb) {   // floor overlay tiles are palette PNGs with alpha: convert once to 32bpp PARGB (fast, correct blending)
+        Bitmap* c = new Bitmap((INT)b->GetWidth(), (INT)b->GetHeight(), PixelFormat32bppPARGB); { Graphics cg(c); cg.SetCompositingMode(CompositingModeSourceCopy); cg.DrawImage(b, 0, 0, (INT)b->GetWidth(), (INT)b->GetHeight()); } delete b; b = c; }
+    if (g_tiles.size() >= 360) {   // LRU eviction
+        auto old = g_tiles.begin(); for (auto i = g_tiles.begin(); i != g_tiles.end(); ++i) if (i->second.used < old->second.used) old = i;
+        delete old->second.b; g_tiles.erase(old); }
+    g_tiles[p] = {b, ++g_tileTick}; return b;
+}
+static Bitmap* GetTile(MapDef* m, int z, int tx, int ty) {
+    return GetTileP(g_dir + L"\\maps\\tiles\\" + m->key + L"\\" + std::to_wstring(z) + L"\\" + std::to_wstring(tx) + L"_" + std::to_wstring(ty) + L".jpg", false); }
+static bool g_draftPan = false;   // v0.5.5b: dragging / numpad panning -> skip hi-res + floor tiles
+static bool g_draftMap = false;   // v0.5.6: map switch first paint -> also skip POI/loot/markers (then timer 22 does the full Present)
+static int g_lastTileL = 0;   // tile level used by the last DrawTiles (render tests)
+static void DrawTiles(Graphics& g, MapDef* m, double u0, double v0, double vw, double vh, double sc, float mx, float my) {
+    if (m->tileLevels.empty() || sc < 1.45) return;
+    int L = m->tileLevels.back(); for (int z : m->tileLevels) if (pow(2.0, z - m->zoom) >= sc * 0.8) { L = z; break; } g_lastTileL = L;
+    double f = pow(2.0, L - m->zoom), ts = 256.0 / f;   // tile size in base-image px
+    int tx0 = (int)floor((u0 + m->ox) / ts), tx1 = (int)floor((u0 + vw + m->ox) / ts), ty0 = (int)floor((v0 + m->oy) / ts), ty1 = (int)floor((v0 + vh + m->oy) / ts);
+    ImageAttributes ia; ia.SetWrapMode(WrapModeTileFlipXY); auto pom = g.GetPixelOffsetMode(); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    auto SX = [&](int tx) { return (REAL)floor(mx + (tx * ts - m->ox - u0) * sc + 0.5); }; auto SY = [&](int ty) { return (REAL)floor(my + (ty * ts - m->oy - v0) * sc + 0.5); };
+    for (int ty = ty0; ty <= ty1; ty++) for (int tx = tx0; tx <= tx1; tx++) { if (tx < 0 || ty < 0) continue;
+        Bitmap* b = GetTile(m, L, tx, ty); if (!b) continue; REAL x0 = SX(tx), x1 = SX(tx + 1), y0 = SY(ty), y1 = SY(ty + 1);
+        g.DrawImage(b, RectF(x0, y0, x1 - x0, y1 - y0), 0, 0, (REAL)b->GetWidth(), (REAL)b->GetHeight(), UnitPixel, &ia); }
+    g.SetPixelOffsetMode(pom);
+}
+// ---- floor overlay: maps\\floors\\<map>\\<floor>\\<z>\\<x>_<y>.png on the same 256 px tile grid (z = base zoom .. hi-res levels)
+static int g_lastFloorL = 0;
+static void DrawFloorTiles(Graphics& g, MapDef* m, int fi, double u0, double v0, double vw, double vh, double sc, float mx, float my) {
+    if (fi < 0 || fi >= (int)m->floors.size()) return; auto& F = m->floors[fi]; if (F.levels.empty()) return;
+    int L = F.levels.back(); for (int z : F.levels) if (pow(2.0, z - m->zoom) >= sc * 0.8) { L = z; break; } g_lastFloorL = L;
+    double f = pow(2.0, L - m->zoom), ts = 256.0 / f;
+    int tx0 = (int)floor((u0 + m->ox) / ts), tx1 = (int)floor((u0 + vw + m->ox) / ts), ty0 = (int)floor((v0 + m->oy) / ts), ty1 = (int)floor((v0 + vh + m->oy) / ts);
+    ImageAttributes ia; ia.SetWrapMode(WrapModeTileFlipXY); auto pom = g.GetPixelOffsetMode(); g.SetPixelOffsetMode(PixelOffsetModeHalf);
+    std::wstring dir = g_dir + L"\\maps\\floors\\" + m->key + L"\\" + F.id + L"\\" + std::to_wstring(L) + L"\\";
+    auto SX = [&](int tx) { return (REAL)floor(mx + (tx * ts - m->ox - u0) * sc + 0.5); }; auto SY = [&](int ty) { return (REAL)floor(my + (ty * ts - m->oy - v0) * sc + 0.5); };
+    for (int ty = ty0; ty <= ty1; ty++) for (int tx = tx0; tx <= tx1; tx++) { if (tx < 0 || ty < 0) continue;
+        Bitmap* b = GetTileP(dir + std::to_wstring(tx) + L"_" + std::to_wstring(ty) + L".png", true); if (!b) continue; REAL x0 = SX(tx), x1 = SX(tx + 1), y0 = SY(ty), y1 = SY(ty + 1);
+        g.DrawImage(b, RectF(x0, y0, x1 - x0, y1 - y0), 0, 0, (REAL)b->GetWidth(), (REAL)b->GetHeight(), UnitPixel, &ia); }
+    g.SetPixelOffsetMode(pom);
+}
+// ---- points of interest: tiers T1..T3 + optional extras; text placed by priority with collision avoidance
+template <class SF> static void DrawPois(Graphics& g, MapDef* m, SF S, int W, int H) {
+    if (m->pois.empty()) {   // fallback: plain tarkov.dev labels
+        if ((g_poi & 3) && LyOn(LY_POI)) for (auto& l : m->labels) { double u, v; float x, y; ToImg(*m, l.x, l.z, u, v); S(u, v, x, y); Text(g, l.text, x - 3 * l.text.size() * 0.8f, y - 7, 11 * LySz(LY_POI), LyCol(LY_POI, Color(200, 255, 255, 255))); }
+        return; }
+    int zi = g_zoom >= 4 ? 2 : g_zoom >= 2 ? 1 : 0;
+    static const float TSZ[3][3] = {{12.5f, 14.f, 15.5f}, {11.f, 12.f, 13.f}, {10.f, 11.f, 12.f}};
+    static const Color TC[3] = {Color(255, 255, 240, 205), Color(245, 220, 228, 238), Color(235, 180, 192, 205)};
+    std::vector<RectF> taken; auto Free = [&](const RectF& r) { for (auto& t : taken) if (t.IntersectsWith(r)) return false; return true; };
+    FontFamily ff(L"Segoe UI");
+    auto Label = [&](const std::wstring& s, float x, float y, float size, Color c, bool bold, bool centre, bool force) {
+        Font f(&ff, size, bold ? FontStyleBold : FontStyleRegular, UnitPixel); RectF br; g.MeasureString(s.c_str(), -1, &f, PointF(0, 0), &br);
+        float lx = centre ? x - br.Width / 2 : x, ly = centre ? y - br.Height / 2 : y - br.Height / 2;
+        RectF r(lx + 2, ly + 2, br.Width - 4, br.Height - 4);
+        if (lx > W || ly > H || lx + br.Width < 0 || ly + br.Height < 0) return;
+        if (!force && !Free(r)) return; taken.push_back(r);
+        SolidBrush sb(Color(230, 0, 0, 0)); for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx || dy) g.DrawString(s.c_str(), -1, &f, PointF(lx + dx, ly + dy), &sb);
+        SolidBrush tb(c); g.DrawString(s.c_str(), -1, &f, PointF(lx, ly), &tb); };
+    auto KLy = [](int kind) { return kind == P_PLACE ? LY_POI : kind == P_EXIT || kind == P_TRANSIT ? LY_EXTRACTS : kind == P_BTR ? LY_BTR : kind == P_DOOR ? LY_DOORS : kind == P_SPAWN ? LY_SPAWNS : LY_POI; };
+    struct Pass { int kind, tier, bit; };
+    static const Pass passes[] = {{P_PLACE, 1, 0}, {P_EXIT, 0, 3}, {P_TRANSIT, 0, 3}, {P_BTR, 0, 4}, {P_PLACE, 2, 1}, {P_DOOR, 0, 6}, {P_PLACE, 3, 2}, {P_SPAWN, 0, 5}};
+    // icons first (so text never hides under them) ...
+    auto doorHide = [&](const Poi& p) { return p.kind == P_DOOR && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m); };
+    for (auto& ps : passes) { if (ps.kind == P_PLACE || ps.kind == P_SPAWN || !((g_poi >> ps.bit) & 1) || !LyOn(KLy(ps.kind))) continue;
+        for (auto& p : m->pois) if (p.kind == ps.kind && !doorHide(p) && !ExtHidden(m, p)) { double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+            int ly = KLy(p.kind); ScaledIcon(LySz(ly), [&] { DrawPoiIcon(g, p.kind, x, y, LyCol(ly, PCOL[p.kind])); }); float hs = 5 * LySz(ly); taken.push_back(RectF(x - hs, y - hs, 2 * hs, 2 * hs)); } }
+    static const int SPDRAW[SP_COUNT] = {SP_AISCAV, SP_PSCAV, SP_PMC, SP_SNIPER, SP_OTHER, SP_BOSS};   // most important on top
+    if ((g_poi & SP_ALLMASK) && LyOn(LY_SPAWNS)) for (int c : SPDRAW) for (auto& p : m->pois) if (p.kind == P_SPAWN && SpVis(p) == c) {
+        double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+        ScaledIcon(LySz(LY_SPAWNS), [&] { DrawSpawnIcon(g, c, x, y, LyCol(LY_SPAWNS, SPCOL[c])); }); float hs = 5 * LySz(LY_SPAWNS); taken.push_back(RectF(x - hs, y - hs, 2 * hs, 2 * hs)); }
+    // ... then text by priority
+    for (auto& ps : passes) { if ((ps.kind == P_SPAWN ? !(g_poi & SP_ALLMASK) : !((g_poi >> ps.bit) & 1)) || !LyOn(KLy(ps.kind))) continue; float lz = LySz(KLy(ps.kind));
+        for (auto& p : m->pois) { if (p.kind != ps.kind || (ps.tier && p.tier != ps.tier) || doorHide(p) || ExtHidden(m, p)) continue;
+            double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y);
+            if (p.kind == P_PLACE) { int t = p.tier - 1; Label(p.text, x, y, TSZ[t][zi] * lz, LyCol(LY_POI, TC[t]), t == 0, true, t == 0); continue; }
+            if (p.kind == P_SPAWN) { int c = SpVis(p); if (c < 0 || (c != SP_BOSS && c != SP_OTHER && g_zoom < 4)) continue;   // boss / other AI names always, other spawn types only when zoomed in
+                Label(SpLabel(p, c), x + 8 * lz, y, (zi ? 11.f : 10.f) * lz, LyCol(LY_SPAWNS, SPCOL[c]), c == SP_BOSS, false, false); continue; }
+            float sz = p.kind == P_DOOR || p.kind == P_SPAWN ? (zi ? 11.f : 10.f) : (zi ? 12.f : 11.f);
+            Label(p.text, x + 8 * lz, y, sz * lz, LyCol(KLy(p.kind), PCOL[p.kind]), p.kind == P_EXIT, false, false); } }
+}
+// ---------------------------------------------------------------- hover labels (short name of the marker under the mouse)
+static double g_mvU0 = 0, g_mvV0 = 0, g_mvSc = 1;   // last drawn mini view
+static const wchar_t* LSING[L_COUNT] = {L"Valuable", L"Key", L"Jacket", L"Safe", L"Cache", L"Ammo", L"Armor", L"BP Docs", L"Crate", L"Dead Scav",
+    L"Duffle Bag", L"Filing Cabinet", L"Grenade", L"Loose Loot", L"Meds", L"Money", L"Other", L"PC Block", L"Provisions", L"Toolbox", L"Weapon Box", L"Weapon Mods"};
+static std::wstring LootTip(const LPoint& p) {
+    std::wstring t = p.card.empty() ? p.text : p.card.substr(0, p.card.find(L'\n'));
+    if (p.layer == L_KEY && t.size() > 4 && Lower(t.substr(t.size() - 4)) == L" key") t.resize(t.size() - 4);
+    if (t.size() > 60) t = t.substr(0, 58) + L"..";
+    std::wstring ty = LSING[p.layer]; if (t.empty()) return ty;
+    if (Lower(t).rfind(Lower(ty), 0) == 0) return t; return ty + L": " + t;
+}
+// marker nearest to screen point (x,y) for a view; priority pins > loot > POI icons > place names
+static bool HoverFind(MapDef* m, const std::vector<Pin>& pins, double u0, double v0, double sc, float mx, float my, int zoom, float x, float y, std::wstring& txt, double& wx, double& wz) {
+    if (!m) return false;
+    auto D = [&](double gx, double gz) { double u, v; ToImg(*m, gx, gz, u, v); double sx = mx + (u - u0) * sc - x, sy = my + (v - v0) * sc - y; return sx * sx + sy * sy; };
+    double best = 9.5 * 9.5; int bi = -1;
+    { std::wstring nt; double nx, nz; if (MapEditHoverNote(m, mx, my, u0, v0, sc, x, y, nt, nx, nz)) { txt = nt; wx = nx; wz = nz; return true; } }
+    if (LyOn(LY_PINS)) for (size_t i = 0; i < pins.size(); i++) { double d = D(pins[i].x, pins[i].z); if (d < best) { best = d; bi = (int)i; } }
+    if (bi >= 0) { const Pin& p = pins[bi]; txt = L"Pin " + std::to_wstring(bi + 1) + (bi + 1 == (int)pins.size() ? L" (latest)" : L"") + (p.when.empty() || p.when == L"t" ? L"" : L"  " + p.when); wx = p.x; wz = p.z; return true; }
+    if (g_trackOn && m->key == g_pinsMap && LyOn(LY_TRACK)) { best = 7.5 * 7.5; bi = -1; for (size_t i = 0; i < g_trk.size(); i++) { double d = D(g_trk[i].x, g_trk[i].z); if (d <= best) { best = d; bi = (int)i; } }
+        if (bi >= 0) { txt = L"Track " + std::to_wstring(bi + 1) + L"/" + std::to_wstring(g_trk.size()) + (g_trk[bi].when.empty() ? L"" : L"  " + g_trk[bi].when); wx = g_trk[bi].x; wz = g_trk[bi].z; return true; } }
+    best = 8.5 * 8.5; const LPoint* bl = nullptr;
+    for (auto& p : m->pts) { if (!((g_layers >> p.layer) & 1) || !LyOn(LY_LOOT)) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; double d = D(p.x, p.z); if (d < best || (bl && d == best && p.layer == L_KEY)) { best = d; bl = &p; } }
+    if (bl) { txt = LootTip(*bl); wx = bl->x; wz = bl->z; return true; }
+    static const int KBIT[6] = {-1, 3, 3, 4, 5, 6}; static const wchar_t* KN[6] = {L"", L"Exit", L"Transit", L"BTR stop", L"Spawn", L"Locked door"};
+    best = 8.5 * 8.5; const Poi* bp = nullptr;
+    for (auto& p : m->pois) { if (p.kind == P_PLACE || (p.kind == P_SPAWN ? SpVis(p) < 0 : !((g_poi >> KBIT[p.kind]) & 1))) continue;
+        if (!LyOn(p.kind == P_EXIT || p.kind == P_TRANSIT ? LY_EXTRACTS : p.kind == P_BTR ? LY_BTR : p.kind == P_DOOR ? LY_DOORS : LY_SPAWNS)) continue; if (p.kind == P_DOOR && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; if (ExtHidden(m, p)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
+    if (bp && bp->kind == P_SPAWN) { txt = L"Spawn: " + SpTip(*bp); wx = bp->x; wz = bp->z; return true; }
+    if (bp) { txt = std::wstring(KN[bp->kind]) + (bp->text.empty() ? L"" : L": " + bp->text); wx = bp->x; wz = bp->z; return true; }
+    best = 13.0 * 13.0;
+    for (auto& p : m->pois) { if (p.kind != P_PLACE || p.tier < 1 || p.tier > 3 || !((g_poi >> (p.tier - 1)) & 1) || !LyOn(LY_POI)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
+    if (bp) { txt = bp->text; wx = bp->x; wz = bp->z; return true; }
+    (void)zoom; return false;
+}
+static void DrawTip(Graphics& g, const std::wstring& s, float ax, float ay, float W, float H) {
+    FontFamily ff(L"Segoe UI"); Font f(&ff, 12.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(s.c_str(), -1, &f, PointF(0, 0), &tr);
+    float w = tr.Width + 10, h = tr.Height + 4, tx = ax + 12, ty = ay - h - 8;
+    if (tx + w > W - 2) tx = ax - w - 12; if (tx < 2) tx = 2; if (ty < 2) ty = ay + 12; if (ty + h > H - 2) ty = H - h - 2;
+    SolidBrush bg(Color(240, 18, 20, 24)); g.FillRectangle(&bg, tx, ty, w, h); Pen bp(Color(255, 250, 240, 190), 1.f); g.DrawRectangle(&bp, tx, ty, w, h);
+    Pen rp(Color(255, 255, 255, 255), 1.5f); g.DrawEllipse(&rp, ax - 7, ay - 7, 14.f, 14.f);
+    SolidBrush tb(Color(255, 250, 245, 215)); g.DrawString(s.c_str(), -1, &f, PointF(tx + 5, ty + 2), &tb);
+}
+static int g_floorPass = 0;   // 0 = draw everything, 1 = only items on other floors (faded layer), 2 = only items on the shown floor
+static bool PassOk(bool off) { return g_floorPass == 0 || (g_floorPass == 1) == off; }
+static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, float mx, float my, double sc, double u0, double v0, int W, int H) {
+    auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
+    int fi = CurFloor(m); auto POK = [&](double x, double y, double z) { return PassOk(OffFloor(m, x, y, z)); };
+    static const int drawOrder[L_COUNT] = {L_LOOSE, L_OTHER, L_BPDOCS, L_PROV, L_MEDS, L_GRENADE, L_DUFFLE, L_DEADSCAV, L_FILING, L_PC, L_TOOLBOX, L_CRATE, L_AMMO, L_ARMOR, L_WEAPONMODS, L_WEAPONBOX, L_MONEY, L_JACKET, L_SAFE, L_CACHE, L_VALUABLE, L_KEY};
+    float lootK = LySz(LY_LOOT), mkS0 = g_mkScale; g_mkScale = mkS0 * lootK;
+    for (int li : drawOrder) { if (!(g_layers & (1 << li)) || !LyOn(LY_LOOT)) continue; Color lc = LyCol(LY_LOOT, LCOL[li]);
+        for (auto& p : m->pts) { if (p.layer != li) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != fi) continue; if (!PassOk(m->ptsY && fi >= 0 && p.fl != fi)) continue; double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue; DrawMarker(g, li, x, y, lc);
+            if ((li == L_KEY || li == L_SAFE) && !p.text.empty() && (g_zoom > 1 || (g_layers & ~(1 << li)) == 0)) Text(g, p.text, x + 8 * g_mkScale, y - 8 * g_mkScale, (mkS0 < 1 ? 9.f : 10.5f) * lootK, lc); } }
+    g_mkScale = mkS0;
+    if (g_trackOn && g_pinsMap == m->key && !g_trk.empty() && LyOn(LY_TRACK)) {   // track: thin route per segment, older points fainter (Track OFF hides it; the data is kept)
+        size_t n = g_trk.size(); float lw = (g_slimPins ? 1.2f : 2.f * g_ovLw) * LySz(LY_TRACK), dr = (g_slimPins ? 1.5f : 2.6f * g_ovLw) * LySz(LY_TRACK); Color tc = LyCol(LY_TRACK, Color(255, 90, 230, 255));
+        auto P = [&](const TPt& p, float& x, float& y) { double u, v; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); };
+        auto A = [&](size_t i) { return (BYTE)(n <= 1 ? 255 : 70 + 185.0 * i / (n - 1)); };
+        for (size_t i = 1; i < n; i++) { if (g_trk[i].seg != g_trk[i - 1].seg || !POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) continue; float x0, y0, x1, y1; P(g_trk[i - 1], x0, y0); P(g_trk[i], x1, y1);
+            Pen ol(Color((BYTE)(A(i) * 0.7), 0, 0, 0), lw + 1.6f); Pen ln(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB()), lw); ol.SetStartCap(LineCapRound); ol.SetEndCap(LineCapRound); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
+            g.DrawLine(&ol, x0, y0, x1, y1); g.DrawLine(&ln, x0, y0, x1, y1); }
+        if (g_trackDirTicks) {   // v0.5.2 direction ticks: small chevrons along the travel direction, every ~55 px of route
+            float sp = g_slimPins ? 40.f : 55.f, tl = (g_slimPins ? 4.f : 6.f) * std::max(0.7f, LySz(LY_TRACK)), acc = sp * 0.5f;
+            for (size_t i = 1; i < n; i++) { if (g_trk[i].seg != g_trk[i - 1].seg || !POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) { acc = sp * 0.5f; continue; } float x0, y0, x1, y1; P(g_trk[i - 1], x0, y0); P(g_trk[i], x1, y1);
+                float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) continue; dx /= l; dy /= l; float px = -dy, py = dx;
+                Pen tk(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB()), std::max(1.f, lw * 0.8f)); tk.SetStartCap(LineCapRound); tk.SetEndCap(LineCapRound);
+                for (float d = sp - acc; d < l; d += sp) { float cx = x0 + dx * d, cy = y0 + dy * d;
+                    g.DrawLine(&tk, cx - dx * tl + px * tl * 0.7f, cy - dy * tl + py * tl * 0.7f, cx, cy); g.DrawLine(&tk, cx - dx * tl - px * tl * 0.7f, cy - dy * tl - py * tl * 0.7f, cx, cy); }
+                acc = fmodf(acc + l, sp); } }
+        for (size_t i = 0; i < n; i++) { if (!POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) continue; float x, y; P(g_trk[i], x, y); bool last = i + 1 == n; float r = last ? dr * 1.6f : dr;
+            SolidBrush b(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB())); Pen o(Color(A(i), last ? 255 : 0, last ? 255 : 0, last ? 255 : 0), last ? 1.3f : 0.8f);
+            g.FillEllipse(&b, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&o, x - r, y - r, 2 * r, 2 * r); } }
+    const Pin* fp = nullptr; for (auto it = pins.rbegin(); it != pins.rend(); ++it) { fp = &*it; break; }   // v0.5.0 facing arrow: newest pin
+    auto Facing = [&](float k) { if (!fp || !LyOn(LY_FACING) || (fabs(fp->fx) < 1e-9 && fabs(fp->fz) < 1e-9) || !POK(fp->x, fp->y, fp->z)) return; double u, v, u2, v2; float x, y, x2, y2;
+        ToImg(*m, fp->x, fp->z, u, v); ToImg(*m, fp->x + fp->fx * 10, fp->z + fp->fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) return; DrawFacing(g, x, y, dx / l, dy / l, k); };
+    auto GunAim = [&](float k) { if (!g_gunAim || g_pinsMap != m->key || !GunfightActive()) return; double px, py, pz, fx, fz;   // v0.5.2: only while the screenshot heuristic says a fight is on
+        if (g_trackOn && !g_trk.empty()) { auto& t = g_trk.back(); px = t.x; py = t.y; pz = t.z; fx = t.fx; fz = t.fz; } else if (!pins.empty()) { auto& t = pins.back(); px = t.x; py = t.y; pz = t.z; fx = t.fx; fz = t.fz; } else return;
+        if ((fabs(fx) < 1e-9 && fabs(fz) < 1e-9) || !POK(px, py, pz)) return; double u, v, u2, v2; float x, y, x2, y2;
+        ToImg(*m, px, pz, u, v); ToImg(*m, px + fx * 10, pz + fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) return; DrawGunAim(g, x, y, dx / l, dy / l, k); };
+    auto GunHist = [&](float k) { if (!g_gunHist || g_pinsMap != m->key) return;   // v0.5.3: faint smaller cones where past fights happened
+        for (auto& t : g_gf) { if ((fabs(t.fx) < 1e-9 && fabs(t.fz) < 1e-9) || !POK(t.x, t.y, t.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
+            ToImg(*m, t.x, t.z, u, v); ToImg(*m, t.x + t.fx * 10, t.z + t.fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) continue;
+            GraphicsContainer gc = g.BeginContainer(); DrawGunAimFaint(g, x, y, dx / l, dy / l, k * 0.6f); g.EndContainer(gc); } };
+    if (g_slimPins) {   // mini HUD: small dots + thin heading ticks, older pins smaller and fainter, scaled to HUD size
+        float k0 = std::clamp(std::min(W, H) / 260.f, 0.8f, 1.7f), k = k0 * LySz(LY_PINS); size_t n = LyOn(LY_PINS) ? pins.size() : 0;
+        for (size_t i = 0; i < n; i++) { const Pin& p = pins[i]; bool last = i + 1 == n; if (!POK(p.x, p.y, p.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
+            ToImg(*m, p.x, p.z, u, v); ToImg(*m, p.x + p.fx * 10, p.z + p.fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2);
+            float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) { dx = 0; dy = -1; l = 1; } dx /= l; dy /= l;
+            int age = (int)(n - 1 - i); BYTE a = last ? 255 : (BYTE)std::max(120, 230 - age * 30);
+            float r = last ? 2.6f * k : std::max(1.6f, (2.1f - 0.12f * age) * k), L = last ? 10.f * k : 6.f * k;
+            Color c = last ? LyCol(LY_PINS, Color(255, 255, 45, 45)) : LyCol(LY_PINS, Color(a, 255, 160, 60));
+            Pen ol(Color((BYTE)(a * 0.8), 0, 0, 0), last ? 2.6f : 2.0f); Pen ln(c, last ? 1.6f : 1.1f); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
+            float ex = x + dx * (r + L), ey = y + dy * (r + L); g.DrawLine(&ol, x + dx * r, y + dy * r, ex, ey); g.DrawLine(&ln, x + dx * r, y + dy * r, ex, ey);
+            if (last) { PointF hd[3] = {{ex + dx * 3.5f * k, ey + dy * 3.5f * k}, {ex - dy * 2.4f * k, ey + dx * 2.4f * k}, {ex + dy * 2.4f * k, ey - dx * 2.4f * k}}; SolidBrush hb(c); g.FillPolygon(&hb, hd, 3); }
+            SolidBrush cb(c); Pen w(Color(a, 255, 255, 255), 1.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r); }
+        GunHist(0.75f * k0); GunAim(0.75f * k0); Facing(0.62f * k0); DrawParty(g, m, mx, my, sc, u0, v0, W, H, true); return; }
+    for (size_t i = 0; i < (LyOn(LY_PINS) ? pins.size() : 0); i++) {
+        const Pin& p = pins[i]; bool last = i + 1 == pins.size(); if (!POK(p.x, p.y, p.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
+        ToImg(*m, p.x, p.z, u, v); ToImg(*m, p.x + p.fx * 10, p.z + p.fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2);
+        float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) { dx = 0; dy = -1; l = 1; } dx /= l; dy /= l;
+        float pk = LySz(LY_PINS), L = (last ? 30.f : 18.f) * pk, r = (last ? 7.f : 5.f) * pk; Color c = last ? LyCol(LY_PINS, Color(255, 255, 40, 40)) : LyCol(LY_PINS, Color(255, 255, 150, 40));
+        Pen ap(c, (last ? 3.5f : 2.5f) * pk); Pen ol(Color(255, 0, 0, 0), (last ? 6.f : 4.5f) * pk);
+        float ex = x + dx * L, ey = y + dy * L; PointF head3[3] = {{ex + dx * 7 * pk, ey + dy * 7 * pk}, {ex - dy * 6 * pk, ey + dx * 6 * pk}, {ex + dy * 6 * pk, ey - dx * 6 * pk}};
+        g.DrawLine(&ol, x, y, ex, ey); g.DrawLine(&ap, x, y, ex, ey); SolidBrush cb(c); g.FillPolygon(&cb, head3, 3);
+        Pen w(Color(255, 255, 255, 255), 2.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
+        Text(g, std::to_wstring(i + 1), x + r + 1, y + 1, 11 * std::max(0.8f, pk), Color(255, 255, 255, 255), true);
+    }
+    GunHist(1.f); GunAim(1.f); Facing(1.f); DrawParty(g, m, mx, my, sc, u0, v0, W, H, false);
+}
+static void DrawMapView(Graphics& g, MapDef* m, const std::vector<Pin>& pins, float mx, float my, float mw, float mh, double sc, double u0, double v0, int W, int H) {
+    double vw = mw / sc, vh = mh / sc;
+            auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
+    g.IntersectClip(RectF(mx, my, mw, mh));
+    g.DrawImage(m->img, RectF(mx, my, mw, mh), (REAL)u0, (REAL)v0, (REAL)vw, (REAL)vh, UnitPixel);
+    if (!g_draftPan) DrawTiles(g, m, u0, v0, vw, vh, sc, mx, my);   // v0.5.5b draft pan: base image only
+    int fi = CurFloor(m);
+    if (fi >= 0 && !g_draftPan) { SolidBrush dim(Color((BYTE)std::clamp(g_floorDim, 0, 255), 6, 8, 10)); g.FillRectangle(&dim, mx, my, mw, mh); DrawFloorTiles(g, m, fi, u0, v0, vw, vh, sc, mx, my); }   // other floor: ground dimmed, floor plan on top
+    if (g_draftMap) return;   // v0.5.6 map-switch draft: base image only; markers / floors / tiles arrive on the deferred Present
+    DrawPois(g, m, S, W, H);
+    DrawExtSel(g, m, mx, my, mw, mh, sc, u0, v0, g_slimPins && g_extRound);   // v0.5.8 (mini HUD: round shapes use an elliptic edge)
+    // pins / track / loot on another floor than the one shown are drawn faded (through a layer); maps without floor data = one plain pass as before
+    bool anyOff = false;
+    if (!m->floors.empty()) { for (auto& p : pins) if (OffFloor(m, p.x, p.y, p.z)) { anyOff = true; break; }
+        if (!anyOff && g_trackOn && g_pinsMap == m->key) for (auto& t : g_trk) if (OffFloor(m, t.x, t.y, t.z)) { anyOff = true; break; }
+        if (!anyOff && !g_lootByFloor && m->ptsY && fi >= 0 && g_layers) for (auto& p : m->pts) if (((g_layers >> p.layer) & 1) && p.fl != fi) { anyOff = true; break; } }
+    if (!anyOff) { g_floorPass = 0; DrawItems(g, m, pins, mx, my, sc, u0, v0, W, H); if (LyOn(LY_NOTES)) ScaledIcon(LySz(LY_NOTES), [&] { MapEditDrawNotes(g, m, mx, my, sc, u0, v0); }); return; }
+    { int lw = (int)ceil(mw), lh = (int)ceil(mh); Bitmap lb(lw, lh, PixelFormat32bppPARGB);
+      { Graphics g2(&lb); g2.SetSmoothingMode(SmoothingModeAntiAlias); g2.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g2.TranslateTransform(-mx, -my); g_floorPass = 1; DrawItems(g2, m, pins, mx, my, sc, u0, v0, W, H); }
+      ColorMatrix cm = {{{1, 0, 0, 0, 0}, {0, 1, 0, 0, 0}, {0, 0, 1, 0, 0}, {0, 0, 0, 0.36f, 0}, {0, 0, 0, 0, 1}}}; ImageAttributes ia; ia.SetColorMatrix(&cm);
+      g.DrawImage(&lb, RectF(mx, my, (REAL)lw, (REAL)lh), 0, 0, (REAL)lw, (REAL)lh, UnitPixel, &ia); }
+    g_floorPass = 2; DrawItems(g, m, pins, mx, my, sc, u0, v0, W, H); g_floorPass = 0;
+    if (LyOn(LY_NOTES)) ScaledIcon(LySz(LY_NOTES), [&] { MapEditDrawNotes(g, m, mx, my, sc, u0, v0); });
+}
+static void DrawMainInfo(Graphics& g, MapDef* m, float mx, float my, float mw, float mh); static void TrackEditDraw(Graphics& g, MapDef* m);
+static bool g_helpOn = false; static void DrawHelp(Graphics& g, int W, int H);   // v0.6.0 F1 help overlay
+static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>& pins, bool fast = false) {
+    Graphics g(&bmp); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetInterpolationMode(fast ? InterpolationModeBilinear : InterpolationModeHighQualityBilinear); g.Clear(Color(0, 0, 0, 0));
+    SolidBrush bg(Color(240, 14, 16, 18)); g.FillRectangle(&bg, 0, 0, W, H);
+    auto bs = Buttons(W, H, m);
+    if (g_collapsed) {
+        std::wstring t = L"Mini Map Quest  " + (m ? m->title : std::wstring(L"-")) + L"  pins " + std::to_wstring(g_pins.size());
+        Text(g, t, 8, 5, 13, Color(255, 230, 230, 230), true, false); DrawButtons(g, bs);
+    } else {
+        { std::wstring vt = L"Mini Map Quest " MMQ_VER; float vw = TextW(vt, 13, true); Text(g, vt, 8, 3, 13, Color(255, 150, 200, 255), true, false); Text(g, HeadText(m), 8 + vw + 14, 3, 13, Color(255, 235, 235, 235), true, false); }   // v0.6.6: version in the title strip
+        float mx = 0, my = HEAD, mw = (float)W, mh = (float)(H - HEAD - g_foot);
+        if (m && m->img) {
+            if (QuestFit(m, mw, mh)) bs = Buttons(W, H, m);   // quest view: frame the quest's spots once (button labels follow the new zoom)
+            g_zoom = ClampZoom(g_zoom, m); double iw = m->img->GetWidth(), ih = m->img->GetHeight(), sc = FitScale(m, mw, mh) * g_zoom;
+            double vw = mw / sc, vh = mh / sc; if (g_zoom == 1) { double a, b, c, d; FitRect(m, a, b, c, d); g_cu = (a + c) / 2; g_cv = (b + d) / 2; } ClampView(m, vw, vh);
+            double u0 = g_cu - vw / 2, v0 = g_cv - vh / 2;
+            g_vU0 = u0; g_vV0 = v0; g_vSc = sc; g_vMx = mx; g_vMy = my; g_vMw = mw; g_vMh = mh;
+            DrawMapView(g, m, pins, mx, my, mw, mh, sc, u0, v0, W, H);
+            if (LyOn(LY_QUESTS)) QuestDrawMain(g, m, mx, my, mw, mh);   // quest highlight layer (separate from pins / track)
+            auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
+            if (g_card.on) { double u, v; float x, y; ToImg(*m, g_card.x, g_card.z, u, v); S(u, v, x, y); Pen hp(Color(255, 255, 255, 255), 2.f); g.DrawEllipse(&hp, x - 9, y - 9, 18.f, 18.f); DrawCard(g, mx, my, mw, mh, x, y); }
+            if (g_tip.on && g_hoverOn) { double u, v; float x, y; ToImg(*m, g_tip.wx, g_tip.wz, u, v); S(u, v, x, y); DrawTip(g, g_tip.text, x, y, mx + mw, my + mh); }
+            TrackEditDraw(g, m);   // v0.5.9
+            DrawMainInfo(g, m, mx, my, mw, mh);   // Num* full-screen view: Num5 strip + ring, zoom text
+            g.ResetClip();
+            if (GetTickCount64() < g_flashUntil) { Pen fp(Color(255, 255, 220, 40), 5.f); g.DrawRectangle(&fp, mx + 2.5f, my + 2.5f, mw - 5, mh - 5); }
+        } else {
+            Text(g, m ? L"map image missing" : L"No supported map detected - use the Map button to pick one.", 10, HEAD + 40, 13, Color(255, 240, 180, 80));
+        }
+        DrawButtons(g, bs); DrawMenu(g, W, H, m);
+        { Pen gp(Color(255, 150, 150, 158), 1.4f); for (int i = 0; i < 3; i++) { float o = 3.f + i * 4.f; g.DrawLine(&gp, (REAL)W - 2.f, (REAL)H - 2.f - o, (REAL)W - 2.f - o, (REAL)H - 2.f); } }   // corner grip
+        { Pen ep(Color(255, 60, 62, 68), 1.f); g.DrawRectangle(&ep, 0.f, 0.f, (REAL)W - 1, (REAL)H - 1); }
+    }
+    // tooltip for the hovered button
+    for (auto& b : bs) if (b.id == g_hover && !b.tip.empty()) {
+        FontFamily ff(L"Segoe UI"); Font f(&ff, 12.f, FontStyleRegular, UnitPixel); RectF tr; g.MeasureString(b.tip.c_str(), -1, &f, PointF(0, 0), &tr);
+        float tx = std::min(b.r.X, W - tr.Width - 12), ty = g_collapsed ? b.r.Y + b.r.Height + 2 : b.r.Y - tr.Height - 8; if (g_collapsed) ty = 2, tx = 8;
+        SolidBrush tbg(Color(250, 250, 245, 200)); g.FillRectangle(&tbg, tx, ty, tr.Width + 8, tr.Height + 4); SolidBrush tt(Color(255, 20, 20, 20)); g.DrawString(b.tip.c_str(), -1, &f, PointF(tx + 4, ty + 2), &tt);
+    }
+    if (g_helpOn && !g_collapsed) DrawHelp(g, W, H);   // v0.6.0
+}
+
+// ================================================================ mini-map HUD (picture-in-picture)
+static HWND g_miniHwnd = nullptr;
+static int g_mX = -1, g_mY = -1, g_mW = 260, g_mH = 260, g_mShape = 0, g_mZoom = 4; static double g_mOpacity = 0.9;
+static int g_mRsz = 0; static bool g_mPress = false, g_mDrag = false, g_mInMenu = false; static POINT g_mPt; static RECT g_mR;
+static const wchar_t* MSHAPE[4] = {L"circle", L"square", L"rounded", L"hexagon"};
+static bool MiniSquare() { return g_mShape != 2; }   // circle, square, hexagon keep 1:1
+static void MiniPath(GraphicsPath& p, float W, float H) {
+    float x = 1.f, y = 1.f, w = W - 2.f, h = H - 2.f;
+    switch (g_mShape) {
+    case 0: p.AddEllipse(x, y, w, h); break;
+    case 1: p.AddRectangle(RectF(x, y, w, h)); break;
+    case 2: { float r = std::min(w, h) * 0.18f; p.AddArc(x, y, 2 * r, 2 * r, 180, 90); p.AddArc(x + w - 2 * r, y, 2 * r, 2 * r, 270, 90); p.AddArc(x + w - 2 * r, y + h - 2 * r, 2 * r, 2 * r, 0, 90); p.AddArc(x, y + h - 2 * r, 2 * r, 2 * r, 90, 90); p.CloseFigure(); break; }
+    default: { PointF hx[6]; for (int i = 0; i < 6; i++) { double a = (60.0 * i) * 3.14159265358979 / 180.0; hx[i] = PointF((REAL)(x + w / 2 + w / 2 * cos(a)), (REAL)(y + h / 2 + h / 2 * sin(a))); } p.AddPolygon(hx, 6); }
+    }
+}
+// ---- mini HUD panning (numpad hotkeys): side 1 up, 2 down, 3 left, 4 right; Num0 follows the latest pin again
+static bool g_mFollow = true; static double g_mCu = -1, g_mCv = -1; static std::wstring g_mPanMap;
+static RectF g_mFlR; static bool g_mFlPress = false;   // mini HUD floor selector (client rect of the last drawn one)
+static int MiniZone(int x, int y);
+static void MiniNudge(int side, double frac) {   // pan the mini view by a fraction of its size; detaches from follow-latest-pin
+    MapDef* m = FindMap(CurMap()); if (!m || !m->img || g_mvSc <= 0) return;
+    if (g_mFollow) { g_mCu = g_mvU0 + g_mW / g_mvSc / 2; g_mCv = g_mvV0 + g_mH / g_mvSc / 2; g_mFollow = false; g_mPanMap = m->key; }
+    double du = side == 3 ? -1 : side == 4 ? 1 : 0, dv = side == 1 ? -1 : side == 2 ? 1 : 0;
+    g_mCu = std::clamp(g_mCu + du * frac * g_mW / g_mvSc, 0.0, (double)m->img->GetWidth()); g_mCv = std::clamp(g_mCv + dv * frac * g_mH / g_mvSc, 0.0, (double)m->img->GetHeight());
+}
+// ---- mini HUD numpad info strip (Num5): nearest Key / Valuable / Cache markers, docked below the map
+struct MInfoC { int layer; double x, z, dist; std::wstring text, card; };
+static int g_mInfoCat = 0; static std::vector<int> g_infoCycle = {L_VALUABLE, L_KEY, L_CACHE}; static bool g_infoLegacy = false;   // v0.5.0 Num5: valuables -> keys -> caches -> off ([numpad] info_cycle)
+static bool g_infoItems = true; static ULONGLONG g_num5Last = 0;   // v0.5.8 [numpad] info_step = items (Num5 walks the nearest spots x/n, then the next category; double-tap = next category) | category (0.5.0)
+static const int MINFO_MAX = 9;
+static bool g_panKeysAlways = true;   // v0.5.0 [numpad] pan_keys_always: Num+ / Num- / Num8 / 2 / 4 / 6 on every map view
+static bool g_mInfoOn = false; static int g_mInfoIdx = 0; static std::vector<MInfoC> g_mInfoC; static ULONGLONG g_mZoomUntil = 0;
+static const int MINFO_H = 36;
+static int MiniTotalH() { return g_mH + (g_mInfoOn ? MINFO_H : 0); }
+// Num5 cycles this strip through the nearby Valuable / Key / Cache spawns (nearest first: inside the mini view or within 150 m, at most 5);
+// after the last one the next press hides it. The list follows the latest pin / view centre live (recomputed every frame, index kept).
+static bool g_exiting = false; static bool g_numFull = false;   // full-screen map opened with Num* from the mini HUD (numpad keys stay active there)
+static bool g_numWin = false;   // windowed map reached with Num* (3rd step of the cycle): numpad keys stay active
+static bool g_ig = false;   // v0.4.2 In-game map (Num/): the large map window snapped topmost onto the Tarkov monitor, activated so the mouse drives the map
+static void IngameLayout(); static std::wstring g_igLayoutKey; static double g_igOpacity = 0.9, g_igPct = 0.70;
+static bool InfoMain() { return !g_mini && (g_ig || g_numFull || g_numWin); }
+// v0.4.3: Num5 (nearby valuables) / Num9 / Num3 (floors) work whenever a map is on screen, not only in the Num-opened views
+static bool MiniShown() { return g_mini && g_miniHwnd && IsWindowVisible(g_miniHwnd); }
+static bool MainShown();
+static void InfoView(double& u0, double& v0, double& w, double& h) {   // visible image rect of the view the info strip belongs to
+    if (InfoMain() || !MiniShown()) { u0 = g_vU0; v0 = g_vV0; w = g_vMw / std::max(1e-6, g_vSc); h = g_vMh / std::max(1e-6, g_vSc); }
+    else { u0 = g_mvU0; v0 = g_mvV0; w = g_mW / std::max(1e-6, g_mvSc); h = g_mH / std::max(1e-6, g_mvSc); } }
+static void MiniInfoUpdate() {
+    MapDef* m = FindMap(CurMap()); if (!m) { g_mInfoC.clear(); return; }
+    // reference: latest track point / pin when following, else the view centre (image coords)
+    double ru, rv; bool have = false;
+    if (g_mFollow && g_pinsMap == m->key) { if (g_trackOn && !g_trk.empty()) { ToImg(*m, g_trk.back().x, g_trk.back().z, ru, rv); have = true; } else if (!g_pins.empty()) { ToImg(*m, g_pins.back().x, g_pins.back().z, ru, rv); have = true; } }
+    double vu0, vv0, vw, vh; InfoView(vu0, vv0, vw, vh);
+    if (!have) { ru = vu0 + vw / 2; rv = vv0 + vh / 2; }
+    double u0, v0, u1, v1; ToImg(*m, 0, 0, u0, v0); ToImg(*m, 100, 0, u1, v1); double ppm = std::max(1e-6, hypot(u1 - u0, v1 - v0) / 100.0);
+    std::vector<MInfoC> c; int cat = g_infoLegacy || g_infoCycle.empty() ? -1 : g_infoCycle[std::clamp(g_mInfoCat, 0, (int)g_infoCycle.size() - 1)];
+    bool byFloor = !g_infoLegacy && !m->floors.empty() && m->ptsY; int cf = CurFloor(m);   // v0.5.0: only the category of this Num5 step, only the floor shown
+    for (auto& p : m->pts) { if (cat >= 0 ? p.layer != cat : !(p.layer == L_VALUABLE || p.layer == L_KEY || p.layer == L_CACHE)) continue; if (byFloor && p.fl != cf) continue; double u, v; ToImg(*m, p.x, p.z, u, v); double d = hypot(u - ru, v - rv) / ppm;
+        bool inView = u >= vu0 && u <= vu0 + vw && v >= vv0 && v <= vv0 + vh;
+        if (d <= 150 || inView) c.push_back({p.layer, p.x, p.z, d, p.text, p.card}); }
+    std::sort(c.begin(), c.end(), [](const MInfoC& a, const MInfoC& b) { return a.dist < b.dist; }); if (c.size() > (size_t)(g_infoLegacy ? 5 : MINFO_MAX)) c.resize(g_infoLegacy ? 5 : MINFO_MAX);
+    g_mInfoC = c; if (g_mInfoIdx >= (int)c.size()) g_mInfoIdx = std::max(0, (int)c.size() - 1);
+}
+static void Num5Press() {   // v0.5.0: off -> valuables -> keys -> caches -> off (info_cycle order); legacy: 1/n .. n/n nearest, then off
+    if (g_infoLegacy) { if (!g_mInfoOn) { g_mInfoOn = true; g_mInfoIdx = 0; MiniInfoUpdate(); } else if (++g_mInfoIdx >= (int)g_mInfoC.size()) { g_mInfoOn = false; g_mInfoIdx = 0; } return; }
+    ULONGLONG now = GetTickCount64(); bool dbl = now - g_num5Last < 350; g_num5Last = now;
+    if (!g_mInfoOn) { g_mInfoOn = true; g_mInfoCat = 0; g_mInfoIdx = 0; MiniInfoUpdate(); }
+    else if (g_infoItems && !dbl && g_mInfoIdx + 1 < (int)g_mInfoC.size()) { g_mInfoIdx++; }   // v0.5.8: next nearest spot of this category
+    else { if (++g_mInfoCat >= (int)g_infoCycle.size()) { g_mInfoOn = false; g_mInfoCat = 0; } g_mInfoIdx = 0; if (g_mInfoOn) MiniInfoUpdate(); }
+    Log(L"Num5 -> %ls %d/%d", g_mInfoOn ? LTITLE[g_infoCycle[g_mInfoCat]] : L"off", g_mInfoOn ? g_mInfoIdx + 1 : 0, (int)g_mInfoC.size()); }
+static void LoadInfoCycle() {   // [numpad] info_cycle = valuables,keys,caches (any loot layer names, in order; "legacy" = the 0.4.3 nearest-5 cycle)
+    std::wstring v = Lower(IniGet(g_ini, L"numpad", L"info_cycle", L"")); if (v.empty()) { v = L"valuables,keys,caches"; IniSet(L"numpad", L"info_cycle", v); }
+    g_infoLegacy = v == L"legacy"; g_infoCycle.clear(); v += L",";
+    for (size_t p = 0, e; (e = v.find(L',', p)) != std::wstring::npos; p = e + 1) { std::wstring t = v.substr(p, e - p); while (!t.empty() && t[0] == L' ') t.erase(0, 1); while (!t.empty() && t.back() == L' ') t.pop_back(); if (t.empty()) continue;
+        for (int li = 0; li < L_COUNT; li++) if (t == LNAME[li] || t == Lower(LTITLE[li]) || t + L"s" == LNAME[li] || t == std::wstring(LNAME[li]) + L"s") { g_infoCycle.push_back(li); break; } }
+    if (g_infoCycle.empty() && !g_infoLegacy) g_infoCycle = {L_VALUABLE, L_KEY, L_CACHE};
+    std::wstring st = Lower(IniGet(g_ini, L"numpad", L"info_step", L"")); if (st.empty()) { st = L"items"; IniSet(L"numpad", L"info_step", st); } g_infoItems = st != L"category"; }
+static std::wstring CompassDir(double du, double dv) { static const wchar_t* d[8] = {L"N", L"NE", L"E", L"SE", L"S", L"SW", L"W", L"NW"}; double a = atan2(du, -dv) * 180 / 3.14159265358979; if (a < 0) a += 360; return d[(int)((a + 22.5) / 45) % 8]; }
+static void DrawMiniInfo(Graphics& g, MapDef* m, int W, int H) {   // the strip below the map (y = H .. H + MINFO_H)
+    SolidBrush bg(Color(255, 18, 20, 24)); g.FillRectangle(&bg, 0, H, W, MINFO_H); Pen bp(Color(255, 120, 120, 128), 1.f); g.DrawRectangle(&bp, 0.5f, H + 0.5f, W - 1.f, MINFO_H - 1.f);
+    FontFamily ff(L"Segoe UI"); Font fb(&ff, 11.f, FontStyleBold, UnitPixel), fr(&ff, 10.f, FontStyleRegular, UnitPixel); StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
+    if (g_mInfoC.empty()) { SolidBrush tb(Color(255, 200, 200, 200)); std::wstring e = L"No valuables, keys or caches nearby (150 m)";
+        if (!g_infoLegacy && !g_infoCycle.empty()) { int cat = g_infoCycle[std::clamp(g_mInfoCat, 0, (int)g_infoCycle.size() - 1)]; e = L"No " + Lower(LTITLE[cat]) + L" nearby (150 m)" + (m && !m->floors.empty() && m->ptsY ? L" on " + FloorName(m, CurFloor(m)) : L"") + L"  -  Num5: next"; }
+        g.DrawString(m && m->pts.empty() ? L"No loot data" : e.c_str(), -1, &fb, RectF(6, H + 10, W - 12, 16), &sf, &tb); return; }
+    auto& c = g_mInfoC[g_mInfoIdx]; std::wstring title = c.card.empty() ? c.text : c.card.substr(0, c.card.find(L'\n')), body;
+    if (!c.card.empty() && c.card.find(L'\n') != std::wstring::npos) { body = c.card.substr(c.card.find(L'\n') + 1); while (!body.empty() && (body[0] == L'\n' || body[0] == L' ')) body.erase(0, 1); size_t nl = body.find(L'\n'); if (nl != std::wstring::npos) body = body.substr(0, nl); }
+    double u, v, ru = 0, rv = 0; std::wstring dir; if (m) { ToImg(*m, c.x, c.z, u, v); double a0, b0, aw, bh; InfoView(a0, b0, aw, bh); ru = a0 + aw / 2; rv = b0 + bh / 2; dir = CompassDir(u - ru, v - rv); }
+    wchar_t tail[96]; if (g_infoLegacy) swprintf(tail, 96, L"%.0f m %ls  %d/%d", c.dist, dir.c_str(), g_mInfoIdx + 1, (int)g_mInfoC.size()); else if (g_infoItems) swprintf(tail, 96, L"%.0f m %ls  %ls %d/%d", c.dist, dir.c_str(), LTITLE[c.layer], g_mInfoIdx + 1, (int)g_mInfoC.size());   // v0.5.8: x/n of the nearby spots
+        else swprintf(tail, 96, L"%.0f m %ls  %ls %d/%d", c.dist, dir.c_str(), LTITLE[c.layer], g_mInfoCat + 1, (int)g_infoCycle.size());
+    RectF tr; g.MeasureString(tail, -1, &fr, PointF(0, 0), &tr);
+    SolidBrush lb(LCOL[c.layer]); DrawMarker(g, c.layer, 10, H + 10, LCOL[c.layer]);
+    g.DrawString(title.c_str(), -1, &fb, RectF(20, H + 3, W - 26 - tr.Width, 15), &sf, &lb);
+    SolidBrush gb(Color(255, 150, 150, 156)); g.DrawString(tail, -1, &fr, PointF(W - 4 - tr.Width, H + 4), &gb);
+    SolidBrush wb(Color(255, 210, 210, 210)); g.DrawString(body.empty() ? LTITLE[c.layer] : body.c_str(), -1, &fr, RectF(6, H + 19, W - 12, 14), &sf, &wb);
+}
+static void DrawMainInfo(Graphics& g, MapDef* m, float mx, float my, float mw, float mh) {
+    if (!m) return;
+    if (g_mInfoOn) { MiniInfoUpdate();
+        if (!g_mInfoC.empty() && LyOn(LY_INFO)) for (int ci = (int)g_mInfoC.size() - 1; ci >= 0; ci--) { if (g_infoLegacy && ci != g_mInfoIdx) continue; bool main1 = ci == g_mInfoIdx; double u, v; ToImg(*m, g_mInfoC[ci].x, g_mInfoC[ci].z, u, v); float x = (float)(g_vMx + (u - g_vU0) * g_vSc), y = (float)(g_vMy + (v - g_vV0) * g_vSc);
+            float R = 11.f * LySz(LY_INFO) * (main1 ? 1.f : 0.8f); Color rc = LyCol(LY_INFO, Color(255, 255, 230, 80)); if (!main1) rc = Color(150, rc.GetR(), rc.GetG(), rc.GetB());
+            Pen rs(Color(160, 0, 0, 0), 3.5f); g.DrawEllipse(&rs, x - R, y - R, 2 * R, 2 * R); Pen rp(rc, main1 ? 2.f : 1.4f); g.DrawEllipse(&rp, x - R, y - R, 2 * R, 2 * R); }
+        if (!MiniShown() || g_ig) { float sw = std::min(mw, 520.f); g.TranslateTransform(mx + (mw - sw) / 2, my + mh - MINFO_H - 4); DrawMiniInfo(g, m, (int)sw, 0); g.ResetTransform(); } }
+    if (InfoMain() && GetTickCount64() < g_mZoomUntil) { std::wstring zt = std::to_wstring(g_zoom) + L"x"; Text(g, zt, mx + mw / 2 - 12, my + 40, 18, Color(255, 255, 230, 120), true); }
+}
+// v0.5.7 [mini] tip = bar (default: the description replaces the map/zoom title in the bottom bar), corner (bottom-right box on square /
+// rounded shapes; bar on circle / hexagon), follow (<= 0.5.6: label next to the marker). The hovered marker keeps a white ring.
+static int g_mTipMode = 0;
+static float MiniChordW(int W, int H, float y) {   // usable text width of the mini shape at height y (client px), minus a small margin
+    float cx = W / 2.f, cy = H / 2.f, d = fabsf(y - cy);
+    if (g_mShape == 0) { float rx = W / 2.f - 1, ry = H / 2.f - 1; if (d >= ry) return 0; return 2 * rx * sqrtf(1 - (d / ry) * (d / ry)) - 14; }
+    if (g_mShape == 3) { float hy = (H / 2.f - 1) * 0.866f; if (d >= hy) return 0; return (W - 2) * (1 - 0.5f * d / hy) - 14; }
+    (void)cx; return W - 16.f; }
+static void DrawMiniTipFixed(Graphics& g, const std::wstring& s, int W, int H, float barBottom) {
+    FontFamily ff(L"Segoe UI"); Font f(&ff, 11.f, FontStyleBold, UnitPixel); StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetTrimming(StringTrimmingEllipsisWord);
+    RectF one; g.MeasureString(L"Ag", -1, &f, PointF(0, 0), &one); float lh = one.Height;
+    bool corner = g_mTipMode == 1 && (g_mShape == 1 || g_mShape == 2);
+    float maxw = corner ? std::min(W * 0.62f, W - 16.f) : std::min(MiniChordW(W, H, barBottom), MiniChordW(W, H, barBottom - 2 * lh));
+    maxw = std::max(60.f, maxw);
+    RectF need; g.MeasureString(s.c_str(), -1, &f, RectF(0, 0, maxw, 2 * lh + 1), &sf, &need);
+    float w = std::min(maxw, need.Width + 2), h = need.Height > lh * 1.5f ? 2 * lh : lh;
+    float x = corner ? W - w - 10 : (W - w) / 2, y = barBottom - h;
+    SolidBrush bg(Color(225, 18, 20, 24)); g.FillRectangle(&bg, x - 5, y - 1, w + 10, h + 2); Pen bp(Color(255, 250, 240, 190), 1.f); g.DrawRectangle(&bp, x - 5, y - 1, w + 10, h + 2);
+    SolidBrush tb(Color(255, 250, 245, 215)); g.DrawString(s.c_str(), -1, &f, RectF(x, y, w, h + 1), &sf, &tb); }
+static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>& pins) {
+    Graphics g(&bmp); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
+    g.SetInterpolationMode(InterpolationModeHighQualityBilinear); g.Clear(Color(0, 0, 0, 0));
+    GraphicsPath path; MiniPath(path, (float)W, (float)H);
+    SolidBrush bg(Color(255, 14, 16, 18)); g.FillPath(&bg, &path);
+    if (m && m->img) {
+        if (!g_mFollow && g_mPanMap != m->key) g_mFollow = true;   // another map: follow again
+        double cu, cv; if (!g_mFollow) { cu = g_mCu; cv = g_mCv; } else if (g_trackOn && !g_trk.empty() && g_pinsMap == m->key) ToImg(*m, g_trk.back().x, g_trk.back().z, cu, cv); else if (!pins.empty()) ToImg(*m, pins.back().x, pins.back().z, cu, cv); else if (g_cu >= 0) { cu = g_cu; cv = g_cv; } else { cu = m->img->GetWidth() / 2.0; cv = m->img->GetHeight() / 2.0; }
+        g_mZoom = ClampZoom(g_mZoom, m); double sc = FitScale(m, W, H) * g_mZoom; Region rg(&path); g.SetClip(&rg);
+        int saveZ = g_zoom; g_zoom = g_mZoom; g_mkScale = 0.6f; g_slimPins = true; g_extRound = g_mShape == 0 || g_mShape == 3; DrawMapView(g, m, pins, 0, 0, (float)W, (float)H, sc, cu - W / sc / 2, cv - H / sc / 2, W, H); g_zoom = saveZ; g_mkScale = 1.f; g_slimPins = false;
+        if (LyOn(LY_QUESTS)) QuestDrawOverlay(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false);
+        g_mvU0 = cu - W / sc / 2; g_mvV0 = cv - H / sc / 2; g_mvSc = sc;
+        g.ResetClip();
+        bool tipOn = g_mTip.on && g_hoverOn;   // v0.5.7: fixed-position description (bottom bar / corner) instead of a label that follows the marker
+        if (tipOn) { double u, v; ToImg(*m, g_mTip.wx, g_mTip.wz, u, v); float ax = (float)((u - g_mvU0) * sc), ay = (float)((v - g_mvV0) * sc);
+            if (g_mTipMode == 2) DrawTip(g, g_mTip.text, ax, ay, (float)W, (float)H); else { Pen rs(Color(170, 0, 0, 0), 3.f); g.DrawEllipse(&rs, ax - 7, ay - 7, 14.f, 14.f); Pen rp(Color(255, 255, 255, 255), 1.5f); g.DrawEllipse(&rp, ax - 7, ay - 7, 14.f, 14.f); } }
+        std::wstring t = m->title + L"  " + std::to_wstring(g_mZoom) + L"x"; FontFamily ff(L"Segoe UI"); Font f(&ff, 11.f, FontStyleBold, UnitPixel); RectF tr;
+        { std::wstring d = ExtDist(m); if (!d.empty()) { t += L"  \u25B6 " + d; g.MeasureString(t.c_str(), -1, &f, PointF(0, 0), &tr); float lim = std::max(60.f, MiniChordW(W, H, H - tr.Height - (g_mShape == 1 ? 6.f : g_mShape == 2 ? 8.f : H * 0.09f)));
+            if (tr.Width > lim) t = L"\u25B6 " + d; } }   // v0.5.8: extract distance in the bar (map name dropped when it does not fit)
+        g.MeasureString(t.c_str(), -1, &f, PointF(0, 0), &tr);
+        float tx = (W - tr.Width) / 2, ty = H - tr.Height - (g_mShape == 1 ? 6.f : g_mShape == 2 ? 8.f : H * 0.09f);
+        if (tipOn && g_mTipMode != 2) DrawMiniTipFixed(g, g_mTip.text, W, H, ty + tr.Height);
+        else { SolidBrush tb(Color(170, 0, 0, 0)); g.FillRectangle(&tb, tx - 4, ty, tr.Width + 8, tr.Height); SolidBrush tw(Color(255, 230, 230, 230)); g.DrawString(t.c_str(), -1, &f, PointF(tx, ty), &tw); }
+        g_mFlR = RectF();
+        if (!m->floors.empty()) {   // compact floor selector: [down] floor [up]; shows the full floor name for a moment after a change
+            int cf = CurFloor(m); std::wstring fl = GetTickCount64() < g_floorMsgUntil ? FloorName(m, cf) : FloorShort(m, cf); Font ff2(&ff, 10.5f, FontStyleBold, UnitPixel); RectF fr; g.MeasureString(fl.c_str(), -1, &ff2, PointF(0, 0), &fr);
+            float aw = 15.f, pw = fr.Width + 2 * aw + 6, ph = 16.f, px = (W - pw) / 2, py = g_mShape == 1 ? 5.f : std::max(12.f, H * 0.075f); g_mFlR = RectF(px, py, pw, ph);
+            Color ac = cf >= 0 ? Color(255, 150, 235, 170) : Color(255, 200, 200, 205); auto st = FloorStack(m); bool top = !st.empty() && st.back() == cf, bot = !st.empty() && st.front() == cf;
+            SolidBrush pb(Color(185, 0, 0, 0)); g.FillRectangle(&pb, g_mFlR); Pen pp(ac, 1.f); g.DrawRectangle(&pp, g_mFlR);
+            SolidBrush ab(Color(255, 225, 225, 230)), dbb(Color(255, 90, 90, 96)); float cy = py + ph / 2;
+            PointF dn[3] = {{px + 4.f, cy - 3.f}, {px + aw - 4.f, cy - 3.f}, {px + aw / 2, cy + 3.5f}}; g.FillPolygon(bot ? &dbb : &ab, dn, 3);
+            PointF up[3] = {{px + pw - aw + 4.f, cy + 3.f}, {px + pw - 4.f, cy + 3.f}, {px + pw - aw / 2, cy - 3.5f}}; g.FillPolygon(top ? &dbb : &ab, up, 3);
+            SolidBrush fb2(ac); g.DrawString(fl.c_str(), -1, &ff2, PointF(px + aw + 3, py + (ph - fr.Height) / 2), &fb2); }
+    } else { SolidBrush tw(Color(255, 240, 180, 80)); FontFamily ff(L"Segoe UI"); Font f(&ff, 12.f, FontStyleBold, UnitPixel); g.DrawString(L"no map", -1, &f, PointF(W / 2.f - 22, H / 2.f - 8), &tw); }
+    if (m && m->img) { GraphicsPath cp; MiniPath(cp, (float)W, (float)H); Region cr(&cp); g.SetClip(&cr);
+        if (g_mInfoOn && !g_mInfoC.empty() && LyOn(LY_INFO)) for (int ci = (int)g_mInfoC.size() - 1; ci >= 0; ci--) { if (g_infoLegacy && ci != g_mInfoIdx) continue; bool main1 = ci == g_mInfoIdx; auto& c = g_mInfoC[ci]; double u, v; ToImg(*m, c.x, c.z, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
+            float R = 9.f * LySz(LY_INFO) * (main1 ? 1.f : 0.8f); Color rc = LyCol(LY_INFO, Color(255, 255, 230, 80)); if (!main1) rc = Color(150, rc.GetR(), rc.GetG(), rc.GetB());
+            Pen rs(Color(160, 0, 0, 0), 3.f); g.DrawEllipse(&rs, sx - R, sy - R, 2 * R, 2 * R); Pen rp(rc, main1 ? 1.6f : 1.2f); g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R); }
+        if (GetTickCount64() < g_mZoomUntil) { std::wstring zt = std::to_wstring(g_mZoom) + L"x"; FontFamily ff(L"Segoe UI"); Font f(&ff, 13.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(zt.c_str(), -1, &f, PointF(0, 0), &tr);
+            float tx = (W - tr.Width) / 2, ty = H * 0.12f + (m->floors.empty() ? 0.f : 12.f); SolidBrush zb(Color(170, 0, 0, 0)); g.FillRectangle(&zb, tx - 5, ty, tr.Width + 10, tr.Height); SolidBrush zw(Color(255, 255, 230, 120)); g.DrawString(zt.c_str(), -1, &f, PointF(tx, ty), &zw); }
+        g.ResetClip(); }
+    if (GetTickCount64() < g_mMsgUntil && !g_mMsg.empty()) { FontFamily ff(L"Segoe UI"); Font f(&ff, 10.f, FontStyleBold, UnitPixel); RectF lay(4.f, H * 0.62f, W - 8.f, H * 0.3f); StringFormat sf; sf.SetAlignment(StringAlignmentCenter);
+        RectF tr; g.MeasureString(g_mMsg.c_str(), -1, &f, lay, &sf, &tr); SolidBrush zb(Color(200, 60, 0, 0)); g.FillRectangle(&zb, tr); SolidBrush zw(Color(255, 255, 220, 120)); g.DrawString(g_mMsg.c_str(), -1, &f, lay, &sf, &zw); }
+    if (g_mInfoOn) DrawMiniInfo(g, m, W, H);
+    bool flash = GetTickCount64() < g_flashUntil; Pen bo(flash ? Color(255, 255, 220, 40) : Color(255, 200, 204, 214), flash ? 3.f : 1.5f); g.DrawPath(&bo, &path);
+    // corner grip (opaque so it can be grabbed even outside a round shape)
+    PointF gr[3] = {{(REAL)W, (REAL)H - 14}, {(REAL)W, (REAL)H}, {(REAL)W - 14, (REAL)H}}; SolidBrush gb(Color(230, 60, 62, 70)); g.FillPolygon(&gb, gr, 3);
+    Pen gp(Color(255, 190, 190, 200), 1.2f); g.DrawLine(&gp, (REAL)W - 2, (REAL)H - 9, (REAL)W - 9, (REAL)H - 2); g.DrawLine(&gp, (REAL)W - 2, (REAL)H - 5, (REAL)W - 5, (REAL)H - 2);
+}
+// ---- OBS mode: plain (non-layered) windows painted from a cached bitmap in WM_PAINT, so OBS Window Capture sees them (any capture method)
+static bool g_obs = false; static HBITMAP g_obsMain = nullptr, g_obsMini = nullptr; static int g_obsMiniRgnKey = -1;
+static void ObsKeep(HBITMAP& slot, HBITMAP hb) { if (slot) DeleteObject(slot); slot = hb; }
+static void ObsPaint(HWND h, HBITMAP bmp) {
+    PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps);
+    if (bmp) { HDC md = CreateCompatibleDC(dc); HGDIOBJ o = SelectObject(md, bmp); BITMAP bm; GetObject(bmp, sizeof bm, &bm); BitBlt(dc, 0, 0, bm.bmWidth, bm.bmHeight, md, 0, 0, SRCCOPY); SelectObject(md, o); DeleteDC(md); }
+    EndPaint(h, &ps);
+}
+static void ObsPrint(HDC dc, HBITMAP bmp) {   // WM_PRINTCLIENT (PrintWindow and some capture tools)
+    if (!bmp) return; HDC md = CreateCompatibleDC(dc); HGDIOBJ o = SelectObject(md, bmp); BITMAP bm; GetObject(bmp, sizeof bm, &bm); BitBlt(dc, 0, 0, bm.bmWidth, bm.bmHeight, md, 0, 0, SRCCOPY); SelectObject(md, o); DeleteDC(md);
+}
+static void ObsPlace(HWND h, int X, int Y, int W, int H) {   // move/size only when changed, keep z-order and focus untouched
+    RECT r; GetWindowRect(h, &r); if (r.left != X || r.top != Y || r.right - r.left != W || r.bottom - r.top != H) SetWindowPos(h, nullptr, X, Y, W, H, SWP_NOZORDER | SWP_NOACTIVATE);
+    InvalidateRect(h, nullptr, FALSE); UpdateWindow(h);
+}
+static HRGN MiniRgn(int W, int H);
+static bool g_syncZoom = false;   // v0.5.8 [mini] sync_zoom: mini HUD and map window share one zoom (off by default)
+static void ZoomSync() { static int lz = -1, lm = -1; if (!g_syncZoom) { lz = g_zoom; lm = g_mZoom; return; } MapDef* m = FindMap(CurMap());
+    if (lz >= 0 && g_zoom != lz) g_mZoom = ClampZoom(g_zoom, m); else if (lm >= 0 && g_mZoom != lm) { g_zoom = ClampZoom(g_mZoom, m); if (g_hwnd) SetTimer(g_hwnd, 23, 30, nullptr); }
+    lz = g_zoom; lm = g_mZoom; }
+static void SetSyncZoom(bool on) { g_syncZoom = on; IniSet(L"mini", L"sync_zoom", on ? L"1" : L"0"); if (on) { g_mZoom = ClampZoom(g_zoom, FindMap(CurMap())); } ZoomSync(); Notice(on ? L"Sync zoom ON: mini HUD and map share the zoom" : L"Sync zoom OFF"); }
+static void PresentMini() {
+    if (!g_miniHwnd) return; ZoomSync(); if (g_mInfoOn) MiniInfoUpdate();   // live: always the closest spawn to the latest pin / view centre
+    MapDef* m = FindMap(CurMap()); int W = g_mW, H = MiniTotalH();   // H includes the Num5 info strip below the map
+    if (g_mX == -1 && g_mY == -1) { g_mX = g_X + 20; g_mY = g_Y + 40; IniSet(L"mini", L"x", std::to_wstring(g_mX)); IniSet(L"mini", L"y", std::to_wstring(g_mY)); }
+    HDC sdc = GetDC(nullptr); HDC mdc = CreateCompatibleDC(sdc);
+    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
+    { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); RenderMini(b, W, g_mH, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>()); }
+    if (g_obs) {   // opacity is ignored; the shape comes from a window region
+        SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMini, hb);
+        int key = (W << 18) ^ (H << 3) ^ g_mShape; if (key != g_obsMiniRgnKey) { g_obsMiniRgnKey = key; HRGN r = MiniRgn(W, g_mH); if (H > g_mH) { HRGN sr = CreateRectRgn(0, g_mH, W, H); CombineRgn(r, r, sr, RGN_OR); DeleteObject(sr); } SetWindowRgn(g_miniHwnd, r, TRUE); }
+        ObsPlace(g_miniHwnd, g_mX, g_mY, W, H); return; }
+    POINT pt = {g_mX, g_mY}; SIZE sz = {W, H}; POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)std::clamp((int)(g_mOpacity * 255), 70, 255), AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_miniHwnd, sdc, &pt, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
+    SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+}
+static void SaveMini() {
+    IniSet(L"mini", L"on", g_mini ? L"1" : L"0"); IniSet(L"mini", L"x", std::to_wstring(g_mX)); IniSet(L"mini", L"y", std::to_wstring(g_mY)); IniSet(L"mini", L"w", std::to_wstring(g_mW));
+    IniSet(L"mini", L"h", std::to_wstring(g_mH)); IniSet(L"mini", L"shape", MSHAPE[g_mShape]); IniSet(L"mini", L"zoom", std::to_wstring(g_mZoom));
+    wchar_t b[16]; swprintf(b, 16, L"%.2f", g_mOpacity); IniSet(L"mini", L"opacity", b);
+}
+static int MiniZone(int x, int y) {   // 1 = uniform (centre-anchored) resize, else edge bits like the main window
+    int W = g_mW, H = g_mH; if (y >= H) return 0;   // Num5 info strip: drag only
+    if (x >= W - 16 && y >= H - 16) return MiniSquare() ? 2 + 8 + 16 : 10;
+    if (MiniSquare()) { double cx = W / 2.0, cy = H / 2.0, d = std::max(fabs(x - cx) / cx, fabs(y - cy) / cy);
+        if (g_mShape == 0) d = sqrt((x - cx) * (x - cx) / (cx * cx) + (y - cy) * (y - cy) / (cy * cy));
+        return d * cx > cx - 8 ? 1 : 0; }
+    int z = 0; if (x < 8) z |= 1; if (x >= W - 8) z |= 2; if (y < 8) z |= 4; if (y >= H - 8) z |= 8; return z;
+}
+enum { IDM_SHAPE0 = 500, IDM_ZOOM0 = 510, IDM_OP0 = 530, IDM_RESTORE = 550, IDM_OBS = 560, IDM_NUMPAD = 561, IDM_SYNCZOOM = 562 };
+static bool g_numpad; static void SetNumpad(bool on);
+static void SetMini(bool on);
+static void SetObs(bool on);
+static HRGN MiniRgn(int W, int H) {   // window shape for OBS mode (+ the resize grip corner)
+    HRGN r;
+    switch (g_mShape) {
+    case 0: r = CreateEllipticRgn(0, 0, W + 1, H + 1); break;
+    case 1: r = CreateRectRgn(0, 0, W, H); break;
+    case 2: { int d = (int)(std::min(W, H) * 0.36); r = CreateRoundRectRgn(0, 0, W + 1, H + 1, d, d); break; }
+    default: { POINT hx[6]; for (int i = 0; i < 6; i++) { double a = (60.0 * i) * 3.14159265358979 / 180.0; hx[i] = {(LONG)lround(W / 2.0 + W / 2.0 * cos(a)), (LONG)lround(H / 2.0 + H / 2.0 * sin(a))}; } r = CreatePolygonRgn(hx, 6, WINDING); }
+    }
+    POINT gr[3] = {{W, H - 15}, {W, H}, {W - 15, H}}; HRGN g = CreatePolygonRgn(gr, 3, WINDING); CombineRgn(r, r, g, RGN_OR); DeleteObject(g); return r;
+}
+// floor submenu (tray, title strip right-click, mini HUD right-click): ids IDF_FLOOR0 + 1 + floor index, IDF_FLOOR0 = ground
+static const int IDF_FLOOR0 = 170;
+static void AddFloorMenu(HMENU menu, MapDef* m) {
+    if (!m || m->floors.empty()) return; HMENU fm = CreatePopupMenu(); auto st = FloorStack(m); int cur = CurFloor(m);
+    for (int k = (int)st.size() - 1; k >= 0; k--) AppendMenuW(fm, MF_STRING | (st[k] == cur ? MF_CHECKED : 0), IDF_FLOOR0 + 1 + st[k], (FloorName(m, st[k]) + (st[k] < 0 ? L"  (plain map)" : L"")).c_str());
+    AppendMenuW(fm, MF_SEPARATOR, 0, nullptr); AppendMenuW(fm, MF_STRING | MF_GRAYED, 0, L"Numpad 9 / 3 = up / down (map or mini HUD shown); screenshots pick it automatically");
+    AppendMenuW(menu, MF_POPUP, (UINT_PTR)fm, (L"Floor: " + FloorName(m, cur)).c_str()); }
+static bool FloorMenuCmd(int cmd) { if (cmd < IDF_FLOOR0 || cmd > IDF_FLOOR0 + 40) return false; MapDef* m = FindMap(CurMap()); SetFloor(m, cmd - IDF_FLOOR0 - 1, L"menu"); Present(false); return true; }
+static void MiniMenu() {
+    HMENU sh = CreatePopupMenu(), zm = CreatePopupMenu(), op = CreatePopupMenu(), mm = CreatePopupMenu();
+    static const wchar_t* sn[4] = {L"Circle", L"Square", L"Rounded rectangle", L"Hexagon"};
+    for (int i = 0; i < 4; i++) AppendMenuW(sh, MF_STRING | (g_mShape == i ? MF_CHECKED : 0), IDM_SHAPE0 + i, sn[i]);
+    for (int i = 0; i <= MaxZoomIndex(FindMap(CurMap())); i++) AppendMenuW(zm, MF_STRING | (g_mZoom == ZOOMS[i] ? MF_CHECKED : 0), IDM_ZOOM0 + i, (std::to_wstring(ZOOMS[i]) + L"x").c_str());
+    static const int ops[6] = {100, 90, 80, 70, 60, 50};
+    for (int i = 0; i < 6; i++) AppendMenuW(op, MF_STRING | ((int)(g_mOpacity * 100 + 0.5) == ops[i] ? MF_CHECKED : 0), IDM_OP0 + i, (std::to_wstring(ops[i]) + L"%").c_str());
+    AppendMenuW(mm, MF_POPUP, (UINT_PTR)sh, L"Shape"); AppendMenuW(mm, MF_POPUP, (UINT_PTR)zm, L"Zoom"); AppendMenuW(mm, MF_POPUP, (UINT_PTR)op, L"Opacity"); AddFloorMenu(mm, FindMap(CurMap()));
+    AppendMenuW(mm, MF_SEPARATOR, 0, nullptr); AppendMenuW(mm, MF_STRING | (g_numpad ? MF_CHECKED : 0), IDM_NUMPAD, L"Numpad controls (+/- zoom, 8/2/4/6 pan, 5 info, 0 recenter, / full screen, * mini, 9/3 floor up/down)");
+    AppendMenuW(mm, MF_STRING | (g_obs ? MF_CHECKED : 0), IDM_OBS, L"OBS mode (capturable windows, no opacity)");
+    AppendMenuW(mm, MF_STRING | (g_syncZoom ? MF_CHECKED : 0), IDM_SYNCZOOM, L"Sync zoom with the map window");
+    if (QuestViewActive()) { AppendMenuW(mm, MF_SEPARATOR, 0, nullptr); AppendMenuW(mm, MF_STRING, 151, L"Clear quest highlight"); }
+    AppendMenuW(mm, MF_SEPARATOR, 0, nullptr); AppendMenuW(mm, MF_STRING, IDM_RESTORE, L"Restore full map");
+    POINT pt; GetCursorPos(&pt); g_mInMenu = true; SetTimer(g_hwnd, 5, 60, nullptr);   // no SetForegroundWindow: the game keeps focus; timer 5 closes the menu on outside clicks
+    int cmd = TrackPopupMenu(mm, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, g_miniHwnd, nullptr);
+    g_mInMenu = false; KillTimer(g_hwnd, 5); DestroyMenu(mm);
+    if (cmd >= IDM_SHAPE0 && cmd < IDM_SHAPE0 + 4) { g_mShape = cmd - IDM_SHAPE0; if (MiniSquare()) g_mH = g_mW = std::max(g_mW, g_mH); }
+    else if (cmd >= IDM_ZOOM0 && cmd < IDM_ZOOM0 + NZOOM) g_mZoom = ZOOMS[cmd - IDM_ZOOM0];
+    else if (cmd >= IDM_OP0 && cmd < IDM_OP0 + 6) g_mOpacity = ops[cmd - IDM_OP0] / 100.0;
+    else if (cmd == IDM_RESTORE) { SetMini(false); return; }
+    else if (cmd == 151) { QuestViewEnd(L"mini HUD menu", true); return; }
+    else if (cmd == IDM_OBS) { SetObs(!g_obs); return; }
+    else if (cmd == IDM_SYNCZOOM) { SetSyncZoom(!g_syncZoom); Present(false); return; }
+    else if (cmd == IDM_NUMPAD) { SetNumpad(!g_numpad); return; }
+    else if (FloorMenuCmd(cmd)) return;
+    if (cmd) { SaveMini(); PresentMini(); }
+}
+static void MiniFloorClick(int x) {   // left third = floor down, right third = up, middle = next floor up (wraps to the lowest)
+    MapDef* fm = FindMap(CurMap()); if (!fm || g_mFlR.Width <= 0) return; float rel = (x - g_mFlR.X) / g_mFlR.Width;
+    if (rel < 0.33f) FloorStep(fm, -1); else if (rel > 0.67f) FloorStep(fm, 1); else if (!FloorStep(fm, 1)) { auto st = FloorStack(fm); if (!st.empty()) SetFloor(fm, st.front(), L"mini floor cycle"); } }
+static void MiniEndPress(HWND h) {
+    if (!g_mPress) return; g_mPress = false; if (GetCapture() == h) ReleaseCapture();
+    if (g_mDrag || g_mRsz) { WinClampMini(); Log(L"mini: %dx%d at %d,%d", g_mW, g_mH, g_mX, g_mY); SaveMini(); } g_mDrag = false; g_mRsz = 0; PresentMini();
+}
+static LRESULT CALLBACK MiniProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    switch (msg) {
+    case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+    case WM_NCHITTEST: return HTCLIENT;
+    case WM_DPICHANGED: return 0;   // v0.6.6: keep the HUD's pixel size / position when it crosses monitors with another scale
+    case WM_SETCURSOR: { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_mRsz ? g_mRsz : MiniZone(p.x, p.y);
+        SetCursor(LoadCursorW(nullptr, z == 1 || z == 26 || z == 10 || z == 5 ? IDC_SIZENWSE : (z == 6 || z == 9) ? IDC_SIZENESW : (z & 3) ? IDC_SIZEWE : (z & 12) ? IDC_SIZENS : (g_mDrag ? IDC_SIZEALL : IDC_ARROW))); return TRUE; }
+    case WM_LBUTTONDOWN: { int x = (short)LOWORD(l), y = (short)HIWORD(l); KillTimer(h, 7); if (g_mTip.on) g_mTip.on = false; g_mPt = {x, y}; ClientToScreen(h, &g_mPt); g_mR = {g_mX, g_mY, g_mX + g_mW, g_mY + g_mH};
+        g_mFlPress = g_mFlR.Width > 0 && g_mFlR.Contains((REAL)x, (REAL)y); g_mRsz = g_mFlPress ? 0 : MiniZone(x, y); g_mPress = true; g_mDrag = false; SetCapture(h); return 0; }
+    case WM_MOUSEMOVE: { if (!g_mPress) { if (!g_hoverOn) return 0; int x = (short)LOWORD(l), y = (short)HIWORD(l); g_mTipPt = {x, y};
+            TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t);
+            if (g_mTip.on) { MapDef* m = FindMap(CurMap()); double u, v; if (m) { ToImg(*m, g_mTip.wx, g_mTip.wz, u, v); double dx = (u - g_mvU0) * g_mvSc - x, dy = (v - g_mvV0) * g_mvSc - y; if (dx * dx + dy * dy > 14 * 14) { g_mTip.on = false; PresentMini(); } } }
+            SetTimer(h, 7, 150, nullptr); return 0; }
+        if (!(w & MK_LBUTTON)) { MiniEndPress(h); return 0; } POINT p = {(short)LOWORD(l), (short)HIWORD(l)}; ClientToScreen(h, &p); int dx = p.x - g_mPt.x, dy = p.y - g_mPt.y;
+        int X = g_mR.left, Y = g_mR.top, W = g_mR.right - g_mR.left, H = g_mR.bottom - g_mR.top; const int MN = 120, MX = 1200;
+        if (g_mRsz == 2 + 8 + 16) {   // corner grip on a 1:1 shape: uniform, top-left anchored
+            int ns = std::clamp(std::max(W + dx, H + dy), MN, MX); g_mW = g_mH = ns; PresentMini(); return 0; }
+        if (g_mRsz == 1) {   // border ring: uniform, centre-anchored
+            double cx = X + W / 2.0, cy = Y + H / 2.0, d0 = std::max(fabs(g_mPt.x - cx), fabs(g_mPt.y - cy)), d1 = std::max(fabs(p.x - cx), fabs(p.y - cy));
+            int ns = std::clamp((int)(W + 2 * (d1 - d0)), MN, MX); g_mW = g_mH = ns; g_mX = (int)(cx - ns / 2.0); g_mY = (int)(cy - ns / 2.0); PresentMini(); return 0; }
+        if (g_mRsz) { if (g_mRsz & 1) { int nw = std::clamp(W - dx, MN, MX); X += W - nw; W = nw; } if (g_mRsz & 2) W = std::clamp(W + dx, MN, MX);
+            if (g_mRsz & 4) { int nh = std::clamp(H - dy, MN, MX); Y += H - nh; H = nh; } if (g_mRsz & 8) H = std::clamp(H + dy, MN, MX);
+            g_mX = X; g_mY = Y; g_mW = W; g_mH = H; PresentMini(); return 0; }
+        if (!g_mDrag && abs(dx) + abs(dy) > 4) g_mDrag = true;   // a short press is not a drag
+        if (g_mDrag) { g_mX = X + dx; g_mY = Y + dy; SetWindowPos(h, HWND_TOPMOST, g_mX, g_mY, 0, 0, SWP_NOSIZE | SWP_NOACTIVATE); }
+        return 0; }
+    case WM_LBUTTONUP: { int x = (short)LOWORD(l), y = (short)HIWORD(l);
+        if (g_mFlPress && g_mPress && !g_mDrag && g_mFlR.Contains((REAL)x, (REAL)y)) { g_mFlPress = false; MiniFloorClick(x); MiniEndPress(h); Present(false); return 0; }
+        g_mFlPress = false; MiniEndPress(h); return 0; }
+    case WM_LBUTTONDBLCLK: { int x = (short)LOWORD(l), y = (short)HIWORD(l); if (g_mFlR.Width > 0 && g_mFlR.Contains((REAL)x, (REAL)y)) { MiniFloorClick(x); Present(false); return 0; } SetMini(false); return 0; }
+    case WM_MOUSELEAVE: KillTimer(h, 7); g_mTipPt = {-1, -1}; if (g_mTip.on) { g_mTip.on = false; PresentMini(); } return 0;
+    case WM_TIMER: if (w == 7) { KillTimer(h, 7); if (g_mPress || g_mInMenu || g_mTipPt.x < 0) return 0; MapDef* m = FindMap(CurMap()); std::wstring t; double wx, wz;
+            bool f = MiniZone(g_mTipPt.x, g_mTipPt.y) == 0 && HoverFind(m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>(), g_mvU0, g_mvV0, g_mvSc, 0, 0, g_mZoom, (float)g_mTipPt.x, (float)g_mTipPt.y, t, wx, wz);
+            if (f != g_mTip.on || (f && (t != g_mTip.text || wx != g_mTip.wx || wz != g_mTip.wz))) { g_mTip.on = f; if (f) { g_mTip.text = t; g_mTip.wx = wx; g_mTip.wz = wz; } PresentMini(); } } return 0;
+    case WM_RBUTTONUP: MiniMenu(); return 0;
+    case WM_CLOSE: PostMessageW(g_hwnd, WM_CLOSE, 0, 0); return 0;   // taskkill / Alt+F4 on the HUD closes the whole app (the main window may be hidden)
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: ObsPaint(h, g_obs ? g_obsMini : nullptr); return 0;
+    case WM_PRINTCLIENT: if (g_obs) { ObsPrint((HDC)w, g_obsMini); return 0; } break;
+    case WM_MOUSEWHEEL: { int i = ZoomIndex(g_mZoom); i = std::clamp(i + (GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1), 0, MaxZoomIndex(FindMap(CurMap()))); g_mZoom = ZOOMS[i]; g_mZoomUntil = GetTickCount64() + 1200; SetTimer(g_hwnd, 10, 1250, nullptr); SaveMini(); PresentMini(); return 0; }
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+static void EnsureMiniWnd() {
+    if (g_miniHwnd) return; HINSTANCE hi = GetModuleHandleW(nullptr);
+    WNDCLASSW wc = {}; wc.style = CS_DBLCLKS; wc.lpfnWndProc = MiniProc; wc.hInstance = hi; wc.lpszClassName = L"MiniMapQuestMiniWnd"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); RegisterClassW(&wc);
+    g_miniHwnd = CreateWindowExW((g_obs ? 0 : WS_EX_LAYERED | WS_EX_TOOLWINDOW) | WS_EX_TOPMOST | WS_EX_NOACTIVATE, wc.lpszClassName, L"Mini Map Quest Mini", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, hi, nullptr);
+    g_obsMiniRgnKey = -1;
+}
+static void Present(bool fast = false) {
+    ZoomSync();
+    if (g_mini && g_miniHwnd && !fast) PresentMini();   // mini HUD and main window coexist
+    if (!g_hwnd || IsIconic(g_hwnd)) return; WinUpdateTitle(); if (g_ig && g_igLayoutKey != CurMap()) IngameLayout();   // in-game map: re-centre / re-fit when the map (aspect) changes
+    MapDef* m = FindMap(CurMap()); int W = g_collapsed ? COLLAPSED_W : g_W, H = FrameHeight(m);
+    if (g_X == -1 && g_Y == -1) { g_X = GetSystemMetrics(SM_CXSCREEN) - W - 20; g_Y = 40; }
+    HDC sdc = GetDC(nullptr); HDC mdc = CreateCompatibleDC(sdc);
+    BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
+    void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
+    { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); Render(b, W, H, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>(), fast); }
+    if (g_obs) { SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMain, hb); g_curW = W; g_curH = H; ObsPlace(g_hwnd, g_X, g_Y, W, H); return; }
+    POINT pt = {g_X, g_Y}; SIZE sz = {W, H}; POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)std::clamp((int)((g_ig ? g_igOpacity : g_opacity) * 255), 40, 255), AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_hwnd, sdc, &pt, &sz, mdc, &src, 0, &bf, ULW_ALPHA); g_curW = W; g_curH = H;
+    SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+}
+
+// ---------------------------------------------------------------- actions
+static void SaveState() {
+    IniSet(L"layers", L"mask", std::to_wstring(g_layers)); IniSet(L"poi", L"mask", std::to_wstring(g_poi & 127)); IniSet(L"poi", L"spawns", std::to_wstring((g_poi >> SP_SHIFT) & ((1 << SP_COUNT) - 1))); IniSet(L"overlay", L"zoom", std::to_wstring(QuestViewActive() ? g_qvSavedZoom : g_zoom));
+    IniSet(L"overlay", L"collapsed", g_collapsed ? L"1" : L"0"); IniSet(L"pins", L"shots", g_shots ? L"1" : L"0"); IniSet(L"tarkov", L"map", g_manual); IniSet(L"overlay", L"stick_bottom", g_bottom ? L"1" : L"0");
+}
+static void ApplyZ() {
+    if (g_ig) { SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); return; }   // in-game map: above the borderless game
+    if (GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE) & WS_EX_TOPMOST) SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // main window is a normal (not topmost) window
+}
+static void ShowWin() { g_visible = true; if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_SHOWNOACTIVATE); Present(); ShowWindow(g_hwnd, SW_SHOWNOACTIVATE); ApplyZ(); }
+// ---- numpad hotkeys for the mini HUD (RegisterHotKey: a normal Windows hotkey, no hooks / injection). Active only while the HUD is shown.
+static int ZoomIndex(int z);
+#ifndef MOD_NOREPEAT
+#define MOD_NOREPEAT 0x4000
+#endif
+static std::wstring g_hkIniWarn; static bool g_hkReg = false; static const int NHK = 13; static bool g_hkOk[NHK] = {}; static UINT g_hkVk[NHK], g_hkMod[NHK]; static ULONGLONG g_hkLast[NHK];
+static const wchar_t* HKNAME[NHK] = {L"zoom_in", L"zoom_out", L"pan_up", L"pan_down", L"pan_left", L"pan_right", L"info", L"recenter", L"ingame", L"mini", L"floor_up", L"floor_down", L"cycle"};
+static const UINT HKDEF[NHK] = {VK_ADD, VK_SUBTRACT, VK_NUMPAD8, VK_NUMPAD2, VK_NUMPAD4, VK_NUMPAD6, VK_NUMPAD5, VK_NUMPAD0, VK_DIVIDE, VK_MULTIPLY, VK_NUMPAD9, VK_NUMPAD3, VK_DIVIDE};
+// v0.4.2: Num/ = In-game map on the Tarkov monitor, Ctrl+Num/ = mini/full/windowed cycle (was Num/), Num* = mini HUD on/off, Num9 / Num3 = floor up / down (Num7 / Num1 stay free)
+static const UINT HKDEFMOD[NHK] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, MOD_CONTROL};
+static bool HkAlways(int i) { return i == 8 || i == 9 || i == 12; }
+static bool HkMapKey(int i) { return i == 6 || i == 10 || i == 11; }   // v0.4.3: Num5 info, Num9 / Num3 floors: active whenever a map view is on screen ([numpad] map_keys_always=1)
+static bool g_mapKeysAlways = true, g_hkRegMap = false;
+static bool MainShown() { return g_hwnd && g_visible && IsWindowVisible(g_hwnd) && !IsIconic(g_hwnd); }
+static bool WantPanKeys() { return g_numpad && ((g_panKeysAlways && (MainShown() || MiniShown())) || g_ig || (g_mini && g_miniHwnd && IsWindowVisible(g_miniHwnd)) || (g_numFull && g_full) || (g_numWin && !g_mini)); }
+static bool WantMapKeys() { return WantPanKeys() || (g_numpad && g_mapKeysAlways && (MainShown() || MiniShown())); }   // Num/, Num*, Ctrl+Num/: registered whenever numpad controls are on (they open the views)
+static UINT HkRegMod(int i) { return g_hkMod[i] | (i == 8 || i == 12 ? MOD_NOREPEAT : 0); }   // a held Num/ does not toggle back and forth
+static std::wstring HkStr(int i) { wchar_t t[48]; swprintf(t, 48, L"%ls%ls%ls0x%02X", (g_hkMod[i] & MOD_CONTROL) ? L"ctrl+" : L"", (g_hkMod[i] & MOD_SHIFT) ? L"shift+" : L"", (g_hkMod[i] & MOD_ALT) ? L"alt+" : L"", g_hkVk[i]); return t; }
+static UINT ParseHk(std::wstring v, UINT& mod) {   // "0x6F", "ctrl+0x6F", "shift+alt+0x6B"
+    mod = 0; v = Lower(v); for (;;) { if (v.rfind(L"ctrl+", 0) == 0) { mod |= MOD_CONTROL; v = v.substr(5); } else if (v.rfind(L"shift+", 0) == 0) { mod |= MOD_SHIFT; v = v.substr(6); } else if (v.rfind(L"alt+", 0) == 0) { mod |= MOD_ALT; v = v.substr(4); } else break; }
+    return (UINT)wcstoul(v.c_str(), nullptr, 0); }
+static void LoadHotkeys() { g_numpad = IniD(L"numpad", L"on", 1) != 0; g_mapKeysAlways = IniD(L"numpad", L"map_keys_always", 1) != 0;
+    if (IniGet(g_ini, L"numpad", L"pan_keys_always", L"").empty()) IniSet(L"numpad", L"pan_keys_always", L"1"); g_panKeysAlways = IniD(L"numpad", L"pan_keys_always", 1) != 0;
+    if (IniGet(g_ini, L"numpad", L"ingame", L"").empty()) {   // settings from <= 0.4.1: Num/ ("fullscreen") was the cycle key -> it moves to Ctrl+(that key), Num/ becomes the In-game map
+        std::wstring old = IniGet(g_ini, L"numpad", L"fullscreen", L""); UINT om = 0, ov = old.empty() ? VK_DIVIDE : ParseHk(old, om); if (!ov) ov = VK_DIVIDE;
+        wchar_t b[32]; swprintf(b, 32, L"ctrl+0x%02X", ov); IniSet(L"numpad", L"ingame", L"0x6F"); IniSet(L"numpad", L"cycle", b); WritePrivateProfileStringW(L"numpad", L"fullscreen", nullptr, g_ini.c_str());
+        Log(L"numpad: v0.4.2 key map - Num/ (0x6F) = In-game map on the Tarkov monitor, cycle mini/full/windowed moved to %ls (old 'fullscreen=%ls' removed)", b, old.c_str()); }
+    std::wstring bad;   // v0.5.9: unreadable values fall back to the default (a key = 0 still disables it), duplicates are reported
+    for (int i = 0; i < NHK; i++) { std::wstring v = IniGet(g_ini, L"numpad", HKNAME[i], L""); if (v.empty()) { g_hkVk[i] = HKDEF[i]; g_hkMod[i] = HKDEFMOD[i]; continue; }
+        g_hkVk[i] = ParseHk(v, g_hkMod[i]); std::wstring t = Lower(v); size_t pl = t.find_last_of(L'+'); std::wstring core = pl == std::wstring::npos ? t : t.substr(pl + 1);
+        if ((g_hkVk[i] == 0 && core != L"0" && core != L"0x0" && core != L"0x00") || g_hkVk[i] > 0xFE) { bad += L" " + std::wstring(HKNAME[i]) + L"=" + v; g_hkVk[i] = HKDEF[i]; g_hkMod[i] = HKDEFMOD[i]; } }
+    for (int i = 0; i < NHK; i++) for (int j = i + 1; j < NHK; j++) if (g_hkVk[i] && g_hkVk[i] == g_hkVk[j] && g_hkMod[i] == g_hkMod[j] && !(i == 8 && j == 12) && !(HKDEF[i] == HKDEF[j] && HKDEFMOD[i] == HKDEFMOD[j])) bad += L" " + std::wstring(HKNAME[i]) + L"+" + HKNAME[j] + L" share " + HkStr(i);
+    if (!bad.empty()) { Log(L"numpad ini check:%ls", bad.c_str()); g_hkIniWarn = L"Check [numpad] in the ini:" + bad; } }
+// v0.5.9: readable key names for the help screen (Num/ instead of 0x6F)
+static std::wstring VkName(UINT vk, UINT mod) {
+    std::wstring s; if (mod & MOD_CONTROL) s += L"Ctrl+"; if (mod & MOD_SHIFT) s += L"Shift+"; if (mod & MOD_ALT) s += L"Alt+";
+    if (!vk) return L"(off)";
+    if (vk >= 0x60 && vk <= 0x69) return s + L"Num" + std::to_wstring(vk - 0x60);
+    switch (vk) { case 0x6A: return s + L"Num*"; case 0x6B: return s + L"Num+"; case 0x6D: return s + L"Num-"; case 0x6E: return s + L"Num."; case 0x6F: return s + L"Num/"; }
+    UINT sc = MapVirtualKeyW(vk, MAPVK_VK_TO_VSC); wchar_t b[64] = {}; if (sc && GetKeyNameTextW((LONG)(sc << 16), b, 64) > 0) return s + b; wchar_t h[16]; swprintf(h, 16, L"0x%02X", vk); return s + h; }
+// ---- v0.6.0: F1 help overlay on the map window (F1 or Esc closes; tray > Help opens). Hotkeys are read from the live [numpad] settings.
+static void DrawHelp(Graphics& g, int W, int H) {
+    static const wchar_t* HKDESC[NHK] = {L"Zoom in", L"Zoom out", L"Pan up", L"Pan down", L"Pan left", L"Pan right", L"Num5 info: next valuable / key / cache spot (double-tap = next category)",
+        L"Recenter on newest pin / Num5 off", L"In-game map on the Tarkov monitor", L"Mini HUD on / off", L"Floor up", L"Floor down", L"Cycle mini HUD / full screen / windowed"};
+    SolidBrush dim(Color(236, 8, 9, 11)); g.FillRectangle(&dim, 0, 0, W, H);
+    float pad = 14, x0 = pad, y = 10, colW = std::max(260.f, (W - 3 * pad) / 2), x1 = x0 + colW + pad; bool two = W >= 640; if (!two) colW = W - 2 * pad;
+    FontFamily ff(L"Segoe UI"); Font hf(&ff, 15.f, FontStyleBold, UnitPixel), sf(&ff, 12.5f, FontStyleBold, UnitPixel), bf(&ff, 11.5f, FontStyleRegular, UnitPixel);
+    SolidBrush wt(Color(255, 240, 240, 240)), gold(Color(255, 255, 210, 90)), grey(Color(255, 170, 172, 178)), keyc(Color(255, 140, 220, 255));
+    g.DrawString((L"Mini Map Quest " MMQ_VER L" - help   (F1 or Esc closes)"), -1, &hf, PointF(x0, y), &wt); y += 24;
+    float ys[2] = {y, y}; int col = 0;
+    auto X = [&]() { return two && col == 1 ? x1 : x0; };
+    auto head = [&](const wchar_t* t) { g.DrawString(t, -1, &sf, PointF(X(), ys[col] + 4), &gold); ys[col] += 21; };
+    auto row = [&](const std::wstring& k, const std::wstring& d) { float kx = X(), kw = 92; RectF kr(kx, ys[col], kw, 16), dr(kx + kw + 4, ys[col], colW - kw - 6, 40);
+        StringFormat sfm; sfm.SetTrimming(StringTrimmingEllipsisCharacter); g.DrawString(k.c_str(), -1, &bf, kr, &sfm, &keyc);
+        RectF bb; g.MeasureString(d.c_str(), -1, &bf, RectF(0, 0, dr.Width, 400), &bb); dr.Height = std::min(bb.Height + 1, 32.f); g.DrawString(d.c_str(), -1, &bf, dr, &sfm, &wt); ys[col] += std::max(16.f, dr.Height) + 1; };
+    head(L"Mouse (map window)");
+    row(L"Drag", L"Pan the map"); row(L"Wheel", L"Zoom in / out"); row(L"Click marker", L"Info card for a pin, extract or loot spot");
+    row(L"Right-click", L"Map: add a note / loot spot / POI, edit or delete one.  Track dot: delete, move, split, join, delete segment"); row(L"Ctrl+Z", L"Undo the last track edit (30 steps)");
+    row(L"Corner grip", L"Drag the bottom-right corner to resize");
+    head(L"Toolbar buttons");
+    row(L"Loot / POI", L"Loot types, POI labels, Extract selector (pick one exit; 'only selected' hides the rest)");
+    row(L"Spawns", L"Spawn types; under Bosses / Other each name has its own tick"); row(L"Lyr", L"Layers: every element on/off, size, colour");
+    row(L"Track", L"Track line on / off; right-click the button to clear or save CSV + PNG"); row(L"Map", L"Pick a map or Auto (from the EFT logs)"); row(L"Quests", L"Quest manager (PvE / PvP / Seasonal)");
+    if (two) col = 1;
+    head(L"Hotkeys (MiniMapQuest.ini [numpad])");
+    for (int i = 0; i < NHK; i++) row(VkName(g_hkVk[i], g_hkMod[i]), HKDESC[i]);
+    row(L"F1", L"This help (map window focused)");
+    head(L"Good to know");
+    row(L"Tray icon", L"Right-click: Show map, mini HUD, OBS mode, Sync zoom, folders, log, Exit");
+    row(L"Friends", L"Tray > Multiplayer: create or join a room with a code. Right-click the map: Ping here");
+    row(L"Options", L"Tray > Options (advanced): optional raid recap add-on (off by default) and Clear screenshots...");
+    row(L"Team layer", L"In a room: right-click > Add new items to: Team layer; right-click a team item to edit / delete; Recent team changes restores; Tray > Multiplayer: export / import");
+    row(L"Window hidden?", L"Tray > Show map lifts it above other windows; Tray > Reset window position centres it on the primary monitor");
+    row(L"?", L"The ? button (bottom right) or tray > Getting started / Help opens the step-by-step help window"); row(L"Multiplayer", L"The Multiplayer button (next to Lyr) opens the same menu as Tray > Multiplayer; the dot shows you are in a room");
+    row(L"OBS", L"Tray > OBS mode: capturable windows, no transparency (use Window Capture)");
+    row(L"Guide", L"docs\\MiniMapQuest_Guide.pdf next to the exe (setup, features, troubleshooting)");
+    if (std::max(ys[0], ys[1]) > H - 4) { SolidBrush wb(Color(255, 255, 160, 60)); g.DrawString(L"(window too small to show everything - make it larger or use the guide)", -1, &bf, PointF(x0, (REAL)H - 18), &wb); }
+    (void)grey; }
+static void UpdateHotkeys() {
+    { static bool warned = false; if (!warned && !g_hkIniWarn.empty() && g_hwnd) { warned = true; Notice(g_hkIniWarn); } }   // v0.5.9
+    bool want = WantPanKeys(), wantMap = WantMapKeys();
+    std::wstring fail, ok, rel; bool any = false;
+    for (int i = 0; i < NHK; i++) { if (!g_hkVk[i]) continue; bool w = HkAlways(i) ? g_numpad : HkMapKey(i) ? wantMap : want;   // Num* / Num/ / Ctrl+Num/ work whenever numpad controls are on, so the views can always be opened
+        if (w == g_hkOk[i]) continue; any = true;
+        if (w) { if (RegisterHotKey(g_hwnd, 0x5100 + i, HkRegMod(i), g_hkVk[i])) { g_hkOk[i] = true; ok += L" " + std::wstring(HKNAME[i]) + L"=" + HkStr(i); }
+            else { wchar_t t[64]; swprintf(t, 64, L"(%ls, err %lu)", HkStr(i).c_str(), GetLastError()); fail += L" " + std::wstring(HKNAME[i]) + t; } }
+        else { UnregisterHotKey(g_hwnd, 0x5100 + i); g_hkOk[i] = false; rel += L" "; rel += HKNAME[i]; } }
+    g_hkReg = want; g_hkRegMap = wantMap;
+    if (any || !fail.empty()) Log(L"numpad hotkeys%ls%ls%ls%ls%ls", ok.empty() ? L"" : L" registered:", ok.c_str(), rel.empty() ? L"" : L"  released:", rel.c_str(), fail.empty() ? L"" : (std::wstring(L"  FAILED (key already taken by another app):") + fail).c_str());
+    if (!fail.empty()) { g_mMsg = L"Numpad key taken by another app:" + fail; g_mMsgUntil = GetTickCount64() + 8000; Notice(g_mMsg); SetTimer(g_hwnd, 10, 8100, nullptr); }
+}
+static void RetryHotkeys() {   // a key another app held may be free later (checked every few seconds)
+    for (int i = 0; i < NHK; i++) if (g_hkVk[i] && !g_hkOk[i] && (HkAlways(i) ? g_numpad : HkMapKey(i) ? g_hkRegMap : g_hkReg) && RegisterHotKey(g_hwnd, 0x5100 + i, HkRegMod(i), g_hkVk[i])) { g_hkOk[i] = true; Log(L"numpad hotkey %ls registered on retry", HKNAME[i]); }
+}
+static void SetFull(bool on, const POINT* mon = nullptr);
+static void CenterOnLatest(MapDef* m);
+// ---- full-screen monitor: "" = follow the window it starts from (mini HUD centre / map window centre), else a device name (+ its rect as a fallback)
+static std::wstring g_fsMon; static RECT g_fsMonRect = {0, 0, 0, 0};
+static BOOL CALLBACK MonEnum(HMONITOR hm, HDC, LPRECT, LPARAM lp) { MONITORINFOEXW mi; mi.cbSize = sizeof mi; if (GetMonitorInfoW(hm, &mi)) ((std::vector<std::pair<std::wstring, RECT>>*)lp)->push_back({mi.szDevice, mi.rcMonitor}); return TRUE; }
+static std::vector<std::pair<std::wstring, RECT>> Monitors() {   // primary first, then left-to-right
+    std::vector<std::pair<std::wstring, RECT>> v; EnumDisplayMonitors(nullptr, nullptr, MonEnum, (LPARAM)&v);
+    std::stable_sort(v.begin(), v.end(), [](const std::pair<std::wstring, RECT>& a, const std::pair<std::wstring, RECT>& b) { bool pa = a.second.left == 0 && a.second.top == 0, pb = b.second.left == 0 && b.second.top == 0; if (pa != pb) return pa; return a.second.left < b.second.left; });
+    return v; }
+static void SaveFsMon() { IniSet(L"overlay", L"fs_monitor", g_fsMon.empty() ? L"follow" : g_fsMon); wchar_t b[64]; swprintf(b, 64, L"%ld,%ld,%ld,%ld", g_fsMonRect.left, g_fsMonRect.top, g_fsMonRect.right, g_fsMonRect.bottom); IniSet(L"overlay", L"fs_monitor_rect", b); }
+static void LoadFsMon() { std::wstring v = IniGet(g_ini, L"overlay", L"fs_monitor", L"follow"); g_fsMon = v == L"follow" ? L"" : v;
+    std::wstring r = IniGet(g_ini, L"overlay", L"fs_monitor_rect", L""); swscanf(r.c_str(), L"%ld,%ld,%ld,%ld", &g_fsMonRect.left, &g_fsMonRect.top, &g_fsMonRect.right, &g_fsMonRect.bottom); }
+static bool FsTarget(POINT from, RECT& out, std::wstring& why) {   // which monitor full screen uses
+    if (!g_fsMon.empty()) { for (auto& mm : Monitors()) if (mm.first == g_fsMon) { out = mm.second; why = L"chosen " + g_fsMon; return true; }
+        if (g_fsMonRect.right > g_fsMonRect.left) { POINT c = {(g_fsMonRect.left + g_fsMonRect.right) / 2, (g_fsMonRect.top + g_fsMonRect.bottom) / 2}; from = c; why = L"chosen monitor missing, nearest to its old rect"; } }
+    else why = L"follow";
+    MONITORINFOEXW mi; mi.cbSize = sizeof mi; if (!GetMonitorInfoW(MonitorFromPoint(from, MONITOR_DEFAULTTONEAREST), &mi)) return false; out = mi.rcMonitor; why += std::wstring(L" -> ") + mi.szDevice; return true;
+}
+static void SetCollapsed(bool c);
+static void IngameSet(bool on, const wchar_t* why); static void IngameToggle();
+static void NumFullToggle() {   // Ctrl+Num/ (was Num/ up to 0.4.1): mini HUD <-> full-screen map on the HUD's monitor (focus is never taken)
+    // cycle: mini HUD -> full screen (fs_monitor) -> windowed map (saved position / size) -> mini HUD
+    if (g_mini) { POINT c = {g_mX + g_mW / 2, g_mY + g_mH / 2}; g_numWin = false; g_numFull = true; SetMini(false); SetFull(true, &c); }
+    else if (g_numFull && g_full) { g_numFull = false; g_numWin = true; SetFull(false); if (g_collapsed) SetCollapsed(false); }
+    else { g_numWin = false; g_numFull = false; if (g_full) SetFull(false); SetMini(true); }
+    UpdateHotkeys();
+}
+static void OnHotkey(int i) {
+    { static ULONGLONG lastLog[NHK]; ULONGLONG t = GetTickCount64(); if (i >= 0 && i < NHK && t - lastLog[i] > 400) Log(L"numpad key %ls (%ls)  mini=%d full=%d numFull=%d ingame=%d mini zoom=%dx", HKNAME[i], HkStr(i).c_str(), (int)g_mini, (int)g_full, (int)g_numFull, (int)g_ig, g_mZoom); if (i >= 0 && i < NHK) lastLog[i] = t; }
+    if (i == 8) { IngameToggle(); return; }   // Num/: In-game map on the Tarkov monitor on / off
+    if (i == 12) { if (g_ig) IngameSet(false, L"Ctrl+Num/"); NumFullToggle(); return; }   // Ctrl+Num/: mini -> full screen -> windowed -> mini
+    if (i == 10 || i == 11) { MapDef* fm = FindMap(CurMap()); if (!fm || fm->floors.empty()) { Notice(L"No floor plans for " + (fm ? fm->title : CurMap()) + L" (tarkov.dev has none for this map)"); Present(); g_mMsg = L"No floors on this map"; g_mMsgUntil = GetTickCount64() + 1500; SetTimer(g_hwnd, 10, 1550, nullptr); if (g_mini) PresentMini(); return; }
+        { static ULONGLONG lastF = 0; ULONGLONG nf = GetTickCount64(); if (nf - lastF < 220) return; lastF = nf; }   // a held key does not race through the floors
+        FloorStep(fm, i == 10 ? 1 : -1); SetTimer(g_hwnd, 10, 1550, nullptr); Present(); return; }   // Num9 / Num3: floor up / down (Present also redraws the mini HUD)
+    if (i == 9) { if (g_ig) IngameSet(false, L"Num*"); SetMini(!g_mini); return; }   // Num*: mini HUD on/off only (like the Mini button); the main window is left exactly as it is
+    if (i == 6 && !InfoMain() && !g_mini) {   // v0.4.3: Num5 on the normal map window / full screen: nearby Valuable / Key / Cache ring + strip (cycle, then hide)
+        ULONGLONG now = GetTickCount64(); bool rep = now - g_hkLast[6] < 150u; g_hkLast[6] = now; if (rep) return;
+        Num5Press();
+        Log(L"Num5 nearby valuables %ls (%d nearby)", g_mInfoOn ? L"on" : L"off", (int)g_mInfoC.size()); Present(); return; }
+    if ((InfoMain() || (!g_mini && g_panKeysAlways)) && i >= 0 && i <= 7) {   // the same keys drive the full-screen map (v0.5.0: and the normal map window, pan_keys_always=1)
+        ULONGLONG now = GetTickCount64(); bool rep = now - g_hkLast[i] < (i == 6 ? 150u : 450u); g_hkLast[i] = now; MapDef* m = FindMap(CurMap());
+        if (i <= 1) { if (now - g_hkZoomT < 180) return; g_hkZoomT = now; int k = std::clamp(ZoomIndex(g_zoom) + (i == 0 ? 1 : -1), 0, MaxZoomIndex(m)); if (ZOOMS[k] == g_zoom) return; g_zoom = ZOOMS[k]; g_mZoomUntil = now + 1200; SetTimer(g_hwnd, 10, 1250, nullptr); SaveState(); }
+        else if (i <= 5 && m && m->img && g_vSc > 0) { double f = rep ? 0.05 : 0.15; if (g_cu < 0) { g_cu = g_vU0 + g_vMw / g_vSc / 2; g_cv = g_vV0 + g_vMh / g_vSc / 2; }
+            g_mFollow = false; if (i == 2) g_cv -= f * g_vMh / g_vSc; if (i == 3) g_cv += f * g_vMh / g_vSc; if (i == 4) g_cu -= f * g_vMw / g_vSc; if (i == 5) g_cu += f * g_vMw / g_vSc; }
+        else if (i == 6) { if (rep) return; Num5Press(); }
+        else if (i == 7) { g_mFollow = true; g_mInfoOn = false; CenterOnLatest(m); }
+        if (i >= 2 && i <= 5) { g_draftPan = true; SetTimer(g_hwnd, 22, 150, nullptr); } else g_draftPan = false;
+        Present(); return; }
+    if (!g_mini || i < 0 || i > 7) return; ULONGLONG now = GetTickCount64(); bool rep = now - g_hkLast[i] < (i == 6 ? 150u : 450u); g_hkLast[i] = now;   // keyboard auto-repeat of a held key (Num5: only very fast repeats are ignored, normal taps always count)
+    if (i <= 1) { if (now - g_hkZoomT < 180) return; g_hkZoomT = now; MapDef* zm = FindMap(CurMap()); int k = ZoomIndex(g_mZoom); k = std::clamp(k + (i == 0 ? 1 : -1), 0, MaxZoomIndex(zm)); if (ZOOMS[k] != g_mZoom) Log(L"mini zoom %dx -> %dx", g_mZoom, ZOOMS[k]); g_mZoom = ZOOMS[k];
+        if (g_full && g_visible && !IsIconic(g_hwnd)) { int k2 = std::clamp(ZoomIndex(g_zoom) + (i == 0 ? 1 : -1), 0, MaxZoomIndex(zm)); if (ZOOMS[k2] != g_zoom) { Log(L"full-screen map zoom %dx -> %dx", g_zoom, ZOOMS[k2]); g_zoom = ZOOMS[k2]; SaveState(); Present(); } } g_mZoomUntil = now + 1200; SetTimer(g_hwnd, 10, 1250, nullptr); SaveMini(); }
+    else if (i <= 5) MiniNudge(i - 1, rep ? 0.05 : 0.15);   // a held key repeats with smaller steps
+    else if (i == 6) { if (rep) return;   // cycle 1/n .. n/n, then hide; no timeout (a held key does not skip)
+        Num5Press(); }
+    else { g_mFollow = true; g_mInfoOn = false; }
+    if (g_mInfoOn) { if (i >= 2 && i <= 5) PresentMini(); MiniInfoUpdate(); }   // pans: render first so the view centre is current
+    PresentMini(); if (i == 6 || i == 7) Present();   // v0.4.3: the main map shows the Num5 ring too
+}
+static void SetNumpad(bool on) { g_numpad = on; IniSet(L"numpad", L"on", on ? L"1" : L"0"); UpdateHotkeys(); Notice(on ? L"Numpad controls ON (while the mini HUD is shown)" : L"Numpad controls OFF"); }
+static void SetMini(bool on) {
+    if (g_ig) IngameSet(false, L"mini toggle");
+    if (on) g_numWin = false; g_mini = on; g_menu = 0; g_card.on = false; g_hover = 0; SaveMini();
+    if (on) { EnsureMiniWnd(); PresentMini(); ShowWindow(g_miniHwnd, SW_SHOWNOACTIVATE); SetWindowPos(g_miniHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+    else { if (g_miniHwnd) ShowWindow(g_miniHwnd, SW_HIDE); g_mInfoOn = false; ShowWin(); }
+    UpdateHotkeys(); Log(L"mini %ls", on ? L"on" : L"off");
+}
+// Switch both windows between layered (alpha, opacity) and plain capturable windows, live.
+static void SetObs(bool on) {
+    if (on == g_obs) return; g_obs = on; IniSet(L"overlay", L"obs_mode", on ? L"1" : L"0"); Log(L"OBS mode %ls", on ? L"on" : L"off");
+    for (HWND h : {g_hwnd, g_miniHwnd}) { if (!h) continue; bool vis = IsWindowVisible(h) != FALSE; if (vis) ShowWindow(h, SW_HIDE);
+        LONG_PTR ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
+        if (on) { ex &= ~(LONG_PTR)WS_EX_LAYERED; if (h == g_miniHwnd) ex &= ~(LONG_PTR)WS_EX_TOOLWINDOW; }
+        else { ex |= WS_EX_LAYERED; if (h == g_miniHwnd) ex |= WS_EX_TOOLWINDOW; SetWindowRgn(h, nullptr, FALSE); }
+        SetWindowLongPtrW(h, GWL_EXSTYLE, ex); SetWindowPos(h, nullptr, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED);
+        if (h == g_miniHwnd) g_obsMiniRgnKey = -1;
+        if (vis) { if (h == g_miniHwnd) PresentMini(); else Present(); ShowWindow(h, SW_SHOWNOACTIVATE); SetWindowPos(h, h == g_hwnd ? (g_ig ? HWND_TOPMOST : HWND_NOTOPMOST) : HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); } }
+    if (!on) { ObsKeep(g_obsMain, nullptr); ObsKeep(g_obsMini, nullptr); }
+    Notice(on ? L"OBS mode ON: plain windows for OBS Window Capture (opacity ignored)" : L"OBS mode OFF"); if (g_mini) PresentMini(); else Present();
+}
+// small right-click menu on the title strip / Map button
+static void ViewMenu(HWND h) {
+    HMENU m = CreatePopupMenu(); AppendMenuW(m, MF_STRING | (g_obs ? MF_CHECKED : 0), IDM_OBS, L"OBS mode (capturable windows, no opacity)");
+    AppendMenuW(m, MF_STRING | (g_numpad ? MF_CHECKED : 0), IDM_NUMPAD, L"Numpad controls for the mini HUD");
+    if (MapDef* fmm = FindMap(CurMap())) if (!fmm->floors.empty()) { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AddFloorMenu(m, fmm); }
+    if (QuestViewActive()) { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING, 151, L"Clear quest highlight (Esc)"); }
+    POINT pt; GetCursorPos(&pt); g_mInMenu = true; SetTimer(g_hwnd, 5, 60, nullptr);
+    int cmd = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, nullptr); g_mInMenu = false; KillTimer(g_hwnd, 5); DestroyMenu(m);
+    if (cmd == IDM_OBS) SetObs(!g_obs); else if (cmd == IDM_NUMPAD) SetNumpad(!g_numpad); else if (cmd == 151 /* ID_QCLEAR */) QuestViewEnd(L"title menu", true); else FloorMenuCmd(cmd);
+}
+static void ExitApp() { if (g_ig) IngameSet(false, L"exit");   // exit from the In-game map: the saved window state is what gets written
+    if (g_numFull) { g_exiting = true; SetFull(false); g_mini = true; }   // exiting from the Num* full-screen view: next start returns to the mini HUD
+    SaveState(); SaveMini(); IniSet(L"overlay", L"x", std::to_wstring(g_full ? g_fsX : g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_full ? g_fsY : g_Y)); DestroyWindow(g_hwnd); }
+static bool ForceForeground(HWND t, bool& viaAttach);
+static void ActivateMain() {   // tray Show / second launch / tray click: restore and bring the map window to the front
+    g_visible = true; if (g_collapsed) { g_collapsed = false; SaveState(); } if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE); else ShowWindow(g_hwnd, SW_SHOW);
+    Present(); SetForegroundWindow(g_hwnd); BringWindowToTop(g_hwnd);
+    if (GetForegroundWindow() != g_hwnd) {   // v0.5.9: Windows refused the focus (another app is in front): lift the window above it anyway, then try the attach fallback
+        if (!g_ig) { SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW); SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        bool via = false; bool ok = ForceForeground(g_hwnd, via); Log(L"show map: foreground %ls%ls", ok ? L"ok" : L"refused (window lifted to the top)", via ? L" via attach" : L""); } }
+// collapsing / hiding the main window was removed: SetCollapsed only ever expands
+static void SetCollapsed(bool c) { c = false; g_collapsed = c; g_hover = 0; if (c && g_numWin) { g_numWin = false; UpdateHotkeys(); } SaveState(); ShowWin(); }
+static void SyncPins() { std::wstring k = CurMap(); if (k != g_pinsMap) { SavePins(); LoadPins(FindMap(k) ? k : L""); g_cu = g_cv = -1; } }
+static bool RefreshDetection() {
+    bool ch = DetectFromLogs(); if (ch && QuestViewActive() && !QuestViewRetarget(g_manual == L"auto" ? g_logMap : g_manual, L"new raid / map in the EFT log")) QuestViewEnd(L"new raid / map in the EFT log", true); if (ch) g_floorSel.clear(); SyncPins();   // new raid: back to ground level
+    if (ch && g_clearOnRaid && g_manual == L"auto" && !g_pinsMap.empty() && g_pinsMap == g_logMap) LoadPins(g_pinsMap);
+    return ch;
+}
+static void CenterOnLatest(MapDef* m) { if (m && !g_pins.empty() && g_pinsMap == m->key) ToImg(*m, g_pins.back().x, g_pins.back().z, g_cu, g_cv); else g_cu = g_cv = -1; }
+static void CycleZoom() { MapDef* m = FindMap(CurMap()); int i = ZoomIndex(g_zoom); g_zoom = i + 1 > MaxZoomIndex(m) ? ZOOMS[0] : ZOOMS[i + 1]; CenterOnLatest(m); SaveState(); Present(); }
+static void WheelZoom(int x, int y, int dir) {   // keep the map point under the cursor fixed
+    MapDef* m = FindMap(CurMap()); if (!m || !m->img || g_collapsed) return;
+    int i = ZoomIndex(g_zoom), ni = std::clamp(i + dir, 0, MaxZoomIndex(m)); if (ni == i) return;
+    bool inMap = x >= g_vMx && x < g_vMx + g_vMw && y >= g_vMy && y < g_vMy + g_vMh;
+    float px = inMap ? (float)x : g_vMx + g_vMw / 2, py = inMap ? (float)y : g_vMy + g_vMh / 2;
+    double u = g_vU0 + (px - g_vMx) / g_vSc, v = g_vV0 + (py - g_vMy) / g_vSc, nsc = g_vSc * ZOOMS[ni] / g_zoom;
+    g_zoom = ZOOMS[ni]; g_cu = u - (px - g_vMx) / nsc + g_vMw / nsc / 2; g_cv = v - (py - g_vMy) / nsc + g_vMh / nsc / 2;
+    SaveState(); Present();
+}
+static void TogglePoi(int bit) { g_poi ^= 1 << bit; SaveState(); Present(); }
+// Send image files directly in the EFT screenshots folder (no subfolders) to the Recycle Bin. Returns files sent, -1 on error.
+static int RecycleScreenshots(const std::wstring& dir) {
+    { std::wstring why; if (!ClearShotsFolderOk(dir, &why)) { Log(L"screenshots folder NOT touched: %ls (%ls)", dir.c_str(), why.c_str()); return -1; } }   // v0.6.5: never under D:\Protected, never a drive root / missing folder
+
+    if (dir.empty() || !DirExists(dir)) return 0;
+    std::wstring list; int n = 0; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return 0;
+    do { if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue; std::wstring ln = Lower(fd.cFileName); size_t d = ln.find_last_of(L'.');
+        std::wstring ext = d == std::wstring::npos ? L"" : ln.substr(d);
+        if (ext != L".png" && ext != L".jpg" && ext != L".jpeg" && ext != L".bmp") continue;
+        list += dir + L"\\" + fd.cFileName; list.push_back(L'\0'); n++; } while (FindNextFileW(h, &fd));
+    FindClose(h); if (!n) return 0; list.push_back(L'\0');
+    SHFILEOPSTRUCTW op = {}; op.hwnd = nullptr; op.wFunc = FO_DELETE; op.pFrom = list.c_str(); op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR;
+    int r = SHFileOperationW(&op); Log(L"screenshots folder: %d image(s) -> Recycle Bin, result 0x%x%ls", n, r, op.fAnyOperationsAborted ? L" (aborted)" : L"");
+    return r == 0 ? n : -1;
+}
+static void ClearPins() {
+    BackupPins(g_pinsMap, g_pins, g_clearTrack, g_raid, L"Clear pins");
+    g_pins.clear(); SavePins(); if (g_clearTrack) { g_trk.clear(); SaveTrack(); g_gf.clear(); SaveGunfights(); }
+    if (g_clearShots) { int n = RecycleScreenshots(g_shotDir); Notice(n < 0 ? L"pins cleared - could not recycle screenshots (see log)" : L"pins cleared, " + std::to_wstring(n) + L" screenshot(s) sent to the Recycle Bin"); }
+    else Notice(L"pins cleared");
+    Present(); }
+static void PresentAfterMapChange() {   // v0.5.6: show the base image immediately, defer hi-res tiles / floors / all markers
+    ULONGLONG t0 = GetTickCount64(); g_draftPan = true; g_draftMap = true; Present(true); MpOnMapChange();
+    Log(L"map switch -> %ls draft Present %llu ms (tiles/floors/markers deferred)", CurMap().c_str(), (unsigned long long)(GetTickCount64() - t0));
+    SetTimer(g_hwnd, 22, 40, nullptr); }
+static void SetManualMap(const std::wstring& k) { g_manual = k; if (g_manual == L"auto") DetectFromLogs();   // v0.5.1: the quest stays only if it has objectives on the new map
+    if (QuestViewActive() && !QuestViewRetarget(g_manual == L"auto" ? g_logMap : g_manual, L"map picked with the Map button")) QuestViewEnd(L"map picked with the Map button (no objectives there)", true);
+    SyncPins(); SaveState(); PresentAfterMapChange(); }
+static void ToggleLayer(int i) { g_layers ^= 1 << i; SaveState(); Present(); }
+static void ScanShots(bool initial) {
+    if (g_shotDir.empty()) return; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_shotDir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::wstring> fresh;
+    do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; std::wstring n = fd.cFileName, ln = Lower(n);
+        if (ln.size() < 5 || (ln.substr(ln.size() - 4) != L".png" && ln.substr(ln.size() - 4) != L".jpg" && ln.substr(ln.size() - 4) != L".bmp")) continue;
+        if (g_seen.insert(n).second && !initial) fresh.push_back(n); } while (FindNextFileW(h, &fd));
+    FindClose(h); std::sort(fresh.begin(), fresh.end()); bool added = false, trackAdded = false;
+    for (auto& n : fresh) {
+        if (!g_shots) { Log(L"screenshot ignored (Shots OFF): %ls", n.c_str()); continue; }
+        double x, y, z, q[4]; if (!ParseShot(n, x, y, z, q)) { Log(L"screenshot without position: %ls", n.c_str()); continue; }
+        if (QuestViewActive()) QuestViewEnd(L"new screenshot", true);   // pins / track always go to the real map
+        if (g_manual == L"auto") RefreshDetection(); else SyncPins();
+        std::wstring k = CurMap(); MapDef* m = FindMap(k);
+        if (!m) { Notice(L"screenshot on '" + (k.empty() ? std::wstring(L"unknown map") : k) + L"' ignored (no map file for it)"); added = true; continue; }
+        if (!InBounds(*m, x, z)) { wchar_t b[200]; swprintf(b, 200, L"position %.0f,%.0f is outside %ls - wrong map? (Map button)", x, z, m->title.c_str()); Notice(b); added = true; continue; }
+        if (g_trackOn) {   // manual Track: route point, no pin; zooms up to the map pin zoom (centred) else gentle re-centre near the view edge
+            TPt t; t.x = x; t.y = y; t.z = z; Forward(q, t.fx, t.fz); SYSTEMTIME st; GetLocalTime(&st); wchar_t tb[16]; swprintf(tb, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond); t.when = tb; t.gh = ShotHour(n);
+            t.seg = g_trk.empty() ? 1 : g_trk.back().seg + (g_trkNewSeg ? 1 : 0); g_trkNewSeg = false; g_trk.push_back(t); SaveTrack(); ShotRingAdd(x, z); GfTagShot(); MpOnShot(k, x, y, z, t.fx, t.fz);
+            double u, v; ToImg(*m, x, z, u, v); Log(L"track %d (seg %d) on %ls: x=%.2f z=%.2f [%ls]", (int)g_trk.size(), t.seg, k.c_str(), x, z, n.c_str());
+            if (g_zoom < m->pinZoom) { g_zoom = m->pinZoom; g_cu = u; g_cv = v; SaveState(); }   // track points auto-zoom like pins (never zoom out)
+            else if (g_zoom > 1 && g_vSc > 0) { double sx = g_vMx + (u - g_vU0) * g_vSc, sy = g_vMy + (v - g_vV0) * g_vSc;
+                if (sx < g_vMx + g_vMw * 0.15 || sx > g_vMx + g_vMw * 0.85 || sy < g_vMy + g_vMh * 0.15 || sy > g_vMy + g_vMh * 0.85) { g_cu = u; g_cv = v; } }
+            if (!m->floors.empty()) SetFloor(m, FloorAt(*m, x, y, z), L"screenshot height");   // auto-floor from the screenshot's y
+            trackAdded = true; g_mFollow = true; if (g_mInfoOn) MiniInfoUpdate(); continue; }
+        Pin p; p.x = x; p.y = y; p.z = z; Forward(q, p.fx, p.fz); SYSTEMTIME st; GetLocalTime(&st); wchar_t tb[16]; swprintf(tb, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond); p.when = tb; p.gh = ShotHour(n);
+        g_pins.push_back(p); SavePins(); ShotRingAdd(x, z); GfTagShot(); MpOnShot(k, x, y, z, p.fx, p.fz); double u, v; ToImg(*m, x, z, u, v);
+        if (!m->floors.empty()) SetFloor(m, FloorAt(*m, x, y, z), L"screenshot height");   // auto-floor: the floor whose height range (+ box) holds the screenshot's y
+        Log(L"pin %d on %ls: x=%.2f y=%.2f z=%.2f facing (%.3f,%.3f) -> img %.1f,%.1f  [%ls]", (int)g_pins.size(), k.c_str(), x, y, z, p.fx, p.fz, u, v, n.c_str());
+        if (g_zoom < m->pinZoom) g_zoom = m->pinZoom; g_zoom = ClampZoom(g_zoom, m); CenterOnLatest(m);   // auto-zoom up to the map's pin zoom (never zooms out); centre on the new pin
+        Notice(L"new pin " + std::to_wstring(g_pins.size())); g_flashUntil = GetTickCount64() + 1600; added = true; g_mFollow = true; if (g_mInfoOn) MiniInfoUpdate();
+    }
+    if (trackAdded && !added) Present();
+    if (added) { if (g_collapsed) g_collapsed = false; SaveState(); if (!g_visible || IsIconic(g_hwnd)) ShowWin(); else Present(); SetTimer(g_hwnd, 3, 1700, nullptr); }
+}
+
+// ---------------------------------------------------------------- tray / window
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159 };
+static void TrayMenu() {
+    HMENU m = CreatePopupMenu();
+    AppendMenuW(m, MF_STRING, ID_SHOW, L"Show map");
+    AppendMenuW(m, MF_STRING, ID_RESETPOS, L"Reset window position (centre on the primary monitor)");   // v0.6.6
+    AppendMenuW(m, MF_STRING, ID_GETSTARTED, L"Getting started / Help window");   // v0.6.7
+    AppendMenuW(m, MF_STRING, ID_HELP, L"Help overlay (keys and features)\tF1");
+    AppendMenuW(m, MF_STRING, ID_QUESTS, L"Quest manager (PvE / PvP / PvP Seasonal)...");
+    AppendMenuW(m, MF_STRING, ID_QLINES, L"Quest lines: refresh (stub, no download yet)");
+    MpTrayAppend(m);   // v0.6.1
+    if (QuestViewActive()) AppendMenuW(m, MF_STRING, ID_QCLEAR, L"Clear quest highlight on the map");
+    AppendMenuW(m, MF_STRING | (g_mini ? MF_CHECKED : 0), ID_MINI, L"Mini map (HUD)\tNum *");
+    AppendMenuW(m, MF_STRING | (g_ig ? MF_CHECKED : 0), ID_INGAME, L"In-game map on the Tarkov monitor\tNum /");
+    AppendMenuW(m, MF_STRING, ID_CYCLE, L"Cycle mini HUD / full screen / windowed\tCtrl+Num /");
+    AddFloorMenu(m, FindMap(CurMap()));
+    AppendMenuW(m, MF_STRING | (g_shots ? MF_CHECKED : 0), ID_SHOTS, L"React to new screenshots (Shots)");
+    AppendMenuW(m, MF_STRING, ID_CLEAR, L"Clear pins on this map");
+    AppendMenuW(m, MF_STRING | (g_trk.empty() ? MF_GRAYED : 0), ID_CLEARTRACK, (L"Clear track on this map (" + std::to_wstring(g_trk.size()) + L" points, backup first)").c_str());
+    { HMENU fm = CreatePopupMenu(); AppendMenuW(fm, MF_STRING | (g_fsMon.empty() ? MF_CHECKED : 0), ID_FSFOLLOW, L"Follow the mini HUD / map window");
+        auto mons = Monitors(); for (size_t i = 0; i < mons.size() && i < 9; i++) { wchar_t t[160]; const RECT& r = mons[i].second;
+            swprintf(t, 160, L"Monitor %d  %ldx%ld at %ld,%ld%ls", (int)i + 1, r.right - r.left, r.bottom - r.top, r.left, r.top, i == 0 ? L"  (primary)" : L"");
+            AppendMenuW(fm, MF_STRING | (g_fsMon == mons[i].first ? MF_CHECKED : 0), ID_FSMON0 + (UINT)i, t); }
+        AppendMenuW(m, MF_POPUP, (UINT_PTR)fm, L"Full screen monitor"); }
+    AppendMenuW(m, MF_STRING | (g_obs ? MF_CHECKED : 0), ID_OBS, L"OBS mode (capturable windows, no opacity)");
+    AppendMenuW(m, MF_STRING | (g_numpad ? MF_CHECKED : 0), ID_NUMPAD, L"Numpad controls for the mini HUD");
+    AppendMenuW(m, MF_STRING | (g_syncZoom ? MF_CHECKED : 0), ID_SYNCZOOM, L"Sync zoom (mini HUD + map window)");
+    { std::wstring ms = L"Gunfire meter (read-only, silent): " + (g_meterState.empty() ? std::wstring(L"idle") : g_meterState); if (ms.size() > 90) ms = ms.substr(0, 88) + L".."; AppendMenuW(m, MF_STRING | MF_GRAYED, 0, ms.c_str()); }   // v0.5.9
+    AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
+    MapEditAppendTray(m);
+    RecapTrayAppend(m);   // v0.6.5 Options (advanced): raid recap add-on, Clear screenshots...
+    AppendMenuW(m, MF_STRING, ID_FOLDER, L"Open folder (config, pins)"); AppendMenuW(m, MF_STRING, ID_EDITMAP, L"Open own loot folder…"); AppendMenuW(m, MF_STRING, ID_LOG, L"Open log");
+    AppendMenuW(m, MF_STRING, ID_EXIT, L"Exit Mini Map Quest");
+    POINT pt; GetCursorPos(&pt); SetForegroundWindow(g_hwnd);
+    TrackPopupMenu(m, TPM_RIGHTBUTTON, pt.x, pt.y, 0, g_hwnd, nullptr); PostMessageW(g_hwnd, WM_NULL, 0, 0); DestroyMenu(m);
+}
+static void AddTray() {
+    g_nid = {}; g_nid.cbSize = sizeof g_nid; g_nid.hWnd = g_hwnd; g_nid.uID = 1; g_nid.uFlags = NIF_ICON | NIF_MESSAGE | NIF_TIP; g_nid.uCallbackMessage = WM_APP + 1;
+    g_nid.hIcon = (HICON)LoadImageW(GetModuleHandleW(nullptr), MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+    wcscpy(g_nid.szTip, L"Mini Map Quest"); Shell_NotifyIconW(NIM_ADD, &g_nid);
+}
+static int HitButton(int x, int y) {
+    MapDef* m = FindMap(CurMap());
+    if (g_card.on && !g_collapsed) { if (g_card.xr.Contains((REAL)x, (REAL)y)) return B_CARDX; if (g_card.r.Contains((REAL)x, (REAL)y)) return B_PANEL; }
+    if (g_menu && !g_collapsed) { RectF p; auto it = MenuItems(g_curW, g_curH, m, p); for (auto& b : it) if (b.r.Contains((REAL)x, (REAL)y)) return b.id; if (p.Contains((REAL)x, (REAL)y)) return B_PANEL; }
+    for (auto& b : Buttons(g_curW, g_curH, m)) if (b.r.Contains((REAL)x, (REAL)y)) return b.id; return B_NONE;
+}
+// ---- live resize: 8 px zones on every edge, 16 px corners (bit 1 left, 2 right, 4 top, 8 bottom)
+static int ResizeZone(int x, int y) {
+    if (g_collapsed || g_mini || g_full || g_ig) return 0;
+    if (g_menu) { RectF p; MenuItems(g_curW, g_curH, FindMap(CurMap()), p); if (p.Contains((REAL)x, (REAL)y)) return 0; }   // v0.5.1: an open popup owns its whole rect
+    int W = g_curW, H = g_curH, z = 0; const int E = 8, C = 16;
+    bool cl = x < C, cr = x >= W - C, ct = y < C, cb = y >= H - C;
+    if ((cl || cr) && (ct || cb)) return (cl ? 1 : 2) | (ct ? 4 : 8);
+    if (x < E) z |= 1; if (x >= W - E) z |= 2; if (y < 5) z |= 4; if (y >= H - E) z |= 8; return z;
+}
+static LPCWSTR ZoneCursor(int z) { return (z == 5 || z == 10) ? IDC_SIZENWSE : (z == 6 || z == 9) ? IDC_SIZENESW : (z & 3) ? IDC_SIZEWE : IDC_SIZENS; }
+static void WatchOutside() { if (g_menu || g_card.on) SetTimer(g_hwnd, 4, 60, nullptr); else KillTimer(g_hwnd, 4); }
+static bool HitMarker(int x, int y) {   // click on a Key / Valuable / Cache marker -> info card
+    MapDef* m = FindMap(CurMap()); if (!m || g_collapsed) return false; double best = 10.5 * 10.5; const LPoint* hit = nullptr;
+    for (auto& p : m->pts) { if (!Clickable(p.layer) || !((g_layers >> p.layer) & 1)) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; double u, v; ToImg(*m, p.x, p.z, u, v);
+        double sx = g_vMx + (u - g_vU0) * g_vSc, sy = g_vMy + (v - g_vV0) * g_vSc, d = (sx - x) * (sx - x) + (sy - y) * (sy - y); if (d < best) { best = d; hit = &p; } }
+    if (!hit) return false;
+    g_card.on = true; g_card.layer = hit->layer; g_card.x = hit->x; g_card.z = hit->z; g_card.text = hit->card.empty() ? hit->text : hit->card; return true;
+}
+static void SetFull(bool on, const POINT* mon) {
+    if (g_ig) IngameSet(false, L"full screen toggle");
+    if (on == g_full) return; bool backToMini = false;
+    if (on) { if (g_collapsed) g_collapsed = false; if (g_mini) SetMini(false);
+        g_fsX = g_X; g_fsY = g_Y; g_fsW = g_W; g_fsH = g_H;
+        POINT c = mon ? *mon : POINT{g_X + g_curW / 2, g_Y + std::max(10, g_curH / 2)}; RECT r; std::wstring why;
+        if (!FsTarget(c, r, why)) { MONITORINFO mi = {sizeof mi}; GetMonitorInfoW(MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST), &mi); r = mi.rcMonitor; }
+        Log(L"full screen target: from %ld,%ld (%ls) [%ls]", c.x, c.y, mon ? L"mini HUD centre" : L"map window centre", why.c_str());
+        g_X = r.left; g_Y = r.top; g_W = r.right - r.left; g_H = r.bottom - r.top; g_full = true; }
+    else { g_X = g_fsX; g_Y = g_fsY; g_W = g_fsW; g_H = g_fsH; g_full = false; WinClampMain(L"leaving full screen", false, false); if (g_numFull) { g_numFull = false; g_mInfoOn = false; backToMini = true; } }
+    g_menu = 0; g_card.on = false; g_tip.on = false; g_hover = 0;   // view centre (g_cu/g_cv) is kept
+    if (!g_numFull && !backToMini) IniSet(L"overlay", L"fullscreen", g_full ? L"1" : L"0"); Log(L"full screen %ls: %dx%d at %d,%d%ls", g_full ? L"on" : L"off", g_W, g_H, g_X, g_Y, backToMini ? L" -> back to the mini HUD" : L"");
+    if (backToMini && !g_exiting) { SetMini(true); UpdateHotkeys(); return; }   // full screen entered from the mini (Num*): every way out returns to the mini
+    if (backToMini) UpdateHotkeys(); Present();
+}
+
+// ---------------------------------------------------------------- In-game map (Num/, v0.4.2)
+// The SAME large map window (no second window) is snapped onto the monitor Tarkov runs on: centred, topmost, size_pct of the monitor height,
+// width from the map's aspect (no empty band). It is ACTIVATED so Tarkov loses focus: the mouse then drives the map (drag pan, wheel zoom,
+// clicks, right-click edit menus) and clicks never reach the game. Num/ again (or Esc / the Full button) puts the window back exactly where
+// it was (position, size, full screen, mini HUD, zoom) and gives focus back to the Tarkov window.
+// The game monitor is found from the EscapeFromTarkov.exe window (process list snapshot + EnumWindows, no handle to the game process is opened),
+// falling back to the primary monitor; DISPLAY numbers are never used.
+struct IgSave { int X, Y, W, H; bool full; int fsX, fsY, fsW, fsH; bool mini, numFull, numWin, iconic, mInfo; int zoom; double cu, cv; bool follow; std::wstring map; size_t pins; };
+static IgSave g_igS; static HWND g_igGame = nullptr, g_igPrevFg = nullptr; static RECT g_igMon = {0, 0, 0, 0}; static std::wstring g_igMonName, g_igWhy; static bool g_igBusy = false; static int g_igTicks = 0;
+static HWND FindGameWindow() {
+    std::vector<DWORD> pids; HANDLE sn = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (sn != INVALID_HANDLE_VALUE) { PROCESSENTRY32W pe; pe.dwSize = sizeof pe; if (Process32FirstW(sn, &pe)) do { if (_wcsicmp(pe.szExeFile, L"EscapeFromTarkov.exe") == 0) pids.push_back(pe.th32ProcessID); } while (Process32NextW(sn, &pe)); CloseHandle(sn); }
+    struct Ctx { std::vector<DWORD>* p; HWND best; long long area; } c = {&pids, nullptr, -1};
+    EnumWindows([](HWND h, LPARAM lp) -> BOOL { Ctx* c = (Ctx*)lp; if (!IsWindowVisible(h) || IsIconic(h) || GetWindow(h, GW_OWNER)) return TRUE;
+        DWORD pid = 0; GetWindowThreadProcessId(h, &pid); bool hit = std::find(c->p->begin(), c->p->end(), pid) != c->p->end();
+        if (!hit) { wchar_t cn[64] = L"", tt[64] = L""; GetClassNameW(h, cn, 64); GetWindowTextW(h, tt, 64); hit = wcscmp(cn, L"UnityWndClass") == 0 && _wcsicmp(tt, L"EscapeFromTarkov") == 0; }
+        if (!hit) return TRUE; RECT r; GetWindowRect(h, &r); long long a = (long long)(r.right - r.left) * (r.bottom - r.top); if (a > c->area) { c->area = a; c->best = h; } return TRUE; }, (LPARAM)&c);
+    return c.best;
+}
+static bool GameMonitor(RECT& out, std::wstring& name, std::wstring& why, HWND& game) {
+    game = FindGameWindow(); HMONITOR hm = game ? MonitorFromWindow(game, MONITOR_DEFAULTTOPRIMARY) : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    MONITORINFOEXW mi; mi.cbSize = sizeof mi; if (!GetMonitorInfoW(hm, &mi)) return false; out = mi.rcMonitor; name = mi.szDevice;
+    if (game) { RECT gr; GetWindowRect(game, &gr); wchar_t b[160]; swprintf(b, 160, L"EscapeFromTarkov.exe window %ldx%ld at %ld,%ld", gr.right - gr.left, gr.bottom - gr.top, gr.left, gr.top); why = b; }
+    else why = L"Tarkov window not found -> primary monitor";
+    return true;
+}
+static void IngameLoadSettings() {   // [ingame] opacity (0.2..1), size_pct (percent of the monitor height, 20..100; 0.7 style fractions accepted). Written on first use.
+    if (IniGet(g_ini, L"ingame", L"opacity", L"").empty()) IniSet(L"ingame", L"opacity", L"0.90");
+    if (IniGet(g_ini, L"ingame", L"size_pct", L"").empty()) IniSet(L"ingame", L"size_pct", L"70");
+    g_igOpacity = std::clamp(IniD(L"ingame", L"opacity", 0.9), 0.2, 1.0); double p = IniD(L"ingame", L"size_pct", 70); if (p > 0 && p <= 1.0) p *= 100; g_igPct = std::clamp(p, 20.0, 100.0) / 100.0;
+}
+static void IngameLayout() {   // centred on the game monitor, height = size_pct of it, width from the map aspect so the map fills the frame (no band)
+    MapDef* m = FindMap(CurMap()); g_igLayoutKey = CurMap(); int monW = g_igMon.right - g_igMon.left, monH = g_igMon.bottom - g_igMon.top; if (monW <= 0 || monH <= 0) return;
+    double a = 1.0; if (m && m->img) { double u0, v0, u1, v1; FitRect(m, u0, v0, u1, v1); if (u1 > u0 && v1 > v0) a = (u1 - u0) / (v1 - v0); }
+    int Ht = std::max(HEAD + 200, (int)(monH * g_igPct)), foot = 0, W = (int)(Ht * a);
+    for (int k = 0; k < 4; k++) { Buttons(std::max(480, W), 0, m, &foot); W = (int)((Ht - HEAD - foot) * a + 0.5); }
+    W = std::clamp(W, 480, monW * 96 / 100); Buttons(W, 0, m, &foot); int H = HEAD + (int)(W / a + 0.5) + foot;
+    if (H > monH) { H = monH; W = std::max(480, (int)((H - HEAD - foot) * a + 0.5)); }
+    g_W = W; g_H = H; g_X = g_igMon.left + (monW - W) / 2; g_Y = g_igMon.top + (monH - H) / 2;
+}
+static bool ForceForeground(HWND t, bool& viaAttach) {   // SetForegroundWindow (allowed right after our WM_HOTKEY); AttachThreadInput only as the fallback
+    viaAttach = false; if (!t || !IsWindow(t)) return false; SetForegroundWindow(t); if (GetForegroundWindow() == t) return true;
+    HWND fg = GetForegroundWindow(); DWORD me = GetCurrentThreadId(), ft = fg ? GetWindowThreadProcessId(fg, nullptr) : 0, tt = GetWindowThreadProcessId(t, nullptr);
+    bool a1 = ft && ft != me && AttachThreadInput(me, ft, TRUE), a2 = tt && tt != me && tt != ft && AttachThreadInput(me, tt, TRUE); viaAttach = true;
+    BringWindowToTop(t); SetForegroundWindow(t); if (t == g_hwnd) SetFocus(t);
+    if (a2) AttachThreadInput(me, tt, FALSE); if (a1) AttachThreadInput(me, ft, FALSE);
+    return GetForegroundWindow() == t;
+}
+static void IngameActivate() {   // take the foreground from the game so it stops reading the mouse
+    bool viaAttach = false; ForceForeground(g_hwnd, viaAttach);
+    SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    ClipCursor(nullptr);   // Tarkov clips / hides the cursor; free it and put it in the middle of the map
+    SetCursorPos(g_X + g_curW / 2, g_Y + g_curH / 2); SetCursor(LoadCursorW(nullptr, IDC_ARROW));
+    Log(L"in-game map: activate -> foreground=%ls%ls", GetForegroundWindow() == g_hwnd ? L"MMQ" : L"NOT MMQ", viaAttach ? L" (AttachThreadInput fallback)" : L"");
+    g_igTicks = 10; SetTimer(g_hwnd, 13, 120, nullptr);   // re-free the cursor for ~1 s while the game processes losing focus
+}
+static void IngameSet(bool on, const wchar_t* why) {
+    if (on == g_ig || g_igBusy || !g_hwnd) return; g_igBusy = true;
+    if (on) {
+        IngameLoadSettings(); HWND fg = GetForegroundWindow(); g_igPrevFg = fg == g_hwnd ? nullptr : fg;
+        RECT r; HWND game = nullptr; if (!GameMonitor(r, g_igMonName, g_igWhy, game)) { MONITORINFO mi = {sizeof mi}; GetMonitorInfoW(MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY), &mi); r = mi.rcMonitor; g_igMonName = L"?"; g_igWhy = L"monitor query failed -> primary"; }
+        g_igS = {g_X, g_Y, g_W, g_H, g_full, g_fsX, g_fsY, g_fsW, g_fsH, g_mini, g_numFull, g_numWin, IsIconic(g_hwnd) != FALSE, g_mInfoOn, g_zoom, g_cu, g_cv, g_mFollow, g_pinsMap, g_pins.size()};
+        g_ig = true; g_igGame = game; g_igMon = r;
+        if (g_mini) { g_mini = false; g_mInfoOn = false; if (g_miniHwnd) ShowWindow(g_miniHwnd, SW_HIDE); }   // the mini HUD is put back on exit
+        g_full = false; g_numFull = false; g_numWin = false; g_collapsed = false; g_menu = 0; g_card.on = false; g_tip.on = false; g_hover = 0; g_press = g_panning = false; g_visible = true;
+        if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE);
+        IngameLayout(); Present(); ShowWindow(g_hwnd, SW_SHOW); SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);   // NOACTIVATE: a z-order call that also tries to activate is refused while we are in the background
+        Log(L"in-game map ON (%ls): %ls -> %ls %ldx%ld at %ld,%ld; window %dx%d at %d,%d (size_pct %.0f, opacity %.2f%ls)", why, g_igWhy.c_str(), g_igMonName.c_str(), r.right - r.left, r.bottom - r.top, r.left, r.top,
+            g_curW, g_curH, g_X, g_Y, g_igPct * 100, g_igOpacity, g_obs ? L", OBS mode: opaque" : L"");
+        IngameActivate(); UpdateHotkeys();
+        LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE); Log(L"in-game map: exstyle=0x%08llX topmost=%d transparent=%d noactivate=%d", (unsigned long long)ex, (int)((ex & WS_EX_TOPMOST) != 0), (int)((ex & WS_EX_TRANSPARENT) != 0), (int)((ex & WS_EX_NOACTIVATE) != 0));
+    } else {
+        g_ig = false; KillTimer(g_hwnd, 13); g_igLayoutKey.clear();
+        g_X = g_igS.X; g_Y = g_igS.Y; g_W = g_igS.W; g_H = g_igS.H; g_full = g_igS.full; g_fsX = g_igS.fsX; g_fsY = g_igS.fsY; g_fsW = g_igS.fsW; g_fsH = g_igS.fsH; g_numFull = g_igS.numFull; g_numWin = g_igS.numWin;
+        if (g_pinsMap == g_igS.map && g_pins.size() == g_igS.pins) { g_zoom = g_igS.zoom; g_cu = g_igS.cu; g_cv = g_igS.cv; g_mFollow = g_igS.follow; }   // a new pin meanwhile keeps its auto-zoom / centre
+        g_menu = 0; g_card.on = false; g_tip.on = false; g_hover = 0; g_press = g_panning = false; if (GetCapture() == g_hwnd) ReleaseCapture();
+        SetWindowPos(g_hwnd, HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); Present();
+        if (g_igS.mini) { g_mini = true; g_mInfoOn = g_igS.mInfo; EnsureMiniWnd(); PresentMini(); ShowWindow(g_miniHwnd, SW_SHOWNOACTIVATE); SetWindowPos(g_miniHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
+        if (g_igS.iconic) ShowWindow(g_hwnd, SW_SHOWMINNOACTIVE);
+        SaveState(); UpdateHotkeys();
+        HWND back = (g_igGame && IsWindow(g_igGame)) ? g_igGame : FindGameWindow(); const wchar_t* to = L"Tarkov";
+        if (!back && g_igPrevFg && IsWindow(g_igPrevFg)) { back = g_igPrevFg; to = L"previous window"; }
+        bool ok = false, via = false; if (back) ok = ForceForeground(back, via);
+        Log(L"in-game map OFF (%ls): restored %dx%d at %d,%d full=%d mini=%d; focus -> %ls%ls%ls", why, g_W, g_H, g_X, g_Y, (int)g_full, (int)g_mini, back ? to : L"(nothing to return to)", back ? (ok ? L" ok" : L" FAILED") : L"", via ? L" (AttachThreadInput fallback)" : L"");
+    }
+    g_igBusy = false;
+}
+static void IngameToggle() { IngameSet(!g_ig, L"Num/"); }
+static void IngameTick() {   // timer 13
+    if (!g_ig || --g_igTicks <= 0) KillTimer(g_hwnd, 13); if (!g_ig) return;
+    if (GetForegroundWindow() == g_hwnd) ClipCursor(nullptr);
+    SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+    if (g_igTicks == 5) { LONG_PTR ex = GetWindowLongPtrW(g_hwnd, GWL_EXSTYLE); RECT wr; GetWindowRect(g_hwnd, &wr); HMONITOR hm = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST); MONITORINFOEXW mi; mi.cbSize = sizeof mi; GetMonitorInfoW(hm, &mi);
+        RECT cr = {0, 0, 0, 0}; GetClipCursor(&cr); CURSORINFO ci = {sizeof ci}; GetCursorInfo(&ci);
+        Log(L"in-game map check: foreground=%ls topmost=%d transparent=%d window %ldx%ld at %ld,%ld on %ls; clip %ld,%ld-%ld,%ld; cursor %ls", GetForegroundWindow() == g_hwnd ? L"MMQ" : L"other", (int)((ex & WS_EX_TOPMOST) != 0), (int)((ex & WS_EX_TRANSPARENT) != 0),
+            wr.right - wr.left, wr.bottom - wr.top, wr.left, wr.top, mi.szDevice, cr.left, cr.top, cr.right, cr.bottom, (ci.flags & CURSOR_SHOWING) ? L"showing" : L"hidden"); }
+}
+static bool SavePng(Bitmap& b, const std::wstring& path);
+static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>& pins, bool fast);
+static int FrameHeight(MapDef* m);
+// Whole-raid overview for pin_backups: the ENTIRE map (dark padding of the map art trimmed, long side ~3600 px) with the
+// raid's route (thicker line), pins, place labels, exits / transits and spawn areas, plus a caption. Rendered by a child
+// process ("<exe> --overview-full <map> <backup dir> <caption>") so the overlay never freezes; the child logs the time.
+static bool StartOverview(const std::wstring& dir, const std::wstring& k, const std::wstring& caption) {
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cl = L"\"" + std::wstring(exe) + L"\" --overview-full " + k + L" \"" + dir + L"\" \"" + caption + L"\"";
+    STARTUPINFOW si = {sizeof si}; PROCESS_INFORMATION pi = {}; std::vector<wchar_t> buf(cl.begin(), cl.end()); buf.push_back(0);
+    if (!CreateProcessW(exe, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g_dir.c_str(), &si, &pi)) { Log(L"overview: could not start renderer (err %lu)", GetLastError()); return false; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return true;
+}
+static void MapContent(MapDef* m, double& u0, double& v0, double& u1, double& v1) {   // bounds of the real map art (the image has a flat dark border)
+    Bitmap* b = m->img; int w = b->GetWidth(), h = b->GetHeight(); u0 = 0; v0 = 0; u1 = w; v1 = h; Color pc; b->GetPixel(0, 0, &pc);
+    auto diff = [&](int x, int y) { Color c; b->GetPixel(x, y, &c); return abs(c.GetR() - pc.GetR()) + abs(c.GetG() - pc.GetG()) + abs(c.GetB() - pc.GetB()) > 18; };
+    auto colOn = [&](int x) { int n = 0, t = 0; for (int y = 0; y < h; y += std::max(1, h / 64)) { t++; n += diff(x, y); } return n * 2 > t; };
+    auto rowOn = [&](int y) { int n = 0, t = 0; for (int x = 0; x < w; x += std::max(1, w / 64)) { t++; n += diff(x, y); } return n * 2 > t; };
+    int a = 0; while (a < w / 4 && !colOn(a)) a++; int c = w - 1; while (c > w * 3 / 4 && !colOn(c)) c--;
+    int r = 0; while (r < h / 4 && !rowOn(r)) r++; int d = h - 1; while (d > h * 3 / 4 && !rowOn(d)) d--;
+    u0 = a + 1; u1 = c; v0 = r + 1; v1 = d;   // one pixel inside, so no dark seam is left
+}
+static void RecapApplyFilter(const std::wstring& flt);
+static int RenderOverviewFull(const std::wstring& k, const std::wstring& dir, const std::wstring& caption, const std::wstring& flt = L"") {
+    bool summ = flt.rfind(L"flt=", 0) == 0; ULONGLONG t0 = GetTickCount64(); MapDef* m = FindMap(k); if (!m || !m->img) { Log(L"overview: no map image for %ls", k.c_str()); return 2; }
+    g_pinsMap = k; g_trk.clear(); g_pins.clear();
+    auto readLines = [](const std::wstring& path, std::vector<std::wstring>& out) { std::string raw; if (!ReadAll(path, raw)) return; std::wstring w = Utf8(raw); size_t p = (!w.empty() && w[0] == 0xFEFF) ? 1 : 0;
+        while (p < w.size()) { size_t e = w.find(L'\n', p); if (e == std::wstring::npos) e = w.size(); std::wstring ln = w.substr(p, e - p); p = e + 1; if (!ln.empty() && ln.back() == L'\r') ln.pop_back(); out.push_back(ln); } };
+    std::vector<std::wstring> L1, L2; readLines(dir + L"\\" + k + L".track.txt", L1); readLines(dir + L"\\" + k + L".txt", L2);
+    for (auto& ln : L1) { TPt q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%d %lf %lf %lf %lf %lf %63ls %lf", &q.seg, &q.x, &q.y, &q.z, &q.fx, &q.fz, t, &q.gh) >= 6) { q.when = t; g_trk.push_back(q); } }
+    for (auto& ln : L2) { if (ln.rfind(L"raid=", 0) == 0) continue; Pin q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%lf %lf %lf %lf %lf %63ls %lf", &q.x, &q.y, &q.z, &q.fx, &q.fz, t, &q.gh) >= 5) { q.when = t; g_pins.push_back(q); } }
+    double u0, v0, u1, v1; MapContent(m, u0, v0, u1, v1); const int LONG = 3600; double sc = LONG / std::max(u1 - u0, v1 - v0); int W = (int)((u1 - u0) * sc), H = (int)((v1 - v0) * sc);
+    g_trackOn = true; g_poi = 1 | 8 | (1 << (SP_SHIFT + SP_PMC)); g_layers = 0; g_tip.on = false; g_card.on = false; g_ovLw = 2.5f; g_mkScale = 1.3f; RecapApplyFilter(flt);   // v0.6.6: raid summary map filters
+    g_zoom = std::max(1, (int)(sc / std::min(W / (double)m->img->GetWidth(), 1.0) + 0.5));
+    bool ok = false;
+    { Bitmap b(W, H, PixelFormat32bppPARGB); { Graphics g(&b); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.SetInterpolationMode(InterpolationModeHighQualityBilinear);
+            g.Clear(Color(255, 14, 16, 18)); DrawMapView(g, m, g_pins, 0, 0, (float)W, (float)H, sc, u0, v0, W, H); g.ResetClip();
+            std::wstring cap = !summ ? caption + L"   (full map)" : caption; FontFamily ff(L"Segoe UI"); Font f(&ff, 30.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(cap.c_str(), -1, &f, PointF(0, 0), &tr);
+            SolidBrush cb(Color(200, 0, 0, 0)); g.FillRectangle(&cb, 12.f, 12.f, tr.Width + 24, tr.Height + 12); SolidBrush cw(Color(255, 240, 240, 240)); g.DrawString(cap.c_str(), -1, &f, PointF(24, 18), &cw); }
+      ok = SavePng(b, dir + (!summ ? L"\\route_overview_fullmap.png" : L"\\raid_summary_map.png")); }
+    Log(L"overview: %ls %dx%d, %d track points, %d pins, %ls in %llu ms -> %ls", !summ ? L"route_overview_fullmap.png" : L"raid_summary_map.png", W, H, (int)g_trk.size(), (int)g_pins.size(), ok ? L"saved" : L"FAILED", GetTickCount64() - t0, dir.c_str());
+    return ok ? 0 : 4;
+}
+static std::wstring g_trkSavedSig, g_trackDirOverride, g_trkLastSaved;   // v0.5.1: last saved track (map|count|last time|last x,z) -> no duplicate auto-saves
+static std::wstring TrackSig() { if (g_trk.empty()) return L""; auto& p = g_trk.back(); wchar_t b[256]; swprintf(b, 256, L"%ls|%d|%ls|%.2f|%.2f", g_pinsMap.c_str(), (int)g_trk.size(), p.when.c_str(), p.x, p.z); return b; }
+static void SaveTrackFiles() {
+    MapDef* m = FindMap(g_pinsMap); if (!m || g_trk.empty()) { Notice(L"no track points to save"); return; }
+    std::wstring dir = g_trackDirOverride.empty() ? g_dir + L"\\tracks" : g_trackDirOverride; CreateDirectoryW(dir.c_str(), nullptr);
+    SYSTEMTIME st; GetLocalTime(&st); wchar_t nb[64]; swprintf(nb, 64, L"%ls_%04d%02d%02d_%02d%02d%02d", g_pinsMap.c_str(), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+    std::wstring base = dir + L"\\" + nb; for (int k = 2; GetFileAttributesW((base + L".csv").c_str()) != INVALID_FILE_ATTRIBUTES && k < 100; k++) base = dir + L"\\" + nb + L"_" + std::to_wstring(k);   // v0.5.1: two saves in one second never overwrite
+    FILE* f = _wfopen((base + L".csv").c_str(), L"w, ccs=UTF-8"); if (f) { fwprintf(f, L"segment,index,time,x,y,z,facing_x,facing_z\n");
+        for (size_t i = 0; i < g_trk.size(); i++) { auto& p = g_trk[i]; fwprintf(f, L"%d,%d,%ls,%.2f,%.2f,%.2f,%.4f,%.4f\n", p.seg, (int)i + 1, p.when.c_str(), p.x, p.y, p.z, p.fx, p.fz); } fclose(f); }
+    // PNG: frame the whole track (bbox) at the largest zoom that fits, 1400 px wide
+    int sz = g_zoom, sW = g_W, sH = g_H; double scu = g_cu, scv = g_cv; int sm = g_menu; bool sc = g_card.on, sf = g_full; g_menu = 0; g_card.on = false; g_full = false;
+    double u0 = 1e18, v0 = 1e18, u1 = -1e18, v1 = -1e18; for (auto& p : g_trk) { double u, v; ToImg(*m, p.x, p.z, u, v); u0 = std::min(u0, u); v0 = std::min(v0, v); u1 = std::max(u1, u); v1 = std::max(v1, v); }
+    g_W = 1400; g_H = 0; int H = FrameHeight(m); double iw = m->img->GetWidth(), ih = m->img->GetHeight(), base1 = FitScale(m, 1400.0, (double)(H - HEAD - g_foot)); (void)iw; (void)ih;
+    g_zoom = 1; for (int i = 0; i <= MaxZoomIndex(m); i++) { double sc2 = base1 * ZOOMS[i]; if ((u1 - u0 + 60) * sc2 <= 1400 && (v1 - v0 + 60) * sc2 <= H - HEAD - g_foot) g_zoom = ZOOMS[i]; }
+    g_cu = (u0 + u1) / 2; g_cv = (v0 + v1) / 2; bool ok = false; g_trkSavedSig = TrackSig(); g_trkLastSaved = base;
+    if (m->img) { Bitmap b(1400, H, PixelFormat32bppPARGB); int cw = g_curW, ch = g_curH; g_curW = 1400; g_curH = H; Render(b, 1400, H, m, g_pins, false); ok = SavePng(b, base + L".png"); g_curW = cw; g_curH = ch; }
+    g_zoom = sz; g_W = sW; g_H = sH; g_cu = scu; g_cv = scv; g_menu = sm; g_card.on = sc; g_full = sf;
+    Notice(std::wstring(ok ? L"track saved: " : L"track CSV saved (PNG failed): ") + nb + L" (.csv/.png in tracks folder)");
+}
+static bool TrackAutoSave(const wchar_t* why) {   // v0.5.1: before a quest highlight is cleared: save the route (same CSV + PNG as Save track), once per change
+    if (g_trk.empty() || !FindMap(g_pinsMap)) return false;
+    if (TrackSig() == g_trkSavedSig) { Log(L"track auto-save skipped before quest clear (%ls): unchanged since the last save", why); return false; }
+    SaveTrackFiles(); Log(L"track auto-saved before quest clear (%ls): %d point(s) on %ls -> %ls", why, (int)g_trk.size(), g_pinsMap.c_str(), g_trkLastSaved.c_str()); return true; }
+static void OnButton(int id) {
+    if (id == B_QUESTS) { QuestOpen(-1); return; }
+    if (id == B_PANEL) return;
+    if (id == B_CARDX) { g_card.on = false; WatchOutside(); Present(); return; }
+    if (id >= B_FLOOR0 && id < B_FLOOR0 + 41) { MapDef* fm = FindMap(CurMap()); SetFloor(fm, id - B_FLOOR0 - 1, L"floor button"); Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_QCLEAR) { g_menu = 0; WatchOutside(); QuestViewEnd(L"Clear quest button", true); return; }
+    if (id == B_LAYERS) { g_menu = g_menu == 7 ? 0 : 7; WatchOutside(); Present(); return; }
+    if (id >= B_LYSUB0 && id <= B_LYSUB0 + 2) { bool& f = id == B_LYSUB0 ? g_trackDirTicks : id == B_LYSUB0 + 1 ? g_gunAim : g_gunHist; f = !f;
+        const wchar_t* key = id == B_LYSUB0 ? L"track_dir_ticks" : id == B_LYSUB0 + 1 ? L"gunfight_aim" : L"gunfight_history"; IniSet(L"layer_styles", key, f ? L"1" : L"0");
+        Log(L"layer %ls: %d", key, (int)f); Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_LYRESET) { g_trackDirTicks = g_gunAim = g_gunHist = true; IniSet(L"layer_styles", L"gunfight_history", L"1"); IniSet(L"layer_styles", L"track_dir_ticks", L"1"); IniSet(L"layer_styles", L"gunfight_aim", L"1"); for (int i = 0; i < LY_COUNT; i++) { g_ly[i] = LyStyle(); g_ly[i].on = LYDEFON[i]; SaveLayerStyle(i); } Log(L"layers: reset to defaults"); Present(); if (g_mini) PresentMini(); return; }
+    if (id >= B_LY0 && id < B_LY0 + 4 * LY_COUNT) { int li = (id - B_LY0) / 4, op = (id - B_LY0) % 4; LyStyle& L = g_ly[li];
+        if (op == 0) L.on = !L.on; else if (op == 1) L.size = std::max(0.5f, L.size - 0.25f); else if (op == 2) L.size = std::min(3.f, L.size + 0.25f);
+        else { int k = -1; if (L.hasCol) for (int c = 0; c < 9; c++) if (LYPAL[c].GetValue() == L.col.GetValue()) k = c; k++; if (k >= 9) L.hasCol = false; else { L.hasCol = true; L.col = LYPAL[k]; } }
+        if (li == LY_SHARE && op == 0 && L.on && !MpJoined()) Notice(L"Friends layer on - Tray > Multiplayer to create or join a room");   // v0.6.1
+        SaveLayerStyle(li); Log(L"layer %ls: on=%d size=%.2f color=%ls", LYKEY[li], (int)L.on, L.size, LyColStr(li).c_str()); Present(); if (g_mini) PresentMini(); return; }   // panel stays open
+    if (id == B_LOOT || id == B_POI || id == B_SPAWNS) { int want = id == B_LOOT ? 1 : id == B_SPAWNS ? 5 : 2; g_menu = g_menu == want ? 0 : want; WatchOutside(); Present(); return; }
+    if (id >= B_MLOOT0 && id < B_MLOOT0 + L_COUNT) { ToggleLayer(id - B_MLOOT0); if (!((g_layers >> g_card.layer) & 1)) g_card.on = false; return; }   // checkbox: menu stays open
+    if (id >= B_MPOI0 && id < B_MPOI0 + 8) { TogglePoi(id - B_MPOI0); return; }
+    if (id >= B_MMAP0 && id <= B_MMAP0 + (int)g_maps.size()) { g_menu = 0; WatchOutside(); SetManualMap(id == B_MMAP0 ? std::wstring(L"auto") : g_maps[id - B_MMAP0 - 1].key); return; }
+    if (id == B_MAP) { g_menu = g_menu == 6 ? 0 : 6; WatchOutside(); Present(); return; }
+    if (id >= B_MSPAWN0 && id < B_MSPAWN0 + SP_COUNT) { TogglePoi(SP_SHIFT + id - B_MSPAWN0); return; }
+    if (id == B_SPALL || id == B_SPNONE) { g_poi = (g_poi & ~SP_ALLMASK) | (id == B_SPALL ? SP_ALLMASK : 0); SaveState(); Present(); return; }
+    if (id >= B_SPNAME0 && id < B_SPNAME0 + 64) { MapDef* sm = FindMap(CurMap()); auto bn = SpNameList(sm, SP_BOSS), on = SpNameList(sm, SP_OTHER); bn.insert(bn.end(), on.begin(), on.end()); int k = id - B_SPNAME0;   // v0.5.9
+        if (k < (int)bn.size()) { SpHideLoad(); std::wstring n = Lower(bn[k]); if (g_spHide.count(n)) g_spHide.erase(n); else g_spHide.insert(n); SpHideSave(); Log(L"spawn %ls: %ls", bn[k].c_str(), g_spHide.count(n) ? L"hidden" : L"shown"); }
+        Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_EXTPICK) { g_menu = 8; WatchOutside(); Present(); return; }   // v0.5.8
+    if (id == B_EXTONLY) { ExtLoad(); g_extOnly = !g_extOnly; IniSet(L"extract", L"only_selected", g_extOnly ? L"1" : L"0"); Present(); if (g_mini) PresentMini(); return; }
+    if (id >= B_EXT0 && id <= B_EXT0 + 64) { MapDef* em = FindMap(CurMap()); auto ex = ExtList(em); int k = id - B_EXT0 - 1; ExtSet(em, k >= 0 && k < (int)ex.size() ? ex[k]->text : std::wstring());
+        Notice(k >= 0 && k < (int)ex.size() ? L"Extract: " + ex[k]->text : std::wstring(L"Extract: none")); g_menu = 0; WatchOutside(); Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_MHOVER) { g_hoverOn = !g_hoverOn; g_tip.on = g_mTip.on = false; IniSet(L"layers", L"hover_labels", g_hoverOn ? L"1" : L"0"); Present(); return; }
+    if (id == B_LOOTBYFLOOR) { g_lootByFloor = !g_lootByFloor; IniSet(L"floors", L"loot_by_floor", g_lootByFloor ? L"1" : L"0"); Notice(g_lootByFloor ? L"Loot by floor: ON (loot + locked doors on active floor)" : L"Loot by floor: OFF (all floors)"); Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_MCLRTRACK) { g_clearTrack = !g_clearTrack; IniSet(L"pins", L"clear_track", g_clearTrack ? L"1" : L"0"); Present(); return; }
+    if (id == B_TCLRBTN && g_trk.empty()) { Notice(L"no track points to clear"); return; }
+    if (id == B_TCLEAR || id == B_TCLRBTN) { g_menu = 0; WatchOutside(); BackupPins(g_pinsMap, {}, true, g_raid, L"Clear track"); g_trk.clear(); g_trkNewSeg = true; SaveTrack(); g_gf.clear(); SaveGunfights(); Notice(L"track cleared"); Present(); return; }
+    if (id == B_TSAVE) { g_menu = 0; WatchOutside(); SaveTrackFiles(); Present(); return; }
+    if (id == B_MCLRSHOTS) { g_clearShots = !g_clearShots; IniSet(L"pins", L"clear_screenshots", g_clearShots ? L"1" : L"0"); Present(); return; }
+    if (id == B_MCLRNOW) { g_menu = 0; WatchOutside(); ClearPins(); return; }
+    if (id == B_MALL || id == B_MNONE) { g_layers = id == B_MALL ? L_ALLMASK : 0; if (id == B_MNONE) g_card.on = false; g_menu = 0; WatchOutside(); SaveState(); Present(); return; }
+    if (g_menu) { g_menu = 0; WatchOutside(); }
+    if (id == B_EXIT) { ExitApp(); return; }
+    if (id == B_MIN) { g_hover = 0; if (g_ig) { IngameSet(false, L"minimise button"); return; } ShowWindow(g_hwnd, SW_MINIMIZE); return; }
+    if (id == B_MINI) { SetMini(!g_mini); return; }
+    if (id == B_MPLAY) { MpButtonMenu(); return; }
+    if (id == B_HELP) { g_hover = 0; HelpOpen(false); return; }
+    if (id == B_FULL) { if (g_ig) { IngameSet(false, L"Full button"); return; } SetFull(!g_full); return; }
+    if (id == B_TRACK) { g_trackOn = !g_trackOn; g_trkNewSeg = true; IniSet(L"track", L"on", g_trackOn ? L"1" : L"0"); Notice(g_trackOn ? L"Track ON - screenshots now extend the route (no pins)" : L"Track OFF - trail hidden (kept until you clear it), screenshots drop pins again"); Present(); return; }
+    if (id == B_SHOW) SetCollapsed(false);
+    else if (id >= B_T1 && id <= B_T3) TogglePoi(id - B_T1); else if (id == B_EXITS) TogglePoi(3); else if (id == B_BTR) TogglePoi(4);
+    else if (id == B_DOORS) TogglePoi(6);
+    else if (id == B_ZOOM) CycleZoom(); else if (id == B_CLEAR) ClearPins();
+    else if (id == B_SHOTS) { g_shots = !g_shots; SaveState(); Notice(g_shots ? L"screenshots: ON" : L"screenshots: OFF (new screenshots are ignored)"); Present(); }
+}
+static void RecapTrayAppend(HMENU m); static bool RecapTrayCmd(int id); static int ClearShotsSelfTest(const std::wstring& dir); static int RecapSelfTest(const std::wstring& dir); static void RcLoad(); static void RecapCatchUp();
+static bool TeamUndoKey(WPARAM w); static int TeamSelfTest(const std::wstring& dir, bool online); static int TeamE2E(const std::wstring& dir, const std::wstring& code, const std::wstring& role); static bool TrackEditClick(int sx, int sy); static bool TrackEditKey(WPARAM w); static int TrackSelfTest(const std::wstring& out);   // part_edit.cpp (v0.5.9)
+static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    if (msg == WM_TASKBAR && WM_TASKBAR) { AddTray(); return 0; }
+    switch (msg) {
+    case WM_ERASEBKGND: return 1;
+    case WM_PAINT: ObsPaint(h, g_obs ? g_obsMain : nullptr); return 0;
+    case WM_HOTKEY: if (w >= 0x5100 && w < 0x5100 + NHK) OnHotkey((int)w - 0x5100); return 0;
+    case WM_PRINTCLIENT: if (g_obs) { ObsPrint((HDC)w, g_obsMain); return 0; } break;
+    case WM_NCRBUTTONUP: if (w == HTCAPTION) { ViewMenu(h); return 0; } break;
+    case WM_NCRBUTTONDOWN: if (w == HTCAPTION) return 0; break;
+    case WM_NCHITTEST: {
+        POINT p = {(short)LOWORD(l), (short)HIWORD(l)}; { RECT wr; if (GetWindowRect(h, &wr) && wr.left > -30000) { p.x -= wr.left; p.y -= wr.top; } else { p.x -= g_X; p.y -= g_Y; } }   // v0.6.6: the real window position, not the remembered one (they differ after a system move)
+        if (ResizeZone(p.x, p.y)) return HTCLIENT;   // resize handled in the client area (no system sizing loop, no activation)
+        if (HitButton(p.x, p.y)) return HTCLIENT;
+        if (g_full || g_ig) return HTCLIENT;   // full screen / in-game map: no dragging
+        if (g_collapsed || p.y < HEAD) return HTCAPTION;   // drag the window by its title strip
+        return HTCLIENT; }
+    case WM_ENTERSIZEMOVE: g_moving = true; return 0;
+    case WM_MOVE: { if (IsIconic(h) || !g_moving || g_full) return 0; /* only user drags change the saved position (restore from minimise can report 0,0) */ RECT r; GetWindowRect(h, &r); g_X = r.left; g_Y = r.top; return 0; }
+    case WM_NCLBUTTONDBLCLK: if (w == HTCAPTION && !g_collapsed) { SetFull(true); return 0; } break;   // double-click the title strip: full screen
+    case WM_MOVING: if (g_full || g_ig || !l) break; WinSoftClamp((RECT*)l); return TRUE;   // v0.6.6: the title strip can not be dragged off the monitor
+    case WM_EXITSIZEMOVE: g_moving = false; if (g_full) return 0; { RECT wr; if (!IsIconic(h) && GetWindowRect(h, &wr) && wr.left > -30000) { g_X = wr.left; g_Y = wr.top; } } WinClampMain(L"after drag", true, true); IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); return 0;
+    case WM_DPICHANGED: Log(L"dpi change -> %u (window keeps its pixel size and position)", (unsigned)HIWORD(w)); return 0;   // v0.6.6: ignore the system's suggested rectangle (the window is drawn in physical pixels)
+    case WM_DISPLAYCHANGE: SetTimer(h, 31, 700, nullptr); return 0;   // v0.6.6: monitors changed -> fit the window again (debounced)
+    case WM_NCMOUSEMOVE: if (g_hover) { g_hover = 0; Present(); } break;
+    case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_rsz ? g_rsz : ResizeZone(p.x, p.y); SetCursor(LoadCursorW(nullptr, z ? ZoneCursor(z) : IDC_ARROW)); return TRUE; } break;
+    case WM_MOUSEMOVE: {
+        int x = (short)LOWORD(l), y = (short)HIWORD(l);
+        if (g_rsz) { POINT p = {x, y}; ClientToScreen(h, &p); int dx = p.x - g_rszPt.x, dy = p.y - g_rszPt.y;
+            int X = g_rszR.left, Y = g_rszR.top, W = g_rszR.right - g_rszR.left, H = g_rszR.bottom - g_rszR.top; const int MW = 480, MH = 260;
+            if (g_rsz & 1) { int nw = std::max(MW, W - dx); X += W - nw; W = nw; } if (g_rsz & 2) W = std::max(MW, W + dx);
+            if (g_rsz & 4) { int nh = std::max(MH, H - dy); Y += H - nh; H = nh; } if (g_rsz & 8) H = std::max(MH, H + dy);
+            g_X = X; g_Y = Y; g_W = W; g_H = H; Present(true); return 0; }
+        if (g_press && !g_panning && g_zoom > 1 && abs(x - g_panStart.x) + abs(y - g_panStart.y) > 4) g_panning = true;   // under ~4 px = click
+        if (g_press && !g_panning) return 0;
+        if (g_panning) { g_draftPan = true; g_cu = g_panCu - (x - g_panStart.x) / g_vSc; g_cv = g_panCv - (y - g_panStart.y) / g_vSc; Present(true); return 0; }
+        int hb = HitButton(x, y); TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t);
+        bool dirty = false; if (hb != g_hover) { g_hover = hb; dirty = true; }
+        if (g_hoverOn && !g_collapsed) { g_tipPt = {x, y};
+            if (g_tip.on) { MapDef* m = FindMap(CurMap()); double u, v; if (m) ToImg(*m, g_tip.wx, g_tip.wz, u, v); double dx = g_vMx + (u - g_vU0) * g_vSc - x, dy = g_vMy + (v - g_vV0) * g_vSc - y;
+                if (!m || hb || dx * dx + dy * dy > 14 * 14) { g_tip.on = false; dirty = true; } }
+            SetTimer(h, 6, 150, nullptr); }   // fires once the mouse has rested ~150 ms
+        if (dirty) Present();
+        return 0; }
+    case WM_MOUSELEAVE: { KillTimer(h, 6); g_tipPt = {-1, -1}; bool d = g_hover || g_tip.on; g_hover = 0; g_tip.on = false; if (d) Present(); return 0; }
+    case WM_LBUTTONDOWN: {
+        int x = (short)LOWORD(l), y = (short)HIWORD(l); KillTimer(h, 6); g_tip.on = false;
+        if (TrackEditClick(x, y)) return 0;   // v0.5.9: placing a moved track point
+        if (int z = ResizeZone(x, y)) { g_menu = 0; g_rsz = z; g_rszPt = {x, y}; ClientToScreen(h, &g_rszPt); g_rszR = {g_X, g_Y, g_X + g_curW, g_Y + g_curH}; SetCapture(h); return 0; }
+        int b = HitButton(x, y);
+        if (b) { OnButton(b); return 0; }
+        if (QuestBannerHit(x, y) && !g_menu) { QuestViewEnd(L"banner click", true); return 0; }   // click the QUEST banner: clear the highlight
+        if (!g_ig && !g_collapsed && (y >= g_curH - g_foot || (g_full && y < HEAD)) && !g_menu) {   // double-click the strip toggles full screen
+            static DWORD lastT = 0; static POINT lastP = {-99, -99}; DWORD t = GetMessageTime();
+            if (t - lastT <= GetDoubleClickTime() && abs(x - lastP.x) < 6 && abs(y - lastP.y) < 6) { lastT = 0; SetFull(!g_full); return 0; }
+            lastT = t; lastP = {x, y}; }
+        if (g_menu) { g_menu = 0; WatchOutside(); Present(); return 0; }   // outside click closes the menu
+        if (!g_collapsed && y >= HEAD && y < g_curH - g_foot) { g_press = true; g_panning = false; g_panStart = {x, y}; g_panCu = g_cu; g_panCv = g_cv; SetCapture(h); }
+        return 0; }
+    case WM_ACTIVATE: if (g_ig && LOWORD(w) != WA_INACTIVE) ClipCursor(nullptr); break;   // clicked back into the in-game map: free the cursor again
+    case WM_KEYDOWN: if (w == VK_F1) { g_helpOn = !g_helpOn; Present(); return 0; } if (w == VK_ESCAPE && g_helpOn) { g_helpOn = false; Present(); return 0; }   // v0.6.0 help overlay
+        if (TeamUndoKey(w)) return 0;   // v0.6.3: Ctrl+Z undoes my last team edit when that was newer than the last track edit
+        if (TrackEditKey(w)) return 0;   // v0.5.9: Esc cancels a track move, Ctrl+Z undoes a track edit
+        if (w == VK_ESCAPE && g_ig) { IngameSet(false, L"Esc"); return 0; }
+        if (w == VK_ESCAPE && QuestViewActive()) { QuestViewEnd(L"Esc", true); return 0; } break;
+    case WM_MOUSEWHEEL: { POINT p = {(short)LOWORD(l), (short)HIWORD(l)}; ScreenToClient(h, &p); g_tip.on = false;
+        if (g_menu) { RectF mp; MenuItems(g_curW, g_curH, FindMap(CurMap()), mp); if (mp.Contains((REAL)p.x, (REAL)p.y)) { MenuScroll(GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA); g_hover = HitButton(p.x, p.y); Present(); return 0; } }   // v0.5.1: wheel scrolls a tall popup
+        WheelZoom(p.x, p.y, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1); return 0; }
+    case WM_RBUTTONUP: { int x = (short)LOWORD(l), y = (short)HIWORD(l); int hb = HitButton(x, y); if (hb == B_CLEAR) { g_menu = g_menu == 3 ? 0 : 3; WatchOutside(); Present(); } else if (hb == B_TRACK) { g_menu = g_menu == 4 ? 0 : 4; WatchOutside(); Present(); } else if (hb == B_MAP || (hb == B_NONE && (g_collapsed || y < HEAD || y >= g_curH - g_foot))) ViewMenu(h); else if (hb == B_NONE && !g_collapsed && y >= HEAD && y < g_curH - g_foot) MapEditMenu(h, x, y); return 0; }
+    case WM_LBUTTONUP: {
+        if (g_rsz) { g_rsz = 0; ReleaseCapture(); IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H));
+            IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); Log(L"resized to %dx%d at %d,%d", g_W, g_H, g_X, g_Y); Present(); return 0; }
+        if (!g_press) return 0; g_press = false; ReleaseCapture();
+        if (!g_panning) { int x = (short)LOWORD(l), y = (short)HIWORD(l); if (!HitMarker(x, y)) g_card.on = false; WatchOutside(); }
+        g_panning = false; g_draftPan = false; g_draftMap = false; Present(); return 0; }
+    case WM_APP + 1: if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU) TrayMenu(); else if (LOWORD(l) == WM_LBUTTONUP) ActivateMain(); return 0;
+    case WM_COMMAND: { int id = LOWORD(w); if (MpTrayCmd(id)) return 0; if (RecapTrayCmd(id)) return 0;   // v0.6.1
+        if (id == ID_SHOW) { ActivateMain();
+            if (g_mini && g_miniHwnd) { ShowWindow(g_miniHwnd, SW_SHOWNOACTIVATE); SetWindowPos(g_miniHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); UpdateHotkeys();
+                g_flashUntil = GetTickCount64() + 1600; PresentMini(); SetTimer(g_hwnd, 12, 1650, nullptr); }
+            Log(L"show request: map window restored and activated%ls", g_mini ? L" (mini HUD kept)" : L""); }
+        else if (id == ID_RESETPOS) WinResetPos();
+        else if (id == ID_GETSTARTED) HelpOpen(false);
+        else if (id == ID_CLEARTRACK) OnButton(B_TCLRBTN);
+        else if (id == ID_INGAME) IngameSet(!g_ig, L"tray / --ingame");
+        else if (id == ID_CYCLE) { if (g_ig) IngameSet(false, L"tray cycle"); NumFullToggle(); }
+        else if (id == ID_FSFOLLOW) { g_fsMon.clear(); IniSet(L"overlay", L"fs_monitor", L"follow"); Notice(L"full screen: follows the mini HUD / map window"); Present(); }
+        else if (id >= ID_FSMON0 && id < ID_FSMON0 + 9) { auto mons = Monitors(); size_t i = id - ID_FSMON0; if (i < mons.size()) { g_fsMon = mons[i].first; g_fsMonRect = mons[i].second; SaveFsMon();
+                Notice(L"full screen monitor: " + std::to_wstring(i + 1)); if (g_full) { bool nf = g_numFull; g_numFull = false; SetFull(false); g_numFull = nf; SetFull(true); } else Present(); } }
+        else if (id == ID_QLINES) { QLinesRefresh(L""); Present(); }
+        else if (id == ID_HELP) { ActivateMain(); g_helpOn = true; Present(); }
+        else if (id == ID_OBS) SetObs(!g_obs); else if (id == ID_NUMPAD) SetNumpad(!g_numpad); else if (id == ID_SYNCZOOM) { SetSyncZoom(!g_syncZoom); Present(); }
+        else if (id == ID_MINI) SetMini(!g_mini); else if (id == ID_COLLAPSE) SetCollapsed(true);
+        else if (id == ID_CLEAR) ClearPins(); else if (id == ID_SHOTS) OnButton(B_SHOTS);
+        else if (id == ID_FOLDER) ShellExecuteW(nullptr, L"open", g_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        else if (id == ID_EDITMAP) { std::wstring d = OwnLootDir(); QMkDirs(d); ShellExecuteW(nullptr, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL); Log(L"opened own loot folder: %ls", d.c_str()); }
+        else if (id == ID_LOG) ShellExecuteW(nullptr, L"open", g_log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        else if (id == ID_EXIT) ExitApp();
+        else if (id == ID_QUESTS) QuestOpen(-1);
+        else if (id == ID_QCLEAR) QuestViewEnd(L"tray / menu", true);
+        else if (id >= B_MMAP0 && id <= B_MMAP0 + 32) OnButton(id);   // v0.5.6: allow WM_COMMAND map picks (automation / tests)
+        else if (MapEditTrayCmd(id)) { }
+        else FloorMenuCmd(id);
+        return 0; }
+    case WM_APP + 60: case WM_APP + 61: MpOnAppMsg(msg); return 0;   // v0.6.1 multiplayer: messages in / connection state
+    case WM_TIMER:
+        if (w == 30) { MpOnTimer(); return 0; }
+        if (w == 31) { KillTimer(h, 31); WinOnDisplayChange(); return 0; }
+        if (w == 6) { KillTimer(h, 6); if (g_press || g_panning || g_rsz || g_collapsed || !g_hoverOn || g_tipPt.x < 0) return 0;
+            int x = g_tipPt.x, y = g_tipPt.y; std::wstring t; double wx = 0, wz = 0; bool f = false;
+            if (HitButton(x, y) == B_NONE && x >= g_vMx && y >= g_vMy && x < g_vMx + g_vMw && y < g_vMy + g_vMh) {
+                MapDef* m = FindMap(CurMap()); f = HoverFind(m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>(), g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, g_zoom, (float)x, (float)y, t, wx, wz); }
+            if (f != g_tip.on || (f && (t != g_tip.text || wx != g_tip.wx || wz != g_tip.wz))) { g_tip.on = f; if (f) { g_tip.text = t; g_tip.wx = wx; g_tip.wz = wz; } Present(); }
+            return 0; }
+        if (w == 10) { KillTimer(h, 10); if (g_mini) PresentMini(); return 0; }
+        if (w == 12) { KillTimer(h, 12); if (g_mini) PresentMini(); return 0; }
+        if (w == 13) { IngameTick(); return 0; }
+        if (w == 21) { MeterTick(); return 0; }
+        if (w == 23) { KillTimer(h, 23); Present(true); return 0; }   // v0.5.8 sync zoom: mini changed the shared zoom
+        if (w == 22) { ULONGLONG lt = 0; for (int k = 2; k <= 5; k++) lt = std::max(lt, g_hkLast[k]);
+            if (GetTickCount64() - lt < 140) return 0;   // pan burst still going: timer keeps firing
+            KillTimer(h, 22); if ((g_draftPan || g_draftMap) && !g_panning) { ULONGLONG t0 = GetTickCount64(); g_draftPan = false; g_draftMap = false; Present(); Log(L"map/pan polish Present %llu ms", (unsigned long long)(GetTickCount64() - t0)); } return 0; }   // v0.5.6
+        if (w == 1) { ScanShots(false); static bool gfWas = false; bool gf = GunfightActive(); if (gf != gfWas) { gfWas = gf; Log(L"gunfight %ls", gf ? L"start" : L"end"); if (!gf) GfFreeze(); if (g_gunAim || g_gunHist) { Present(); if (g_mini) PresentMini(); } } }
+        else if (w == 5) { if (g_mInMenu && ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000)) { POINT p; GetCursorPos(&p); HWND u = WindowFromPoint(p); wchar_t cn[32] = {0}; if (u) GetClassNameW(u, cn, 32);
+                if (wcscmp(cn, L"#32768") != 0 && u != g_miniHwnd) EndMenu(); } }
+        else if (w == 4) { if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) { POINT p; GetCursorPos(&p); if (WindowFromPoint(p) != h) { g_menu = 0; g_card.on = false; WatchOutside(); Present(); } } }
+        else if (w == 3) { KillTimer(h, 3); Present(); }
+        else if (w == 2) { std::wstring before = g_pinsMap; bool ch = false; if (g_manual == L"auto") ch = RefreshDetection(); else SyncPins();
+            bool noticeExpired = !g_notice.empty() && GetTickCount64() >= g_noticeUntil; if (noticeExpired) g_notice.clear();
+            if (ch || before != g_pinsMap) PresentAfterMapChange(); else if (noticeExpired) Present();
+            if (g_ig) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // stay above the borderless game
+            if (g_mini && g_miniHwnd && !g_mPress) SetWindowPos(g_miniHwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            if (WantMapKeys() != g_hkRegMap || WantPanKeys() != g_hkReg) UpdateHotkeys();   // v0.4.3: map shown / hidden / minimised
+            RetryHotkeys(); WinKeepTick();
+            }
+        return 0;
+    case WM_CAPTURECHANGED: if (g_rsz && (HWND)l != h) { g_rsz = 0; Present(); } break;
+    case WM_CLOSE: ExitApp(); return 0;   // taskbar 'Close window', Alt+F4, tray Exit
+    case WM_QUERYENDSESSION: SaveState(); SavePins(); return TRUE;
+    case WM_SYSCOMMAND: if ((w & 0xFFF0) == SC_RESTORE) { LRESULT r = DefWindowProcW(h, msg, w, l); Present(); return r; } break;
+    case WM_DESTROY: MpShutdown(); MouseHookRemove(); MeterRelease(); g_mini = false; UpdateHotkeys(); SavePins(); Shell_NotifyIconW(NIM_DELETE, &g_nid); PostQuitMessage(0); return 0;
+    }
+    return DefWindowProcW(h, msg, w, l);
+}
+static void WriteDefaultIni() {
+    if (GetFileAttributesW(g_ini.c_str()) != INVALID_FILE_ATTRIBUTES) return;
+    FILE* f = _wfopen(g_ini.c_str(), L"w, ccs=UTF-16LE"); if (!f) return;
+    fwprintf(f, L"; Mini Map Quest settings. Exit the overlay (tray icon > Exit) before editing, then start it again.\n"
+                L"; No global hotkeys: everything is on the buttons along the bottom of the window.\n"
+                L"[tarkov]\n; EFT screenshots folder (Insert key in game)\nscreenshots=%%USERPROFILE%%\\Documents\\Escape from Tarkov\\Screenshots\n"
+                L"; EFT Logs folder: auto = find from the registry / Steam / BSG paths\nlogs=auto\n; auto | customs | woods | factory | interchange | reserve | shoreline | lighthouse | streets-of-tarkov | ground-zero | the-lab | the-labyrinth | terminal  (Map button)\nmap=auto\n"
+                L"[overlay]\n; window width in px; height follows the map aspect up to max_height\nwidth=760\nmax_height=900\n"
+                L"; screen position (virtual desktop px; saved when you drag the title strip). -1,-1 = top-right of the primary monitor\nx=-1\ny=-1\nopacity=0.9\n; 1 = OBS mode: plain windows that OBS Window Capture can record (opacity ignored; tray / right-click title strip)\nobs_mode=0\n"
+                L"; 0 = start collapsed to the small strip\nstart_visible=1\ncollapsed=0\n; 1, 2, 4, 6, 8, 10, 15, 20 or 25 (Zoom button / mouse wheel)\nzoom=1\n"
+                L"[pins]\n; start a fresh pin set when the EFT log shows a new raid\nclear_on_new_raid=1\n; 1 = new screenshots drop a pin, zoom to it and open the map (Shots button)\nshots=1\n; 1 = Clear pins also sends the images in the screenshots folder to the Recycle Bin (right-click Clear pins)\nclear_screenshots=0\n"
+                L"[layers]\n; bitmask: 1 valuables, 2 keys, 4 jackets, 8 safes, 16 caches (tarkov.dev data)\nmask=0\n; 1 = show the name of the loot / POI / pin under the mouse (Loot menu > Hover labels)\nhover_labels=1\n"
+                L"[numpad]\n; mini HUD hotkeys, only while the HUD is shown (they are taken from the game then). on=0 turns them off; a key = 0 disables it.\n; virtual-key codes: 0x6B Num+, 0x6D Num-, 0x60..0x69 Num0..Num9 (NumLock on)\non=1\nzoom_in=0x6B\nzoom_out=0x6D\npan_up=0x68\npan_down=0x62\npan_left=0x64\npan_right=0x66\ninfo=0x65\nrecenter=0x60\n; Num/ (0x6F): In-game map - the large map window snaps (topmost, activated) onto the monitor Tarkov is on; Num/ again or Esc puts it back\ningame=0x6F\n; Ctrl+Num/: cycle mini HUD -> full-screen map -> windowed map -> mini HUD (ctrl+ / shift+ / alt+ prefixes allowed)\ncycle=ctrl+0x6F\n; Num* (0x6A): mini HUD on / off (works whenever numpad controls are on)\nmini=0x6A\n; Num9 (0x69) / Num3 (0x63): floor up / down on maps with floors (Num7 / Num1 are not used)\nfloor_up=0x69\nfloor_down=0x63\n; 1 = Num+ / Num- / Num8 / 2 / 4 / 6 zoom + pan on every map view (main window too), 0 = only mini HUD / Num-opened views (<= 0.4.3)\npan_keys_always=1\n; Num5 steps: valuables -> keys -> caches -> off (loot layer names, in order; legacy = 0.4.3 nearest-5 cycle)\ninfo_cycle=valuables,keys,caches\n; 1 = Num5 (nearby valuables) and Num9 / Num3 (floors) work whenever the map or the mini HUD is on screen (0 = only mini HUD / Num-opened views, like <= 0.4.2)\nmap_keys_always=1\n"
+                L"[ingame]\n; In-game map (Num/): opacity 0.2..1 (ignored in OBS mode), size_pct = percent of the game monitor height\nopacity=0.90\nsize_pct=70\n"
+                L"[floors]\n; darkness of the ground map under an upper / lower floor plan, 0..255\ndim=150\n; 1 = only show loot + locked doors on the selected floor (button under the floor list / Loot menu). Default 0 = show all (other floors faded)\nloot_by_floor=0\n"
+                L"[poi]\n; bitmask: 1 T1 labels, 2 T2, 4 T3, 8 exits+transits, 16 BTR stops, 64 locked doors (buttons)\n; spawns (Spawns menu): 1 PMC, 2 Player Scav, 4 AI Scav, 8 Sniper, 16 Boss, 32 Other AI\nmask=3\nspawns=1\n");
+    fclose(f);
+}
+static bool SavePng(Bitmap& b, const std::wstring& path) {
+    UINT n = 0, sz = 0; GetImageEncodersSize(&n, &sz); std::vector<BYTE> buf(sz); ImageCodecInfo* ci = (ImageCodecInfo*)buf.data(); GetImageEncoders(n, sz, ci);
+    for (UINT i = 0; i < n; i++) if (wcscmp(ci[i].MimeType, L"image/png") == 0) return b.Save(path.c_str(), &ci[i].Clsid, nullptr) == Ok; return false;
+}
+
+// ---- --menu-selftest <outdir> [map]: every popup at several window sizes: all rows inside the window and the panel, every row hit-testable
+// (HitButton = its id, no resize zone / caption there), every row reachable by scrolling. Results: <outdir>\menu_selftest.txt + PNGs at 1100x400.
+static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) {
+    CreateDirectoryW(outdir.c_str(), nullptr); FILE* f = _wfopen((outdir + L"\\menu_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    MapDef* m = FindMap(mapKey); if (!m) m = g_maps.empty() ? nullptr : &g_maps[0]; g_manual = m ? m->key : L"auto"; g_collapsed = false; g_full = false; g_ig = false; g_mini = false;
+    auto CHECK = [&](bool ok, const std::wstring& t) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", t.c_str()); };
+    static const wchar_t* MN[8] = {L"", L"loot", L"poi", L"clear", L"track", L"spawns", L"map", L"layers"};
+    int sizes[][2] = {{1100, 400}, {1100, 300}, {760, 260}, {600, 400}, {1476, 754}, {480, 260}};
+    for (auto& sz : sizes) { g_W = sz[0]; g_H = sz[1]; g_curW = g_W; g_curH = FrameHeight(m);
+        for (int mi = 1; mi <= 7; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; RectF p0; auto all = MenuItems0(g_curW, g_curH, m, p0); std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
+            RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true, nores = true; std::wstring bad;
+            for (int s = 0;; s = std::min(maxS, s + 21)) { g_menuScroll = s; auto it = MenuItems(g_curW, g_curH, m, p);
+                if (p.X < 0 || p.Y < 0 || p.GetRight() > g_curW || p.GetBottom() > g_curH) { inside = false; bad = L"panel outside"; }
+                for (auto& b : it) { seen.insert(b.id); if (b.r.X < p.X - 0.5f || b.r.Y < p.Y - 0.5f || b.r.GetRight() > p.GetRight() + 0.5f || b.r.GetBottom() > p.GetBottom() + 0.5f || b.r.Y < 0 || b.r.GetBottom() > g_curH) { inside = false; bad = L"row '" + b.label + L"'"; }
+                    int cx = (int)(b.r.X + b.r.Width / 2), cy = (int)(b.r.Y + b.r.Height / 2); if (HitButton(cx, cy) != b.id) { hits = false; bad = L"hit '" + b.label + L"'"; } if (ResizeZone(cx, cy)) { nores = false; bad = L"resize at '" + b.label + L"'"; } }
+                if (ResizeZone((int)(p.X + p.Width / 2), (int)p.Y + 2)) { nores = false; bad = L"resize at panel top"; }
+                if (s >= maxS) break; }
+            bool reach = true; for (int id : want) if (!seen.count(id)) reach = false;
+            wchar_t t[300]; swprintf(t, 300, L"%dx%d (frame %dx%d) %-6ls rows %d, panel %.0fx%.0f at %.0f,%.0f, scroll 0..%d: inside=%d hit=%d noResize=%d allReachable=%d %ls", sz[0], sz[1], g_curW, g_curH, MN[mi], (int)want.size(), p.Width, p.Height, p.X, p.Y, maxS, (int)inside, (int)hits, (int)nores, (int)reach, bad.c_str());
+            CHECK(inside && hits && nores && reach, t);
+            if (sz[0] == 1100 && sz[1] == 400 && m) for (int s : {0, maxS}) { if (s && !maxS) continue; g_menuScroll = s; Bitmap b(g_curW, g_curH, PixelFormat32bppPARGB); Render(b, g_curW, g_curH, m, {}); SavePng(b, outdir + L"\\menu_" + MN[mi] + (s ? L"_scrolled" : L"") + L".png"); } } }
+    g_menu = 0; if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 2 : 0; }
+
+int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); g_dir = exe; g_dir = g_dir.substr(0, g_dir.find_last_of(L'\\'));
+    g_ini = g_dir + L"\\MiniMapQuest.ini"; g_log = g_dir + L"\\MiniMapQuest.log";
+    typedef BOOL(WINAPI * SDAC)(HANDLE); if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) f((HANDLE)-4);
+    GdiplusStartupInput gsi; ULONG_PTR gtok; GdiplusStartup(&gtok, &gsi, nullptr);
+    int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    WriteDefaultIni(); LoadMaps();
+    g_W = (int)IniD(L"overlay", L"width", 760); g_maxH = (int)IniD(L"overlay", L"max_height", 900); g_H = (int)IniD(L"overlay", L"height", 0); g_X = (int)IniD(L"overlay", L"x", -1); g_Y = (int)IniD(L"overlay", L"y", -1);
+    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_shots = IniD(L"pins", L"shots", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 0) != 0; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 0) != 0;
+    g_mini = IniD(L"mini", L"on", 0) != 0; g_mX = (int)IniD(L"mini", L"x", -1); g_mY = (int)IniD(L"mini", L"y", -1); g_mW = std::clamp((int)IniD(L"mini", L"w", 260), 120, 1200); g_mH = std::clamp((int)IniD(L"mini", L"h", 260), 120, 1200);
+    { std::wstring sh = Lower(IniGet(g_ini, L"mini", L"shape", L"circle")); for (int i = 0; i < 4; i++) if (sh == MSHAPE[i]) g_mShape = i; }
+    g_mZoom = ZOOMS[ZoomIndex((int)IniD(L"mini", L"zoom", 4))]; g_mOpacity = std::clamp(IniD(L"mini", L"opacity", 0.9), 0.3, 1.0);
+    g_zoom = ZOOMS[ZoomIndex((int)IniD(L"overlay", L"zoom", 1))]; g_poi = ((int)IniD(L"poi", L"mask", 3) & 127) | ((((int)IniD(L"poi", L"spawns", 1)) & ((1 << SP_COUNT) - 1)) << SP_SHIFT);
+    g_collapsed = false;   // no collapsed / hidden start any more
+    g_layers = (int)IniD(L"layers", L"mask", 0) & L_ALLMASK; g_hoverOn = IniD(L"layers", L"hover_labels", 1) != 0; g_trackOn = IniD(L"track", L"on", 0) != 0; g_clearTrack = IniD(L"pins", L"clear_track", 0) != 0; g_manual = Lower(IniGet(g_ini, L"tarkov", L"map", L"auto")); if (!FindMap(g_manual)) g_manual = L"auto";
+    LoadLayerStyles(); LoadSubToggles(); LoadInfoCycle(); ShareLoadCfg(); QLinesSource();   // v0.6.0: adds [share] / [quests] lines_source keys if missing
+    if (IniGet(g_ini, L"mini", L"sync_zoom", L"").empty()) IniSet(L"mini", L"sync_zoom", L"0"); g_syncZoom = IniD(L"mini", L"sync_zoom", 0) != 0;   // v0.5.8
+    { std::wstring tm = Lower(IniGet(g_ini, L"mini", L"tip", L"")); if (tm.empty()) { tm = L"bar"; IniSet(L"mini", L"tip", tm); } g_mTipMode = tm == L"corner" ? 1 : tm == L"follow" ? 2 : 0; }   // v0.5.7
+    g_shotDir = Expand(IniGet(g_ini, L"tarkov", L"screenshots", L"%USERPROFILE%\\Documents\\Escape from Tarkov\\Screenshots"));
+
+    if (argc >= 5 && wcscmp(argv[1], L"--overview-full") == 0) return RenderOverviewFull(argv[2], argv[3], argv[4], argc >= 6 ? std::wstring(argv[5]) : std::wstring());   // background renderer for backups
+    if (argc >= 3 && wcscmp(argv[1], L"--clearshots-selftest") == 0) { int r = ClearShotsSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.5
+    if (argc >= 3 && wcscmp(argv[1], L"--win-selftest") == 0) { int r = WinSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.6
+    if (argc >= 3 && wcscmp(argv[1], L"--recap-selftest") == 0) { int r = RecapSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }
+    if (argc >= 2 && wcscmp(argv[1], L"--clear-screenshots") == 0) { int n = RecycleScreenshots(argc >= 3 ? std::wstring(argv[2]) : g_shotDir); GdiplusShutdown(gtok); return n < 0 ? 1 : 0; }
+    if (argc >= 9 && wcscmp(argv[1], L"--render-mini") == 0) {
+        MapDef* m = FindMap(argv[2]); if (!m) { Log(L"--render-mini: unknown map '%ls'", argv[2]); GdiplusShutdown(gtok); return 2; }   // v0.5.9
+        std::wstring sh = argv[4]; for (int i = 0; i < 4; i++) if (sh == MSHAPE[i]) g_mShape = i;
+        g_mW = g_mH = _wtoi(argv[5]); if (g_mShape == 2) g_mW = g_mW * 3 / 2; g_mZoom = _wtoi(argv[6]); g_layers = _wtoi(argv[7]); g_poi = _wtoi(argv[8]); g_manual = argv[2];
+        std::vector<Pin> pins; int hvx = -1, hvy = -1, pan = 0, info = 0; for (int i = 9; i < argc; i++) { Pin p{0, 0, 0, 0, -1, L"t"}; if (swscanf(argv[i], L"pin=%lf,%lf,%lf,%lf", &p.x, &p.z, &p.fx, &p.fz) >= 2) pins.push_back(p);
+            else if (wcsncmp(argv[i], L"trk=", 4) == 0) { TPt t{0, 0, 0, 0, -1, 1, L"t"}; swscanf(argv[i] + 4, L"%lf,%lf,%d", &t.x, &t.z, &t.seg); g_trk.push_back(t); g_trackOn = true; g_pinsMap = argv[2]; }
+            else if (wcsncmp(argv[i], L"info=", 5) == 0) info = _wtoi(argv[i] + 5);
+            else if (wcsncmp(argv[i], L"floor=", 6) == 0) { if (m) { int fi = -1; for (int k = 0; k < (int)m->floors.size(); k++) if (m->floors[k].id == argv[i] + 6) fi = k; SetFloor(m, fi, L"--render-mini"); } }
+            else if (wcsncmp(argv[i], L"pin3=", 5) == 0) { Pin p3{0, 0, 0, 0, -1, L"t"}; if (swscanf(argv[i] + 5, L"%lf,%lf,%lf", &p3.x, &p3.y, &p3.z) == 3) pins.push_back(p3); }
+            else if (wcscmp(argv[i], L"zoomtxt") == 0) g_mZoomUntil = GetTickCount64() + 60000;
+            else if (wcsncmp(argv[i], L"mpan=", 5) == 0) { int sd = 0, n = 1; swscanf(argv[i] + 5, L"%d,%d", &sd, &n); pan = -sd * 100 - n; }
+            else if (wcsncmp(argv[i], L"ext=", 4) == 0) { g_extLoaded = true; if (m) g_extSel[m->key] = argv[i] + 4; }   // v0.5.8 test hook
+            else if (wcscmp(argv[i], L"extonly") == 0) { g_extLoaded = true; g_extOnly = true; }
+            else if (wcsncmp(argv[i], L"tip=", 4) == 0) g_mTipMode = wcscmp(argv[i] + 4, L"corner") == 0 ? 1 : wcscmp(argv[i] + 4, L"follow") == 0 ? 2 : 0;   // v0.5.7 test hook
+            else swscanf(argv[i], L"hover=%d,%d", &hvx, &hvy); }
+        bool ok = false; if (info > 0) { g_pins = pins; g_pinsMap = argv[2]; Bitmap b0(g_mW, g_mH, PixelFormat32bppPARGB); RenderMini(b0, g_mW, g_mH, m, pins); g_mInfoOn = true; g_mInfoIdx = 0; if (!g_infoLegacy) g_mInfoCat = std::clamp(info - 1, 0, std::max(0, (int)g_infoCycle.size() - 1)); MiniInfoUpdate(); if (g_infoLegacy) g_mInfoIdx = std::min(info - 1, std::max(0, (int)g_mInfoC.size() - 1)); }
+        { Bitmap b(g_mW, MiniTotalH(), PixelFormat32bppPARGB); g_lastTileL = 0; RenderMini(b, g_mW, g_mH, m, pins);
+            if (m && !pins.empty()) { double u, v; ToImg(*m, pins.back().x, pins.back().z, u, v); wprintf(L"mini zoom=%d sc=%.4f pinscreen=%.1f,%.1f tile=%d\n", g_mZoom, g_mvSc, (u - g_mvU0) * g_mvSc, (v - g_mvV0) * g_mvSc, g_lastTileL); fflush(stdout); } if (pan == 0 && info > 0) { RenderMini(b, g_mW, g_mH, m, pins); }
+            if (pan < 0) { int sd = (-pan) / 100, n = (-pan) % 100; for (int k = 0; k < n; k++) MiniNudge(sd, 0.15); RenderMini(b, g_mW, g_mH, m, pins); if (pan == 0 && info > 0) { RenderMini(b, g_mW, g_mH, m, pins); } }
+            if (hvx >= 0) { std::wstring t; double wx, wz; g_mTip.on = HoverFind(m, pins, g_mvU0, g_mvV0, g_mvSc, 0, 0, g_mZoom, (float)hvx, (float)hvy, t, wx, wz); g_mTip.text = t; g_mTip.wx = wx; g_mTip.wz = wz;
+                wprintf(L"hover %d,%d: %ls\n", hvx, hvy, g_mTip.on ? t.c_str() : L"(nothing)"); RenderMini(b, g_mW, g_mH, m, pins); if (pan == 0 && info > 0) { RenderMini(b, g_mW, g_mH, m, pins); } }
+            ok = SavePng(b, argv[3]); }
+        GdiplusShutdown(gtok); return ok ? 0 : 1; }
+    // --render <map> <out.png> <layermask> <width> [zoom] [screenshot names...]   offline check of the exact drawing/conversion code
+    if (argc >= 6 && wcscmp(argv[1], L"--render") == 0) {
+        MapDef* m = FindMap(argv[2]); if (!m) { Log(L"--render: unknown map '%ls'", argv[2]); GdiplusShutdown(gtok); return 2; }   // v0.5.9: was a crash
+        std::wstring out = argv[3]; g_layers = _wtoi(argv[4]); g_W = _wtoi(argv[5]); g_collapsed = false; g_zoom = 1; int first = 6;
+        if (argc > 6 && _wtoi(argv[6]) >= 1 && _wtoi(argv[6]) <= 99 && wcslen(argv[6]) <= 2) { g_zoom = ZOOMS[ZoomIndex(_wtoi(argv[6]))]; first = 7; }
+        double atx = 1e9, atz = 1e9; g_poi = 3;
+        std::vector<TPt> trk; std::wstring floorArg;
+        while (first < argc && (wcsncmp(argv[first], L"poi=", 4) == 0 || wcsncmp(argv[first], L"at=", 3) == 0 || wcsncmp(argv[first], L"trk=", 4) == 0 || wcsncmp(argv[first], L"floor=", 6) == 0)) {
+            if (argv[first][0] == L'f') { floorArg = argv[first] + 6; first++; continue; }
+            if (argv[first][0] == L't') { TPt t{0, 0, 0, 0, -1, 1, L"t"}; swscanf(argv[first] + 4, L"%lf,%lf,%d", &t.x, &t.z, &t.seg); trk.push_back(t); first++; continue; }
+            if (argv[first][0] == L'p') g_poi = _wtoi(argv[first] + 4); else swscanf(argv[first] + 3, L"%lf,%lf", &atx, &atz); first++; }
+        std::wstring cardSpec;
+        int hvx = -1, hvy = -1; std::wstring hvSpec;
+        while (first < argc && (wcsncmp(argv[first], L"menu=", 5) == 0 || wcsncmp(argv[first], L"card=", 5) == 0 || wcsncmp(argv[first], L"hover=", 6) == 0 || wcsncmp(argv[first], L"ext=", 4) == 0 || wcscmp(argv[first], L"extonly") == 0 || wcscmp(argv[first], L"help") == 0 || wcscmp(argv[first], L"friends") == 0)) {
+            if (wcscmp(argv[first], L"help") == 0) { g_helpOn = true; LoadHotkeys(); first++; continue; }
+            if (wcscmp(argv[first], L"friends") == 0) { MpRenderDemo(m); first++; continue; }   // v0.6.1
+            if (wcsncmp(argv[first], L"ext=", 4) == 0) { g_extLoaded = true; if (m) g_extSel[m->key] = argv[first] + 4; first++; continue; }   // v0.5.8 test hooks
+            if (wcscmp(argv[first], L"extonly") == 0) { g_extLoaded = true; g_extOnly = true; first++; continue; }
+            if (argv[first][0] == L'h') { if (argv[first][6] == L'@') { hvSpec = argv[first] + 7; hvx = 0; } else swscanf(argv[first] + 6, L"%d,%d", &hvx, &hvy); first++; continue; }
+            if (argv[first][0] == L'm') g_menu = wcscmp(argv[first] + 5, L"loot") == 0 ? 1 : wcscmp(argv[first] + 5, L"clear") == 0 ? 3 : wcscmp(argv[first] + 5, L"spawns") == 0 ? 5 : wcscmp(argv[first] + 5, L"map") == 0 ? 6 : wcscmp(argv[first] + 5, L"layers") == 0 ? 7 : wcscmp(argv[first] + 5, L"extract") == 0 ? 8 : 2; else cardSpec = argv[first] + 5; first++; }
+        FILE* f = _wfopen((out + L".txt").c_str(), L"w, ccs=UTF-8"); std::vector<Pin> pins;
+        if (m) for (int i = first; i < argc; i++) { double x, y, z, q[4]; std::wstring n = argv[i]; size_t s = n.find_last_of(L"\\/"); if (s != std::wstring::npos) n = n.substr(s + 1);
+            if (!ParseShot(n, x, y, z, q)) { if (f) fwprintf(f, L"unparsed: %ls\n", n.c_str()); continue; }
+            Pin p{x, y, z, 0, 0, L"test"}; Forward(q, p.fx, p.fz); pins.push_back(p); double u, v; ToImg(*m, x, z, u, v);
+            if (f) fwprintf(f, L"%ls -> x=%.2f z=%.2f facing=(%.4f,%.4f) img=(%.1f,%.1f) inBounds=%d\n", n.c_str(), x, z, p.fx, p.fz, u, v, (int)InBounds(*m, x, z)); }
+        g_manual = argv[2]; g_pins = pins; g_pinsMap = argv[2]; g_trk = trk; CenterOnLatest(m); if (m && atx < 1e8) ToImg(*m, atx, atz, g_cu, g_cv);
+        if (m && !floorArg.empty()) { int fi = -1; if (floorArg == L"auto") { if (!pins.empty()) fi = FloorAt(*m, pins.back().x, pins.back().y, pins.back().z); } else for (int i = 0; i < (int)m->floors.size(); i++) if (m->floors[i].id == floorArg) fi = i;
+            SetFloor(m, fi, L"--render"); if (f) fwprintf(f, L"floor %ls -> %ls (%d floors on this map)\n", floorArg.c_str(), FloorName(m, fi).c_str(), (int)m->floors.size()); }
+        if (m && !cardSpec.empty()) { size_t c = cardSpec.find(L':'); std::wstring ln = cardSpec.substr(0, c), sub = c == std::wstring::npos ? L"" : cardSpec.substr(c + 1);
+            for (auto& p : m->pts) if (ln == LNAME[p.layer] && p.card.find(sub) != std::wstring::npos) { g_card.on = true; g_card.layer = p.layer; g_card.x = p.x; g_card.z = p.z; g_card.text = p.card; if (atx > 1e8) ToImg(*m, p.x, p.z, g_cu, g_cv); break; }
+            if (f) fwprintf(f, L"card %ls: %ls\n", cardSpec.c_str(), g_card.on ? L"found" : L"NOT FOUND"); }
+        int H = FrameHeight(m); bool ok = false;
+        { Bitmap b(g_W, H, PixelFormat32bppPARGB); g_curW = g_W; g_curH = H; g_lastTileL = 0; Render(b, g_W, H, m, pins);
+          if (f && m && !pins.empty()) { double u, v; ToImg(*m, pins.back().x, pins.back().z, u, v); fwprintf(f, L"view zoom=%d max=%d pin=%d sc=%.4f pinscreen=%.1f,%.1f tile=%d size=%dx%d\n", g_zoom, m->maxZoom, m->pinZoom, g_vSc, g_vMx + (u - g_vU0) * g_vSc, g_vMy + (v - g_vV0) * g_vSc, g_lastTileL, g_W, H); }
+          if (hvx >= 0 && m && !hvSpec.empty()) {   // hover=@layer:text  /  @poi:text  /  @pin  -> cursor 3 px off that marker
+              size_t c = hvSpec.find(L':'); std::wstring ln = hvSpec.substr(0, c), sub = c == std::wstring::npos ? L"" : hvSpec.substr(c + 1); double gx = 1e9, gz = 0;
+              if (ln == L"pin" && !pins.empty()) { gx = pins.back().x; gz = pins.back().z; }
+              else if (ln == L"poi") { for (auto& p : m->pois) if (p.text.find(sub) != std::wstring::npos) { gx = p.x; gz = p.z; break; } }
+              else for (auto& p : m->pts) if (ln == LNAME[p.layer] && (p.text.find(sub) != std::wstring::npos || p.card.find(sub) != std::wstring::npos)) { gx = p.x; gz = p.z; break; }
+              if (gx < 1e8) { double u, v; ToImg(*m, gx, gz, u, v); hvx = (int)(g_vMx + (u - g_vU0) * g_vSc) + 3; hvy = (int)(g_vMy + (v - g_vV0) * g_vSc) + 2; } else hvx = 5, hvy = 5; }
+          if (hvx >= 0) { std::wstring t; double wx, wz; g_tip.on = HoverFind(m, pins, g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, g_zoom, (float)hvx, (float)hvy, t, wx, wz); g_tip.text = t; g_tip.wx = wx; g_tip.wz = wz;
+              if (f) fwprintf(f, L"hover %d,%d: %ls\n", hvx, hvy, g_tip.on ? t.c_str() : L"(nothing)"); Render(b, g_W, H, m, pins); }
+          ok = SavePng(b, out); }
+        if (f) { fwprintf(f, L"saved=%d size=%dx%d layers=%d zoom=%d floor=%ls floortile=%d\n", (int)ok, g_W, H, g_layers, g_zoom, FloorName(m, CurFloor(m)).c_str(), g_lastFloorL); fclose(f); }
+        for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; }
+        GdiplusShutdown(gtok); return ok ? 0 : 1;
+    }
+    // Mini Map Quest extras: --quest-selftest <outdir> (quest manager GUI self test, no map window), --quests-only (quest manager without the map)
+    if (argc >= 5 && wcscmp(argv[1], L"--team-e2e") == 0) { int r = TeamE2E(argv[2], argv[3], argv[4]); GdiplusShutdown(gtok); return r; }   // v0.6.4
+    if (argc >= 3 && wcscmp(argv[1], L"--team-selftest") == 0) { int r = TeamSelfTest(argv[2], argc >= 4 && wcscmp(argv[3], L"online") == 0); GdiplusShutdown(gtok); return r; }   // v0.6.3
+    if (argc >= 3 && wcscmp(argv[1], L"--net-selftest") == 0) { int r = NetSelfTest(argv[2], argc >= 4 && wcscmp(argv[3], L"online") == 0); GdiplusShutdown(gtok); return r; }   // v0.6.1
+    if (argc >= 3 && wcscmp(argv[1], L"--stub-selftest") == 0) { int r = StubSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.0
+    if (argc >= 3 && wcscmp(argv[1], L"--track-selftest") == 0) { g_raid = L"selftest"; int r = TrackSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.5.9
+    if (argc >= 3 && wcscmp(argv[1], L"--menu-selftest") == 0) { g_noPinWrites = true; int r = MenuSelfTest(argv[2], argc >= 4 ? argv[3] : L"streets-of-tarkov"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 6 && wcscmp(argv[1], L"--render-quest") == 0) { g_noPinWrites = true; int r = QuestRenderCli(argc, argv); GdiplusShutdown(gtok); return r; }   // --render-quest <pve|pvp|pvp_season> <taskId|name> <out.png> <width> [map=] [zoom=]
+    if (argc >= 2 && wcscmp(argv[1], L"--quest-selftest") == 0) { g_noPinWrites = true; int r = QuestSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 3 && wcscmp(argv[1], L"--floor-selftest") == 0) { g_noPinWrites = true; std::wstring od = argv[2]; CreateDirectoryW(od.c_str(), nullptr); std::wstring dd = od + L"\\data"; CreateDirectoryW(dd.c_str(), nullptr);
+        for (const wchar_t* fn : {L"quests_pve.json", L"quests_pvp.json", L"quests_pvp_season.json", L"quest_locations_pve.json", L"quest_locations_pvp.json", L"quest_locations_pvp_season.json"}) CopyFileW((g_dir + L"\\data\\quests\\" + fn).c_str(), (dd + L"\\" + fn).c_str(), FALSE);
+        g_qDataOverride = dd; int r = FloorSelfTest(od); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // --floor-selftest <outdir>
+    bool argQuests = false, argExit = false, argIngame = false; for (int i = 1; i < argc; i++) { if (wcscmp(argv[i], L"--quests") == 0) argQuests = true; if (wcscmp(argv[i], L"--exit") == 0) argExit = true; if (wcscmp(argv[i], L"--ingame") == 0) argIngame = true; }
+    if (argc >= 2 && wcscmp(argv[1], L"--ingame-probe") == 0) {   // --ingame-probe <out.txt>: monitors, Tarkov window, the In-game map rect for the current map (no window, no input)
+        FILE* f = argc >= 3 ? _wfopen(argv[2], L"w, ccs=UTF-8") : nullptr; auto P = [&](const std::wstring& s) { if (f) fwprintf(f, L"%ls\n", s.c_str()); };
+        for (auto& mm : Monitors()) { wchar_t b[200]; swprintf(b, 200, L"monitor %ls %ldx%ld at %ld,%ld", mm.first.c_str(), mm.second.right - mm.second.left, mm.second.bottom - mm.second.top, mm.second.left, mm.second.top); P(b); }
+        IngameLoadSettings(); RECT r; HWND game = nullptr; GameMonitor(r, g_igMonName, g_igWhy, game); g_igMon = r; P(L"game monitor: " + g_igMonName + L"  (" + g_igWhy + L")");
+        g_logsDir = FindLogsDir(); DetectFromLogs(); MapDef* pm = FindMap(CurMap()); g_ig = true; IngameLayout(); g_ig = false;
+        { wchar_t b[260]; swprintf(b, 260, L"in-game map (%ls): window %dx%d at %d,%d  size_pct %.0f  opacity %.2f", pm ? pm->key.c_str() : L"no map", g_W, FrameHeight(pm), g_X, g_Y, g_igPct * 100, g_igOpacity); P(b); }
+        for (auto& mm : g_maps) { g_manual = mm.key; IngameLayout(); int fh = FrameHeight(&mm); double u0, v0, u1, v1; FitRect(&mm, u0, v0, u1, v1); int foot = 0; Buttons(g_W, 0, &mm, &foot);
+            wchar_t b[260]; swprintf(b, 260, L"  %-18ls %5dx%-5d at %5d,%-5d map area %dx%d aspect %.4f (map %.4f)", mm.key.c_str(), g_W, fh, g_X, g_Y, g_W, fh - HEAD - foot, g_W / (double)std::max(1, fh - HEAD - foot), (u1 - u0) / std::max(1e-6, v1 - v0)); P(b); }
+        LoadHotkeys(); for (int i = 0; i < NHK; i++) P(std::wstring(L"hotkey ") + HKNAME[i] + L" = " + HkStr(i));
+        if (f) fclose(f); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return 0; }
+    HANDLE mtx = CreateMutexW(nullptr, TRUE, L"Local\\MiniMapQuest_SingleInstance");
+    if (GetLastError() == ERROR_ALREADY_EXISTS) { HWND o = FindWindowW(L"MiniMapQuestWnd", nullptr);
+        if (o) { AllowSetForegroundWindow(ASFW_ANY); PostMessageW(o, WM_COMMAND, argExit ? ID_EXIT : argIngame ? ID_INGAME : argQuests ? ID_QUESTS : ID_SHOW, 0); } return 0; }
+    if (argExit) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; }   // --exit with nothing running: nothing to do
+    OssPrivacyFirstRun();   // v0.7.0: first-run privacy notice + choice to switch multiplayer off
+    { bool forceData = argc >= 2 && wcscmp(argv[1], L"--download-data") == 0; if (OssEnsureData(forceData)) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; } }   // v0.7.0: map data is downloaded on first run
+    { WIN32_FILE_ATTRIBUTE_DATA fa; if (GetFileAttributesExW(g_log.c_str(), GetFileExInfoStandard, &fa) && (((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow) > 4ull * 1024 * 1024) {   // v0.5.9: log over 4 MB is moved (not deleted) to the logs folder
+        std::wstring ld = g_dir + L"\\logs"; CreateDirectoryW(ld.c_str(), nullptr); SYSTEMTIME st; GetLocalTime(&st); wchar_t nm[64]; swprintf(nm, 64, L"\\MiniMapQuest_%04d%02d%02d_%02d%02d%02d.log", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        if (MoveFileW(g_log.c_str(), (ld + nm).c_str())) Log(L"log rotated: previous log moved to logs%ls", nm); } }
+    Log(L"---- start Mini Map Quest " MMQ_VER L" (%ls)  screenshots=%ls  shots=%d", exe, g_shotDir.c_str(), (int)g_shots);   // v0.5.6: draft map switch + no mouse hook while Tarkov is closed
+    { HRESULT ch = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); g_comOk = SUCCEEDED(ch) || ch == RPC_E_CHANGED_MODE; Log(L"COM init 0x%08lX", (unsigned long)ch); GfAudioLoad(); }   // v0.5.5
+    WNDCLASSW wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = L"MiniMapQuestWnd"; wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); RegisterClassW(&wc);
+    g_hwnd = CreateWindowExW((g_obs ? 0 : WS_EX_LAYERED) | WS_EX_APPWINDOW, wc.lpszClassName, L"Mini Map Quest", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, 10, 10, nullptr, nullptr, hi, nullptr);
+    { HICON big = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0), sm = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
+      SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)big); SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)sm); }
+    WM_TASKBAR = RegisterWindowMessageW(L"TaskbarCreated"); AddTray(); MpStartup(); RcLoad(); RecapCatchUp();   // v0.6.5: add-on settings; catch-up only when switched on. v0.6.1: rejoins only if [share] enabled=1 (you were in a room)
+    g_logsDir = FindLogsDir(); Log(L"EFT logs: %ls", g_logsDir.empty() ? L"(not found)" : g_logsDir.c_str());
+    DetectFromLogs(); LoadPins(FindMap(CurMap()) ? CurMap() : L""); CenterOnLatest(FindMap(CurMap())); ScanShots(true);
+    SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr); SetTimer(g_hwnd, 21, 12, nullptr);   // v0.5.5 meter poll
+    WinClampMain(L"start", false, false);   // v0.6.6: the saved position may belong to a monitor layout that no longer exists
+    if (IniD(L"overlay", L"fullscreen", 0) != 0 && !g_collapsed && !g_mini) { g_full = false; g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); }
+    { bool wantMini = g_mini; g_mini = false; ShowWin(); if (wantMini) SetMini(true); else UpdateHotkeys(); }
+    HelpFirstRun();   // v0.6.7: public build only   // main window always shown; the mini HUD comes up next to it
+    if (argQuests) QuestOpen(-1);
+    MSG msg; while (GetMessageW(&msg, nullptr, 0, 0)) { if (QuestPreTranslate(&msg)) continue; TranslateMessage(&msg); DispatchMessageW(&msg); }
+    Log(L"exit"); ReleaseMutex(mtx); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return 0;
+}

@@ -1,0 +1,46 @@
+# Privacy policy - Mini Map Quest
+
+Last updated: 2026-12-07 (version 0.7.0)
+
+**Short version:** Mini Map Quest (MMQ) has no accounts, no telemetry, no analytics, no ads, no crash reporting and no update checks.
+It does not transfer any information to other networked systems unless you specifically ask for it: the one-time map-data download you
+approve on the first run, and multiplayer after you create or join a room.
+
+## What stays on your PC
+Everything MMQ stores is in its own folder next to `MiniMapQuest.exe`: settings (`MiniMapQuest.ini`), a log (`MiniMapQuest.log`),
+your pins and routes (`pins\`, `tracks\`), your notes and spots and quest progress (`data\`), downloaded map data (`maps\`).
+Nothing in it is uploaded. Delete the folder to remove everything (see "Uninstall" in the README).
+
+## What MMQ reads on your PC
+- The *Escape from Tarkov* log files (to know which map you are on) and the **file names** of your screenshots (the game writes your
+  in-game position into them). It does not read the images.
+- Whether `EscapeFromTarkov.exe` is running and where its window is (process list + window list; no handle to the game process is opened) and,
+  for optional gunfight tagging, the peak level of that program's audio session through the Windows audio-meter interface. Nothing is recorded,
+  played or changed; `[gunfight_meter] enabled=0` turns it off.
+- It does not read or write game memory, inject code, hook the game or send input to it.
+
+## Network use (the only two cases)
+### 1. Map-data download (first run, only after you click Yes)
+MMQ downloads one zip and its checksum file with an HTTPS GET from the project's GitHub release page (address in `[data] url` of the ini if you
+want to point it elsewhere). GitHub (and its CDN) sees your IP address and the request, as with any download; MMQ sends no identifier
+beyond a user-agent `MiniMapQuest/<version>`. The file is checked against its SHA-256 and unpacked next to the program. GitHub's policy:
+<https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement>.
+
+### 2. Multiplayer (only after you create or join a room)
+Nothing is sent until you join a room, and you can switch multiplayer off completely (first-run notice, or Multiplayer menu >
+*Allow multiplayer (uses the network)*; `[privacy] multiplayer=0` in the ini). While you are in a room MMQ connects over TLS to a free public MQTT broker -
+`broker.emqx.io` (EMQX) or `broker.hivemq.com` (HiveMQ), chosen by the first letter of the room code - with no username or password, and sends:
+
+- a random player id (16 hex characters, created on your PC, no link to your Windows account), the **display name you type**, a colour, the MMQ version,
+- your current map and a raid identifier (a time-stamp-style name),
+- your **position, facing and route points** on that map when you take an in-game screenshot (you can set "Send my position and route" off to only watch),
+- pings (with an optional short label) and team-layer edits (spots, notes, POIs you add to the shared layer).
+
+Your Windows user name, file paths, IP address (by MMQ) and screenshot images are never sent. All message contents are end-to-end encrypted
+(AES-256-GCM) with a key derived from the room code and published on a topic that is a hash of the code, so the broker and outsiders see random bytes
+without the code. What the broker operator can still see: your **IP address**, the connection times and message sizes, and the hashed topic.
+Anyone who has the room code can read and send in that room - share it only with people you trust and make a new room for a new group. Leaving the room stops all sending.
+Third-party policies: EMQX <https://www.emqx.com/en/policy/privacy-policy>, HiveMQ <https://www.hivemq.com/privacy-policy/>.
+
+## Children, retention, contact
+MMQ itself keeps no server-side data. Whatever the brokers retain is governed by their policies. Questions: open an issue on the project page.

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Paste this into SignPath: project "MiniMapQuest" > Artifact configurations > new (slug: initial).
+     The GitHub upload-artifact action wraps the file in a ZIP, hence the zip-file root.
+     product-name / product-version are enforced against the exe's version resource (see src/MiniMapQuest.rc);
+     bump the version here, in MiniMapQuest.rc, MiniMapQuest.manifest and MMQ_VER (src/part1.cpp) together (tools/check_version.py checks). -->
+<artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
+  <zip-file>
+    <pe-file path="MiniMapQuest.exe" product-name="Mini Map Quest" product-version="0.7.0">
+      <authenticode-sign/>
+    </pe-file>
+  </zip-file>
+</artifact-configuration>

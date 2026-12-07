@@ -1,0 +1,204 @@
+// NOTE (open-source build, v0.7.0): the add-on script below is NOT shipped and MMQ never starts PowerShell; the launcher code was removed.
+
+// ================================================================ v0.6.5 / v0.6.6 optional add-on: raid recap + manual "Clear screenshots..."
+// The add-on is a PowerShell script (addons\RaidRecap\RaidRecap.ps1) that MMQ starts hidden, at Idle priority, ONLY when [recap] enabled=1
+// and a raid backup was just made (new raid / Clear pins). It never starts at boot; there is no scheduled task and no watcher.
+// Output goes to [recap] out_root\<raid>\ (default <MMQ folder>\recaps). Nothing under "Protected Videos" or "Protected\Screenshots" is ever written.
+enum { ID_RC_ENABLE = 4100, ID_RC_OUT_VIDEO, ID_RC_OUT_SHOTS, ID_RC_OUT_BOTH, ID_RC_MAP_OFF, ID_RC_MAP_MIN, ID_RC_MAP_CUR, ID_RC_MAP_PRESET, ID_RC_SAVEPRESET, ID_RC_OPEN, ID_RC_NOW, ID_RC_STATUS, ID_RC_CLEARSHOTS = 4120 };
+static std::vector<HANDLE> g_rcProcs; static bool g_rcSkipOnce = false;
+static std::wstring RcLowerNorm(const std::wstring& p) { wchar_t b[2048]; DWORD n = GetFullPathNameW(p.c_str(), 2048, b, nullptr); std::wstring s = n && n < 2048 ? std::wstring(b, n) : p;
+    if (s.compare(0, 4, L"\\\\?\\") == 0) s = s.substr(4); for (auto& c : s) { c = towlower(c); if (c == L'/') c = L'\\'; } while (s.size() > 3 && s.back() == L'\\') s.pop_back(); return s; }
+// true = this path is somewhere we must never write to / delete from
+static bool RcForbidden(const std::wstring& path) { std::wstring s = RcLowerNorm(path) + L"\\";
+    if (s.rfind(L"d:\\protected\\", 0) == 0) return true; return s.find(L"\\protected videos\\") != std::wstring::npos || s.find(L"\\protected\\screenshots\\") != std::wstring::npos; }
+// the real folder behind junctions / symlinks
+static std::wstring RcFinalPath(const std::wstring& dir) {
+    HANDLE h = CreateFileW(dir.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); if (h == INVALID_HANDLE_VALUE) return L"";
+    wchar_t b[2048]; DWORD n = GetFinalPathNameByHandleW(h, b, 2048, VOLUME_NAME_DOS); CloseHandle(h); if (!n || n >= 2048) return L""; return RcLowerNorm(b); }
+// folder checks for the manual clear: false + reason when it must not be touched
+static bool ClearShotsFolderOk(const std::wstring& dir, std::wstring* why) {
+    auto no = [&](const wchar_t* w) { if (why) *why = w; return false; };
+    if (dir.empty()) return no(L"no screenshot folder is configured ([tarkov] screenshots in MiniMapQuest.ini)");
+    std::wstring s = RcLowerNorm(dir); if (s.size() < 4 || s[1] != L':' || s[2] != L'\\') return no(L"the screenshot folder is not a full drive path");
+    size_t depth = 0; for (wchar_t c : s) if (c == L'\\') depth++; if (depth < 2) return no(L"the screenshot folder is a drive root - refused");
+    if (RcForbidden(s)) return no(L"the folder is under D:\\Protected (a protected folder) - refused");
+    DWORD a = GetFileAttributesW(dir.c_str()); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return no(L"the screenshot folder does not exist");
+    std::wstring fin = RcFinalPath(dir); if (fin.empty()) return no(L"cannot resolve the screenshot folder");
+    if (RcForbidden(fin)) return no(L"the folder is a link to somewhere under D:\\Protected - refused");
+    return true; }
+struct ShotFile { std::wstring path; ULONGLONG size = 0; };
+// only direct children of the folder: .png / .jpg / .jpeg, no sub-folders, no links
+static std::vector<ShotFile> ClearShotsList(const std::wstring& dir) {
+    std::vector<ShotFile> v; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return v;
+    do { if (fd.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) continue; std::wstring ln = Lower(fd.cFileName); size_t d = ln.find_last_of(L'.'); if (d == std::wstring::npos) continue;
+        std::wstring ext = ln.substr(d); if (ext != L".png" && ext != L".jpg" && ext != L".jpeg") continue;
+        ShotFile f; f.path = dir + L"\\" + fd.cFileName; f.size = ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; v.push_back(f); } while (FindNextFileW(h, &fd));
+    FindClose(h); return v; }
+static bool ClearShotsDelete(const std::vector<ShotFile>& v, bool recycle, int& deleted) {
+    deleted = 0; if (v.empty()) return true; std::wstring list; for (auto& f : v) { list += f.path; list.push_back(L'\0'); } list.push_back(L'\0');
+    SHFILEOPSTRUCTW op = {}; op.wFunc = FO_DELETE; op.pFrom = list.c_str(); op.fFlags = (recycle ? FOF_ALLOWUNDO : 0) | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR;
+    int r = SHFileOperationW(&op); for (auto& f : v) if (GetFileAttributesW(f.path.c_str()) == INVALID_FILE_ATTRIBUTES) deleted++;
+    Log(L"clear screenshots: %d of %d image(s) removed (%ls), result 0x%x%ls", deleted, (int)v.size(), recycle ? L"Recycle Bin" : L"permanently", r, op.fAnyOperationsAborted ? L" (aborted)" : L""); return r == 0; }
+
+// ---- settings
+struct RcCfg { bool enabled = false; std::wstring output = L"video", summary = L"minimal", outRoot, ffmpeg; };
+static RcCfg g_rc;
+static std::wstring RcAddonDir() { return g_dir + L"\\addons\\RaidRecap"; }
+static std::wstring RcScript() { return RcAddonDir() + L"\\RaidRecap.ps1"; }
+static bool RcInstalled() { return GetFileAttributesW(RcScript().c_str()) != INVALID_FILE_ATTRIBUTES; }
+static std::wstring RcDefaultOut() { return g_dir + L"\\recaps"; }
+static void RcLoad() {
+    auto def = [&](const wchar_t* k, const wchar_t* v) { std::wstring c = IniGet(g_ini, L"recap", k, L"\x01"); if (c == L"\x01") { IniSet(L"recap", k, v); return std::wstring(v); } return c; };   // writes the defaults once so they can be edited
+    g_rc.enabled = def(L"enabled", L"0") == L"1"; g_rc.output = Lower(def(L"output", L"video")); if (g_rc.output != L"shots" && g_rc.output != L"both") g_rc.output = L"video";
+    g_rc.summary = Lower(def(L"summary_map", L"minimal")); if (g_rc.summary != L"off" && g_rc.summary != L"current" && g_rc.summary != L"preset") g_rc.summary = L"minimal";
+    g_rc.outRoot = Expand(def(L"out_root", L"")); g_rc.ffmpeg = Expand(def(L"ffmpeg", L"")); def(L"since", L"0"); def(L"preset", L""); }
+static std::wstring RcOutRoot() { return g_rc.outRoot.empty() ? RcDefaultOut() : g_rc.outRoot; }
+static std::wstring RcFfmpeg() { if (!g_rc.ffmpeg.empty()) return GetFileAttributesW(g_rc.ffmpeg.c_str()) != INVALID_FILE_ATTRIBUTES ? g_rc.ffmpeg : L"";
+    std::wstring a = RcAddonDir() + L"\\ffmpeg.exe"; if (GetFileAttributesW(a.c_str()) != INVALID_FILE_ATTRIBUTES) return a; wchar_t b[MAX_PATH]; return SearchPathW(nullptr, L"ffmpeg.exe", nullptr, MAX_PATH, b, nullptr) ? std::wstring(b) : L""; }
+
+// ---- is a recap render running? (mutex of the script = same name as the original RaidPlayByPlay tool, or a process MMQ started that is still alive)
+static bool RecapBusy() {
+    for (auto it = g_rcProcs.begin(); it != g_rcProcs.end();) { if (WaitForSingleObject(*it, 0) == WAIT_TIMEOUT) return true; CloseHandle(*it); it = g_rcProcs.erase(it); }
+    HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\RaidPlayByPlay_Render"); if (m) { CloseHandle(m); return true; } return false; }
+
+// ---- summary map filters: "<mode>,<loot layers>,<poi mask>,<layer-style on mask>" given to the background renderer
+static int RcMinimalLy() { return (1 << LY_TRACK) | (1 << LY_POI) | (1 << LY_EXTRACTS); }
+static int RcCurrentLy() { int m = 0; for (int i = 0; i < LY_COUNT; i++) if (g_ly[i].on) m |= 1 << i; return m | (1 << LY_TRACK); }
+static std::wstring RcFilterSpec(const std::wstring& mode) {
+    wchar_t b[96]; if (mode == L"minimal") { swprintf(b, 96, L"flt=minimal,0,%d,%d", 1 | 2 | 8, RcMinimalLy()); return b; }
+    if (mode == L"preset") { std::wstring p = IniGet(g_ini, L"recap", L"preset", L""); int a = 0, c = 0, d = 0; if (swscanf(p.c_str(), L"%d,%d,%d", &a, &c, &d) == 3) { swprintf(b, 96, L"flt=preset,%d,%d,%d", a, c, d | (1 << LY_TRACK)); return b; } }
+    swprintf(b, 96, L"flt=current,%d,%d,%d", g_layers, g_poi, RcCurrentLy()); return b; }
+// child renderer side: apply the spec to the globals (called by RenderOverviewFull after its own defaults)
+static void RecapApplyFilter(const std::wstring& flt) {
+    if (flt.rfind(L"flt=", 0) != 0) return; std::wstring s = flt.substr(4); size_t c = s.find(L','); if (c == std::wstring::npos) return; int a = 0, p = 0, l = 0;
+    if (swscanf(s.c_str() + c + 1, L"%d,%d,%d", &a, &p, &l) != 3) return; g_layers = a & L_ALLMASK; g_poi = p; for (int i = 0; i < LY_COUNT; i++) g_ly[i].on = (l >> i) & 1; g_ly[LY_TRACK].on = true; g_trackOn = true; }
+
+// ---- start the add-on for one raid backup folder
+static bool RcLaunch(const std::wstring& dir, bool expectSummary, std::wstring* why = nullptr) {
+    auto no = [&](const std::wstring& w) { if (why) *why = w; Log(L"recap: not started for %ls - %ls", dir.c_str(), w.c_str()); return false; };
+    if (!RcInstalled()) return no(L"add-on files missing (" + RcScript() + L")");
+    std::wstring out = RcOutRoot(); if (RcForbidden(out)) return no(L"out_root is under Protected Videos / Protected\\Screenshots - refused");
+    if (g_rc.output != L"shots" && RcFfmpeg().empty()) { if (g_rc.output == L"video") return no(L"ffmpeg.exe not found (set [recap] ffmpeg= or switch the output to screenshots)"); }
+    if (!DirExists(out)) { if (out.compare(0, g_dir.size(), g_dir) == 0) QMkDirs(out); else return no(L"out_root " + out + L" is not available"); }
+    return no(L"the Raid recap add-on is not part of the open-source build"); }   // v0.7.0: no PowerShell is started by this build
+static bool RcStartSummary(const std::wstring& dir, const std::wstring& k, const std::wstring& caption) {
+    wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring cl = L"\"" + std::wstring(exe) + L"\" --overview-full " + k + L" \"" + dir + L"\" \"" + caption + L"\" " + RcFilterSpec(g_rc.summary);
+    STARTUPINFOW si = {sizeof si}; PROCESS_INFORMATION pi = {}; std::vector<wchar_t> buf(cl.begin(), cl.end()); buf.push_back(0);
+    if (!CreateProcessW(exe, buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS, nullptr, g_dir.c_str(), &si, &pi)) { Log(L"recap: summary map renderer not started (error %lu)", GetLastError()); return false; }
+    CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return true; }
+// BackupPins hook: only for a finished raid (new raid auto-clear, Clear pins), only when the add-on is switched on
+static void RecapOnBackup(const std::wstring& dir, const std::wstring& k, const std::wstring& caption, const wchar_t* reason) {
+    if (!g_rc.enabled || g_rcSkipOnce) return; std::wstring r = reason ? reason : L""; if (r.rfind(L"new raid", 0) != 0 && r != L"Clear pins") return;
+    bool sum = g_rc.summary != L"off"; if (sum) RcStartSummary(dir, k, caption + L"   (raid summary)"); RcLaunch(dir, sum); }
+// MMQ start: raid folders made since the add-on was switched on (e.g. MMQ was closed when the raid ended), newest 5, only where no output folder exists yet
+static void RecapCatchUp() {
+    if (!g_rc.enabled || !RcInstalled()) return; ULONGLONG since = (ULONGLONG)_wtoi64(IniGet(g_ini, L"recap", L"since", L"0").c_str()); if (!since) return;
+    std::vector<std::pair<ULONGLONG, std::wstring>> v; WIN32_FIND_DATAW fd; std::wstring root = g_dir + L"\\pin_backups"; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
+    do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue; ULONGLONG t = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime;
+        if (t > since && !DirExists(RcOutRoot() + L"\\" + fd.cFileName)) v.push_back({t, fd.cFileName}); } while (FindNextFileW(h, &fd)); FindClose(h);
+    std::sort(v.begin(), v.end()); if (v.size() > 5) v.erase(v.begin(), v.end() - 5);
+    for (auto& e : v) RcLaunch(root + L"\\" + e.second, GetFileAttributesW((root + L"\\" + e.second + L"\\raid_summary_map.png").c_str()) != INVALID_FILE_ATTRIBUTES); }
+
+// ---- tray: Options (advanced)
+static std::wstring RcStatusText() {
+    std::wstring t = g_rc.enabled ? L"ON" : L"off"; if (!RcInstalled()) return L"Add-on files not found in addons\\RaidRecap - cannot be turned on";
+    std::wstring ff = RcFfmpeg(); t += L"   output " + RcOutRoot(); if (g_rc.output != L"shots") t += ff.empty() ? L"   (ffmpeg.exe not found - needed for the video)" : L"   ffmpeg ok"; if (RecapBusy()) t += L"   (rendering now)"; return t; }
+static void RecapTrayAppend(HMENU m) {
+#ifdef MMQ_OSS
+    (void)m; return;   // v0.7.0: the Raid recap add-on is not part of the open-source build (no menu entry)
+#endif
+    HMENU o = CreatePopupMenu(), r = CreatePopupMenu(); bool inst = RcInstalled();
+    AppendMenuW(r, MF_STRING | MF_GRAYED, ID_RC_STATUS, RcStatusText().c_str()); AppendMenuW(r, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(r, MF_STRING | (g_rc.enabled ? MF_CHECKED : 0) | (inst ? 0 : MF_GRAYED), ID_RC_ENABLE, L"Make a recap after each raid (off by default; only while MMQ runs)");
+    AppendMenuW(r, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(r, MF_STRING | (g_rc.output == L"video" ? MF_CHECKED : 0), ID_RC_OUT_VIDEO, L"Output: recap video (playbyplay.mp4)");
+    AppendMenuW(r, MF_STRING | (g_rc.output == L"shots" ? MF_CHECKED : 0), ID_RC_OUT_SHOTS, L"Output: screenshots folder + zip");
+    AppendMenuW(r, MF_STRING | (g_rc.output == L"both" ? MF_CHECKED : 0), ID_RC_OUT_BOTH, L"Output: both");
+    AppendMenuW(r, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(r, MF_STRING | (g_rc.summary == L"off" ? MF_CHECKED : 0), ID_RC_MAP_OFF, L"Raid summary map: off");
+    AppendMenuW(r, MF_STRING | (g_rc.summary == L"minimal" ? MF_CHECKED : 0), ID_RC_MAP_MIN, L"Raid summary map: minimal (POIs + extracts + route)");
+    AppendMenuW(r, MF_STRING | (g_rc.summary == L"current" ? MF_CHECKED : 0), ID_RC_MAP_CUR, L"Raid summary map: use my current filters at raid end");
+    AppendMenuW(r, MF_STRING | (g_rc.summary == L"preset" ? MF_CHECKED : 0), ID_RC_MAP_PRESET, L"Raid summary map: my saved preset");
+    AppendMenuW(r, MF_STRING, ID_RC_SAVEPRESET, L"Save my current filters as the preset");
+    AppendMenuW(r, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(r, MF_STRING | (inst ? 0 : MF_GRAYED), ID_RC_NOW, L"Make a recap of the latest raid backup now"); AppendMenuW(r, MF_STRING, ID_RC_OPEN, L"Open the recap folder");
+    AppendMenuW(o, MF_POPUP, (UINT_PTR)r, g_rc.enabled ? L"Raid recap add-on (ON)" : L"Raid recap add-on (optional, off)");
+    AppendMenuW(o, MF_STRING, ID_RC_CLEARSHOTS, L"Clear screenshots...");
+    AppendMenuW(m, MF_POPUP, (UINT_PTR)o, L"Options (advanced)"); }
+static std::wstring RcFmtSize(ULONGLONG b) { wchar_t t[40]; if (b >= 1048576) swprintf(t, 40, L"%.1f MB", b / 1048576.0); else swprintf(t, 40, L"%.0f KB", b / 1024.0); return t; }
+static void ClearShotsUi() {
+    std::wstring why; if (!ClearShotsFolderOk(g_shotDir, &why)) { MessageBoxW(g_hwnd, (L"Clear screenshots: nothing was touched.\n\n" + why).c_str(), L"Mini Map Quest - Clear screenshots", MB_OK | MB_ICONINFORMATION); return; }
+    if (RecapBusy()) { MessageBoxW(g_hwnd, L"A raid recap is being made right now. Clear screenshots is paused so the recap keeps its frames.\n\nTry again when it has finished (Options > Raid recap add-on shows the state).", L"Mini Map Quest - Clear screenshots", MB_OK | MB_ICONINFORMATION); return; }
+    std::vector<ShotFile> v = ClearShotsList(g_shotDir); if (v.empty()) { MessageBoxW(g_hwnd, (L"No .png / .jpg images in\n" + g_shotDir + L"\n\nNothing to clear.").c_str(), L"Mini Map Quest - Clear screenshots", MB_OK | MB_ICONINFORMATION); return; }
+    ULONGLONG tot = 0; for (auto& f : v) tot += f.size; bool rec = GetDriveTypeW((g_shotDir.substr(0, 3)).c_str()) == DRIVE_FIXED; bool pend = !g_pins.empty() || !g_trk.empty();
+    std::wstring q = L"Delete " + std::to_wstring(v.size()) + L" screenshot image(s), " + RcFmtSize(tot) + L", from\n" + g_shotDir + L"\n\n" + (rec ? L"They go to the Recycle Bin (you can restore them from there)." : L"This drive has no Recycle Bin: they are deleted PERMANENTLY.");
+    q += L"\nOnly .png / .jpg files directly in that folder are removed. Nothing else is touched.";
+    if (pend) q += L"\n\nYour current pins / route are backed up first (with their screenshots) so a later recap does not lose its frames.";
+    q += L"\n\nDelete them?"; if (MessageBoxW(g_hwnd, q.c_str(), L"Mini Map Quest - Clear screenshots", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) { Notice(L"Clear screenshots: cancelled"); return; }
+    if (RecapBusy()) { Notice(L"Clear screenshots: a recap started meanwhile - nothing deleted"); return; }
+    if (pend) { g_rcSkipOnce = true; BackupPins(g_pinsMap, g_pins, true, g_raid, L"Clear screenshots"); g_rcSkipOnce = false; }
+    v = ClearShotsList(g_shotDir); int n = 0; bool ok = ClearShotsDelete(v, rec, n); Notice(ok ? L"Clear screenshots: " + std::to_wstring(n) + (rec ? L" image(s) sent to the Recycle Bin" : L" image(s) deleted") : L"Clear screenshots: not everything could be removed (see the log)"); Present(); }
+static bool RecapTrayCmd(int id) {
+    if (id == ID_RC_CLEARSHOTS) { ClearShotsUi(); return true; }
+    if (id < ID_RC_ENABLE || id > ID_RC_STATUS) return false;
+    auto S = [&](const wchar_t* k, const wchar_t* v) { IniSet(L"recap", k, v); };
+    if (id == ID_RC_ENABLE) { if (!g_rc.enabled) { if (!RcInstalled()) { Notice(L"Raid recap add-on files are missing (addons\\RaidRecap)"); return true; }
+            g_rc.enabled = true; S(L"enabled", L"1"); FILETIME ft; GetSystemTimeAsFileTime(&ft); S(L"since", std::to_wstring(((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime).c_str());
+            Notice(L"Raid recap ON: after each finished raid a recap is made in " + RcOutRoot() + (g_rc.output != L"shots" && RcFfmpeg().empty() ? L"  (ffmpeg.exe not found - the video needs it)" : L"")); }
+        else { g_rc.enabled = false; S(L"enabled", L"0"); Notice(L"Raid recap OFF (a recap already rendering finishes on its own)"); } return true; }
+    if (id == ID_RC_OUT_VIDEO || id == ID_RC_OUT_SHOTS || id == ID_RC_OUT_BOTH) { g_rc.output = id == ID_RC_OUT_VIDEO ? L"video" : id == ID_RC_OUT_SHOTS ? L"shots" : L"both"; S(L"output", g_rc.output.c_str()); Notice(L"Raid recap output: " + g_rc.output); return true; }
+    if (id >= ID_RC_MAP_OFF && id <= ID_RC_MAP_PRESET) { g_rc.summary = id == ID_RC_MAP_OFF ? L"off" : id == ID_RC_MAP_MIN ? L"minimal" : id == ID_RC_MAP_CUR ? L"current" : L"preset";
+        if (g_rc.summary == L"preset" && IniGet(g_ini, L"recap", L"preset", L"").empty()) { g_rc.summary = L"current"; Notice(L"No preset saved yet - using your current filters (use 'Save my current filters as the preset')"); }
+        else Notice(L"Raid summary map: " + g_rc.summary); S(L"summary_map", g_rc.summary.c_str()); return true; }
+    if (id == ID_RC_SAVEPRESET) { wchar_t b[64]; swprintf(b, 64, L"%d,%d,%d", g_layers, g_poi, RcCurrentLy()); S(L"preset", b); Notice(L"Recap preset saved from your current filters (loot, POI, layers)"); return true; }
+    if (id == ID_RC_OPEN) { std::wstring o = RcOutRoot(); QMkDirs(o); ShellExecuteW(nullptr, L"open", o.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return true; }
+    if (id == ID_RC_NOW) { std::wstring best; ULONGLONG bt = 0; WIN32_FIND_DATAW fd; std::wstring root = g_dir + L"\\pin_backups"; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue; ULONGLONG t = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime; if (t > bt) { bt = t; best = fd.cFileName; } } while (FindNextFileW(h, &fd)); FindClose(h); }
+        std::wstring why; if (best.empty()) Notice(L"No raid backups yet (pin_backups is empty)"); else if (RcLaunch(root + L"\\" + best, GetFileAttributesW((root + L"\\" + best + L"\\raid_summary_map.png").c_str()) != INVALID_FILE_ATTRIBUTES, &why)) Notice(L"Recap started for " + best + L" (runs quietly in the background; waits while Tarkov is running)"); else Notice(L"Recap not started: " + why); return true; }
+    return true; }
+
+// ---- self-tests: --clearshots-selftest <dir> (temp folders only) and --recap-selftest <dir>
+static int ClearShotsSelfTest(const std::wstring& dir) {
+    QMkDirs(dir); FILE* f = _wfopen((dir + L"\\clearshots_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) { fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); fflush(f); } };
+    std::wstring root = dir + L"\\cs_" + std::to_wstring(GetTickCount64()), shots = root + L"\\Screenshots", other = root + L"\\Other", sub = shots + L"\\sub";
+    QMkDirs(shots); QMkDirs(other); QMkDirs(sub);
+    auto W = [&](const std::wstring& p, const char* data) { FILE* g = _wfopen(p.c_str(), L"wb"); if (g) { fwrite(data, 1, strlen(data), g); fclose(g); } };
+    W(shots + L"\\a.png", "1234567890"); W(shots + L"\\b.jpg", "12345"); W(shots + L"\\c.jpeg", "123"); W(shots + L"\\E.PNG", "12"); W(shots + L"\\notes.txt", "keep"); W(shots + L"\\d.bmp", "keep"); W(sub + L"\\f.png", "keep"); W(other + L"\\x.png", "keep");
+    std::vector<ShotFile> v = ClearShotsList(shots); ULONGLONG tot = 0; for (auto& s : v) tot += s.size;
+    C(v.size() == 4 && tot == 20, L"lists only .png/.jpg/.jpeg directly in the folder (4 files, 20 bytes): " + std::to_wstring(v.size()) + L" / " + std::to_wstring(tot));
+    std::wstring why;
+    bool r0 = ClearShotsFolderOk(L"D:\\Protected\\Screenshots", &why); C(!r0 && !why.empty(), L"refuses D:\\Protected\\Screenshots: " + why); C(!ClearShotsFolderOk(L"d:\\protected", &why), L"refuses D:\\Protected itself (any case)");
+    C(!ClearShotsFolderOk(L"D:/Protected/sub/../Screenshots", &why), L"refuses D:\\Protected written with / and ..");
+    C(!ClearShotsFolderOk(L"D:\\Protected\\Protected Videos", &why) && !ClearShotsFolderOk(L"E:\\x\\Protected Videos\\a", &why), L"refuses Protected Videos anywhere");
+    C(!ClearShotsFolderOk(L"C:\\", &why) && !ClearShotsFolderOk(L"", &why) && !ClearShotsFolderOk(L"Screenshots", &why), L"refuses a drive root, an empty and a relative path");
+    C(!ClearShotsFolderOk(root + L"\\does_not_exist", &why), L"refuses a folder that does not exist"); why.clear(); bool okf = ClearShotsFolderOk(shots, &why); C(okf, L"accepts the temp screenshot folder: " + why);
+    std::wstring jn = root + L"\\junc"; std::wstring cmd = L"cmd /c mklink /J \"" + jn + L"\" \"" + other + L"\" >nul"; _wsystem(cmd.c_str());
+    if (GetFileAttributesW(jn.c_str()) != INVALID_FILE_ATTRIBUTES) { std::wstring fp = RcFinalPath(jn); C(fp.size() > 5 && fp.find(L"\\other") != std::wstring::npos, L"a junction resolves to its real folder (so a link into D:\\Protected would be refused): " + fp); } else C(true, L"(junction not creatable here - skipped)");
+    HANDLE mx = CreateMutexW(nullptr, FALSE, L"Local\\RaidPlayByPlay_Render"); C(RecapBusy(), L"detects a running recap render (RaidPlayByPlay_Render mutex)"); if (mx) CloseHandle(mx); C(!RecapBusy(), L"not busy when no render runs");
+    int n = 0; bool ok = ClearShotsDelete(v, false, n);
+    C(ok && n == 4 && GetFileAttributesW((shots + L"\\a.png").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((shots + L"\\E.PNG").c_str()) == INVALID_FILE_ATTRIBUTES, L"the 4 images were deleted (temp folder, no Recycle Bin used in the test)");
+    C(GetFileAttributesW((shots + L"\\notes.txt").c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW((shots + L"\\d.bmp").c_str()) != INVALID_FILE_ATTRIBUTES, L"other file types in the folder are untouched (txt, bmp)");
+    C(GetFileAttributesW((sub + L"\\f.png").c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW((other + L"\\x.png").c_str()) != INVALID_FILE_ATTRIBUTES, L"sub-folders and other folders are untouched");
+    C(ClearShotsList(shots).empty(), L"a second run finds nothing");
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }
+static int RecapSelfTest(const std::wstring& dir) {
+    QMkDirs(dir); FILE* f = _wfopen((dir + L"\\recap_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) { fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); fflush(f); } };
+    std::wstring ini = g_ini; g_ini = dir + L"\\recap_test.ini"; DeleteFileW(g_ini.c_str()); std::wstring dsave = g_dir; g_dir = dir + L"\\fakemmq"; QMkDirs(g_dir);
+    RcLoad(); C(!g_rc.enabled && g_rc.output == L"video" && g_rc.summary == L"minimal", L"defaults: add-on OFF, output video, summary map minimal");
+    C(IniGet(g_ini, L"recap", L"enabled", L"?") == L"0", L"defaults are written to the ini once ([recap] enabled=0)"); C(RcOutRoot() == g_dir + L"\\recaps", L"default output folder is inside the MMQ folder (relative, works on any PC)");
+    C(!RcInstalled(), L"no add-on files -> cannot be switched on / started"); std::wstring why; bool l1 = RcLaunch(g_dir + L"\\pin_backups\\x", false, &why); C(!l1 && !why.empty(), L"start refused without add-on files: " + why);
+    g_rc.enabled = false; RecapOnBackup(g_dir + L"\\pin_backups\\x", L"customs", L"c", L"Clear pins"); C(g_rcProcs.empty(), L"with the add-on off a raid backup starts nothing");
+    C(RcForbidden(L"D:\\Protected\\Protected Videos\\raid1") && RcForbidden(L"D:\\Protected\\Screenshots") && RcForbidden(L"E:\\Protected\\Screenshots\\a") && !RcForbidden(L"D:\\Other\\recaps"), L"out_root under Protected Videos / Protected\\Screenshots is forbidden");
+    g_rc.outRoot = L"D:\\Protected\\Protected Videos"; QMkDirs(RcAddonDir()); { FILE* g = _wfopen(RcScript().c_str(), L"wb"); if (g) { fputs("# test", g); fclose(g); } }
+    why.clear(); bool l2 = RcLaunch(g_dir + L"\\pin_backups\\x", false, &why); C(RcInstalled() && !l2 && why.find(L"Protected Videos") != std::wstring::npos, L"start refused for out_root under Protected Videos: " + why); g_rc.outRoot.clear();
+    std::wstring mn = RcFilterSpec(L"minimal"); int a = -1, p = -1, l = -1; swscanf(mn.c_str(), L"flt=minimal,%d,%d,%d", &a, &p, &l);
+    C(a == 0 && p == (1 | 2 | 8) && l == ((1 << LY_TRACK) | (1 << LY_POI) | (1 << LY_EXTRACTS)), L"minimal filter = route + POI labels + extracts only, no loot, no spawns, no pins: " + mn);
+    g_layers = 5; g_poi = 77; g_ly[LY_LOOT].on = false; g_ly[LY_QUESTS].on = true; std::wstring cu = RcFilterSpec(L"current"); swscanf(cu.c_str(), L"flt=current,%d,%d,%d", &a, &p, &l);
+    C(a == 5 && p == 77 && !((l >> LY_LOOT) & 1) && ((l >> LY_QUESTS) & 1) && ((l >> LY_TRACK) & 1), L"'current' filter carries my loot / POI / layer state (route always on): " + cu);
+    IniSet(L"recap", L"preset", L"3,15,9"); std::wstring pr = RcFilterSpec(L"preset"); swscanf(pr.c_str(), L"flt=preset,%d,%d,%d", &a, &p, &l); C(a == 3 && p == 15 && (l & 9) == 9 && ((l >> LY_TRACK) & 1), L"saved preset is used: " + pr);
+    IniSet(L"recap", L"preset", L""); std::wstring pr2 = RcFilterSpec(L"preset"); C(pr2.rfind(L"flt=current", 0) == 0, L"empty preset falls back to current filters");
+    g_layers = 0; g_poi = 3; for (int i = 0; i < LY_COUNT; i++) g_ly[i].on = true; RecapApplyFilter(L"flt=minimal,0,11,49"); C(g_poi == 11 && g_ly[LY_TRACK].on && g_ly[LY_POI].on && g_ly[LY_EXTRACTS].on && !g_ly[LY_LOOT].on && !g_ly[LY_SPAWNS].on && !g_ly[LY_PINS].on && g_trackOn, L"the renderer applies a filter spec to the layer switches");
+    g_ini = ini; g_dir = dsave; if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }

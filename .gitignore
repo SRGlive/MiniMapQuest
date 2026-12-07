@@ -1,0 +1,23 @@
+# build output
+src/MiniMapQuest.cpp
+src/MiniMapQuest_res.o
+src/*.exe
+dist/
+*.o
+# runtime files that appear next to a locally built exe
+MiniMapQuest.ini
+MiniMapQuest.log
+pins/
+tracks/
+data/
+maps/
+logs/
+mapdata_download.zip*
+_mapdata_tmp/
+# editors / OS
+.vs/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+__pycache__/

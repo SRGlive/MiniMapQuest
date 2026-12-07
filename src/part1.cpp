@@ -1,0 +1,252 @@
+// Mini Map Quest 0.7.0 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
+// It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
+// Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
+#define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
+#define MMQ_OSS 1      // open-source build: no low-level mouse hook, no PowerShell add-on, first-run privacy choice, map-data download
+#define MMQ_VER L"0.7.0"   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
+#ifndef UNICODE
+#define UNICODE
+#endif
+#include <windows.h>
+#include <commctrl.h>
+#include <cctype>
+#include <shellapi.h>
+#include <tlhelp32.h>
+#include <shlobj.h>
+#include <commdlg.h>
+#include <objidl.h>
+#include <gdiplus.h>
+#include <mmdeviceapi.h>
+#include <audiopolicy.h>
+#include <endpointvolume.h>
+#include <winhttp.h>   // v0.6.1 multiplayer: secure WebSocket (TLS by Windows)
+#include <bcrypt.h>    // v0.6.1 multiplayer: SHA-256, PBKDF2, AES-256-GCM
+// v0.5.5: this mingw endpointvolume.h only forward-declares IAudioMeterInformation; standard SDK layout (read-only meter)
+MIDL_INTERFACE("C02216F6-8C67-4B5B-9D00-D008E73E0064") IAudioMeterInformation : public IUnknown {
+public: virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* pfPeak) = 0; virtual HRESULT STDMETHODCALLTYPE GetMeteringChannelCount(UINT* pnChannelCount) = 0;
+    virtual HRESULT STDMETHODCALLTYPE GetChannelsPeakValues(UINT32 u32ChannelCount, float* afPeakValues) = 0; virtual HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD* pdwHardwareSupportMask) = 0; };
+__CRT_UUID_DECL(IAudioMeterInformation, 0xC02216F6, 0x8C67, 0x4B5B, 0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64)
+#include <string>
+#include <vector>
+#include <set>
+#include <map>
+#include <array>
+#include <cstring>
+#include <cmath>
+#include <cstdio>
+#include <cwchar>
+#include <cwctype>
+#include <algorithm>
+#include <functional>
+using namespace Gdiplus;
+
+static const wchar_t* APPNAME = L"Mini Map Quest";
+static std::wstring g_dir, g_ini, g_log;
+
+// ---------------------------------------------------------------- utils
+static void Log(const wchar_t* fmt, ...) {
+    wchar_t buf[2048]; va_list a; va_start(a, fmt); _vsnwprintf(buf, 2047, fmt, a); va_end(a); buf[2047] = 0;
+    SYSTEMTIME st; GetLocalTime(&st);
+    FILE* f = _wfopen(g_log.c_str(), L"a, ccs=UTF-8");
+    if (f) { fwprintf(f, L"%04d-%02d-%02d %02d:%02d:%02d  %ls\n", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond, buf); fclose(f); }
+}
+static std::wstring IniGet(const std::wstring& file, const wchar_t* sec, const wchar_t* key, const wchar_t* def) {
+    wchar_t b[1024]; GetPrivateProfileStringW(sec, key, def, b, 1024, file.c_str()); return b;
+}
+static double IniD(const wchar_t* sec, const wchar_t* key, double def) {
+    std::wstring s = IniGet(g_ini, sec, key, L""); return s.empty() ? def : _wtof(s.c_str());
+}
+static void IniSet(const wchar_t* sec, const wchar_t* key, const std::wstring& v) { WritePrivateProfileStringW(sec, key, v.c_str(), g_ini.c_str()); }
+static std::wstring Expand(const std::wstring& s) { wchar_t b[2048]; ExpandEnvironmentStringsW(s.c_str(), b, 2048); return b; }
+static bool DirExists(const std::wstring& p) { DWORD a = GetFileAttributesW(p.c_str()); return a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY); }
+static std::wstring Lower(std::wstring s) { for (auto& c : s) c = towlower(c); return s; }
+static std::wstring Utf8(const std::string& s) {
+    int n = MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), nullptr, 0); std::wstring w(n, 0);
+    MultiByteToWideChar(CP_UTF8, 0, s.data(), (int)s.size(), &w[0], n); if (!w.empty() && w[0] == 0xFEFF) w.erase(0, 1); return w;   // drop the BOM that ccs=UTF-8 files start with
+}
+static bool ReadAll(const std::wstring& p, std::string& out, size_t maxTail = 0) {
+    HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER sz; GetFileSizeEx(h, &sz); long long n = sz.QuadPart, off = 0;
+    if (maxTail && n > (long long)maxTail) { off = n - maxTail; n = maxTail; LARGE_INTEGER o; o.QuadPart = off; SetFilePointerEx(h, o, nullptr, FILE_BEGIN); }
+    out.resize((size_t)n); DWORD rd = 0; BOOL ok = ReadFile(h, &out[0], (DWORD)n, &rd, nullptr); out.resize(rd); CloseHandle(h); return ok;
+}
+
+// ---------------------------------------------------------------- maps
+struct Label { double x, z; std::wstring text; };
+struct LPoint { int layer; double x, z, y; std::wstring text, card; int fl = -1;   // fl = floor index from y (-1 ground / unknown)
+    std::wstring id, source, method; bool needsReview = false; std::vector<std::wstring> plans;   // optional own-loot JSON fields (data\\loot)
+};
+enum { P_PLACE, P_EXIT, P_TRANSIT, P_BTR, P_SPAWN, P_DOOR };
+struct Poi { int kind, tier; double x, z; std::wstring text; double y = 0; int fl = -1; };   // y optional; fl = floor (-1 ground) like LPoint
+struct MapNote { double x = 0, z = 0, y = 0; int fl = -1; std::wstring id, title, text; };   // user map notes/pins (data\notes\<map>.json)
+struct MapDef {
+    std::wstring key, title; Bitmap* img = nullptr; int zoom = 0; double t[4] = {0}; double rot = 0, ox = 0, oy = 0;
+    double bx0 = 0, bz0 = 0, bx1 = 0, bz1 = 0; std::vector<Label> labels; std::vector<LPoint> pts;
+    std::vector<Poi> pois; std::vector<MapNote> notes; std::vector<int> tileLevels;   // hi-res tile levels found under maps\tiles\<key>\<z>
+    std::vector<std::wstring> aliases;   // lower-case EFT location ids / scene names from the ini (log auto-detect)
+    struct FloorExt { double h0, h1; std::vector<std::array<double, 4>> b; };   // height range + optional boxes (game x0,z0,x1,z1)
+    struct FloorDef { std::wstring id, name, src; int level = 1; std::vector<FloorExt> ext; std::vector<int> levels; int covZ = -1; std::set<long long> cov; };   // cov = overlay tiles at level covZ (~10-25 m squares): where this floor has a plan
+    std::vector<FloorDef> floors; bool ptsY = false;   // floor overlays (maps\floors\<key>\floors.txt); ptsY = loot has usable floor (height or own-data floor field)
+    bool ownLoot = false, ownPoi = false;   // true once data\loot / data\poi is the live source (edits persist there)
+    int maxZoom = 25, pinZoom = 4; double fit[4] = {0, 0, 0, 0};   // fit= u0,v0,u1,v1: the image part 1x shows (whole image if empty)   // ini maxzoom= / pinzoom= (default from the map size: big maps 25x, small maps less)
+};
+static std::vector<MapDef> g_maps;
+// loot layers = loot categories. The first five keep their old bit (old [layers] mask values stay valid).
+enum { L_VALUABLE, L_KEY, L_JACKET, L_SAFE, L_CACHE, L_AMMO, L_ARMOR, L_BPDOCS, L_CRATE, L_DEADSCAV, L_DUFFLE, L_FILING, L_GRENADE,
+       L_LOOSE, L_MEDS, L_MONEY, L_OTHER, L_PC, L_PROV, L_TOOLBOX, L_WEAPONBOX, L_WEAPONMODS, L_COUNT };
+static const int L_ALLMASK = (1 << L_COUNT) - 1;
+static const wchar_t* LNAME[L_COUNT] = {L"valuable", L"key", L"jacket", L"safe", L"cache", L"ammo", L"armor", L"bpdocs", L"crate", L"deadscav", L"duffle",
+    L"filing", L"grenade", L"loose", L"meds", L"money", L"other", L"pc", L"provisions", L"toolbox", L"weaponbox", L"weaponmods"};
+static const wchar_t* LTITLE[L_COUNT] = {L"Valuables", L"Keys", L"Jackets", L"Safes", L"Caches", L"Ammo Box", L"Armor", L"Battle Pass Docs", L"Crates", L"Dead Scavs",
+    L"Duffle Bags", L"Filing Cabinets", L"Grenades", L"Loose Loot", L"Meds", L"Money", L"Other Loot", L"PC Blocks", L"Provisions", L"Toolboxes", L"Weapon Boxes", L"Weapon Mods"};
+static const Color LCOL[L_COUNT] = {Color(255, 255, 196, 0), Color(255, 70, 215, 255), Color(255, 185, 120, 255), Color(255, 255, 60, 60), Color(255, 110, 245, 110),
+    Color(255, 240, 140, 40), Color(255, 120, 150, 230), Color(255, 240, 235, 160), Color(255, 205, 155, 95), Color(255, 255, 120, 160),
+    Color(255, 175, 135, 90), Color(255, 175, 180, 190), Color(255, 120, 175, 60), Color(255, 235, 235, 235), Color(255, 255, 255, 255),
+    Color(255, 60, 210, 165), Color(255, 175, 175, 255), Color(255, 80, 150, 255), Color(255, 250, 215, 120), Color(255, 255, 110, 20),
+    Color(255, 160, 180, 90), Color(255, 255, 100, 210)};
+static bool Clickable(int li) { return li == L_KEY || li == L_VALUABLE || li == L_CACHE; }
+
+static void ToImg(const MapDef& m, double x, double z, double& u, double& v) {
+    // tarkov.dev: latLng = [z, x]; rotate by coordinateRotation; Leaflet L.Transformation(sx, ox, -sz, oy) at 2^zoom.
+    double r = m.rot * 3.14159265358979323846 / 180.0, rx = x * cos(r) - z * sin(r), rz = x * sin(r) + z * cos(r), s = pow(2.0, m.zoom);
+    u = s * (m.t[0] * rx + m.t[1]) - m.ox; v = s * (-m.t[2] * rz + m.t[3]) - m.oy;
+}
+static void FromImg(const MapDef& m, double u, double v, double& x, double& z) {
+    // inverse of ToImg (same tarkov.dev transform)
+    double s = pow(2.0, m.zoom), rx = ((u + m.ox) / s - m.t[1]) / (m.t[0] ? m.t[0] : 1e-9);
+    double rz = (m.t[3] - (v + m.oy) / s) / (m.t[2] ? m.t[2] : 1e-9);
+    double r = m.rot * 3.14159265358979323846 / 180.0;
+    x = rx * cos(r) + rz * sin(r); z = -rx * sin(r) + rz * cos(r);
+}
+static bool InBounds(const MapDef& m, double x, double z, double margin = 30) {
+    return x >= std::min(m.bx0, m.bx1) - margin && x <= std::max(m.bx0, m.bx1) + margin && z >= std::min(m.bz0, m.bz1) - margin && z <= std::max(m.bz0, m.bz1) + margin;
+}
+// floor whose height range (and box, if any) contains the point; -1 = ground level. First match in file order (tarkov.dev layer order).
+static int FloorAt(const MapDef& m, double x, double y, double z) {
+    // a height range alone is not enough (e.g. Shoreline's floors have no boxes, hills reach the same heights): the floor also needs a plan near the point
+    auto covered = [&](const MapDef::FloorDef& F) { if (F.covZ < 0 || F.cov.empty()) return true; double r = m.rot * 3.14159265358979323846 / 180.0, rx = x * cos(r) - z * sin(r), rz = x * sin(r) + z * cos(r), s = pow(2.0, F.covZ);
+        long long tx = (long long)floor(s * (m.t[0] * rx + m.t[1]) / 256.0), ty = (long long)floor(s * (-m.t[2] * rz + m.t[3]) / 256.0); return F.cov.count((tx << 32) | (ty & 0xffffffffLL)) > 0; };
+    for (size_t i = 0; i < m.floors.size(); i++) { bool hit = false;
+        for (auto& e : m.floors[i].ext) { if (y < e.h0 || y >= e.h1) continue; if (e.b.empty()) { hit = true; break; }
+            for (auto& b : e.b) if (x >= std::min(b[0], b[2]) && x <= std::max(b[0], b[2]) && z >= std::min(b[1], b[3]) && z <= std::max(b[1], b[3])) { hit = true; break; } if (hit) break; }
+        if (hit && covered(m.floors[i])) return (int)i; }
+    return -1; }
+// Prefer data\loot\<map>.json (own editable loot+floor) when present; falls back to layers.txt. Defined after JSON parser (part_rest).
+static void ApplyOwnLoot(MapDef& m);
+static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
+static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
+static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
+static void ApplyOwnNotes(MapDef& m); // data\notes\<map>.json (additive user notes/pins)
+static bool SaveOwnNotes(const MapDef& m, std::wstring* err);
+static void AssignDoorFloors(MapDef& m);
+// in-map edit (part_edit.cpp): right-click add/edit/delete, Save / Save As / export share pack
+static void MapEditMenu(HWND h, int sx, int sy);
+static void MapEditDrawNotes(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0);
+static bool MapEditHoverNote(MapDef* m, float mx, float my, double u0, double v0, double sc, float x, float y, std::wstring& txt, double& wx, double& wz);
+static void MapEditAppendTray(HMENU m);
+static bool MapEditTrayCmd(int id);
+static void MapEditLoadAll();
+static void LoadFloors(MapDef& m, const std::wstring& md) {
+    std::string s; std::wstring fd = md + L"\\floors\\" + m.key; if (!ReadAll(fd + L"\\floors.txt", s)) {
+        for (const wchar_t* k : {L"customs", L"factory", L"ground-zero", L"interchange", L"reserve", L"shoreline", L"streets-of-tarkov", L"the-lab"})
+            if (m.key == k) Log(L"map %ls: FLOOR DATA MISSING (%ls\\floors.txt) - no floor selector, Num9 / Num3 do nothing on this map", m.key.c_str(), fd.c_str());
+        return; }
+    for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size(); std::string ln = s.substr(p, e - p); p = e + 1;
+        while (!ln.empty() && (ln.back() == '\r' || ln.back() == ' ')) ln.pop_back(); if (ln.empty() || ln[0] == '#') continue;
+        std::vector<std::string> f; for (size_t a = 0, b; ; a = b + 1) { b = ln.find('|', a); f.push_back(ln.substr(a, b == std::string::npos ? std::string::npos : b - a)); if (b == std::string::npos) break; }
+        if (f[0] == "floor" && f.size() >= 4) { MapDef::FloorDef d; d.id = Utf8(f[1]); d.level = atoi(f[2].c_str()); d.name = Utf8(f[3]); if (f.size() > 4) d.src = Utf8(f[4]);
+            for (int z = 1; z <= 8; z++) if (DirExists(fd + L"\\" + d.id + L"\\" + std::to_wstring(z))) d.levels.push_back(z);
+            for (int z : d.levels) if (256.0 / (std::max(1e-6, m.t[0]) * pow(2.0, z)) >= 10.0) d.covZ = z;   // finest level whose 256 px tile is still >= 10 m
+            if (d.covZ < 0 && !d.levels.empty()) d.covZ = d.levels.front();
+            if (d.covZ >= 0) { WIN32_FIND_DATAW w; HANDLE h = FindFirstFileW((fd + L"\\" + d.id + L"\\" + std::to_wstring(d.covZ) + L"\\*.png").c_str(), &w);
+                if (h != INVALID_HANDLE_VALUE) { do { long long tx, ty; if (swscanf(w.cFileName, L"%lld_%lld", &tx, &ty) == 2) d.cov.insert((tx << 32) | (ty & 0xffffffffLL)); } while (FindNextFileW(h, &w)); FindClose(h); } }
+            if (!d.levels.empty()) m.floors.push_back(d); else Log(L"map %ls: floor %ls has no overlay tiles - skipped", m.key.c_str(), d.id.c_str()); }
+        else if (f[0] == "ext" && f.size() >= 4) { std::wstring id = Utf8(f[1]); for (auto& d : m.floors) if (d.id == id) { MapDef::FloorExt x; x.h0 = atof(f[2].c_str()); x.h1 = atof(f[3].c_str());
+                if (f.size() > 4) { std::string bs = f[4] + ";"; for (size_t a = 0, b; (b = bs.find(';', a)) != std::string::npos; a = b + 1) { std::array<double, 4> bb; if (sscanf(bs.substr(a, b - a).c_str(), "%lf,%lf,%lf,%lf", &bb[0], &bb[1], &bb[2], &bb[3]) == 4) x.b.push_back(bb); } }
+                d.ext.push_back(x); } } }
+    for (auto& p : m.pts) if (fabs(p.y) > 0.01) { m.ptsY = true; break; }
+    if (m.ptsY) for (auto& p : m.pts) p.fl = FloorAt(m, p.x, p.y, p.z);
+    std::wstring names; for (auto& d : m.floors) { std::wstring lv; for (int z : d.levels) lv += L" " + std::to_wstring(z); names += L" " + d.id + L" (z" + lv + L")"; }
+    Log(L"map %ls: %d floor overlay(s):%ls%ls", m.key.c_str(), (int)m.floors.size(), names.c_str(), m.ptsY ? L"" : L" (loot points without height)"); }
+static void LoadMaps() {
+    std::wstring md = g_dir + L"\\maps"; std::vector<std::wstring> keys;   // every maps\<key>.ini is a map
+    { WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((md + L"\\*.ini").c_str(), &fd);
+      if (fh != INVALID_HANDLE_VALUE) { do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; std::wstring n = fd.cFileName; if (n.size() > 4) keys.push_back(Lower(n.substr(0, n.size() - 4))); } while (FindNextFileW(fh, &fd)); FindClose(fh); } }
+    for (const std::wstring& kk : keys) { const wchar_t* k = kk.c_str();
+        std::wstring ini = md + L"\\" + k + L".ini"; if (GetFileAttributesW(ini.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        MapDef m; m.key = k; m.title = IniGet(ini, L"map", L"title", k);
+        { std::wstring a = Lower(IniGet(ini, L"map", L"aliases", L"")) + L","; for (size_t p = 0, e; (e = a.find(L',', p)) != std::wstring::npos; p = e + 1) { std::wstring t = a.substr(p, e - p); while (!t.empty() && t[0] == L' ') t.erase(0, 1); while (!t.empty() && t.back() == L' ') t.pop_back(); if (!t.empty()) m.aliases.push_back(t); } }
+        m.zoom = _wtoi(IniGet(ini, L"map", L"zoom", L"0").c_str()); m.rot = _wtof(IniGet(ini, L"map", L"rotation", L"0").c_str());
+        swscanf(IniGet(ini, L"map", L"transform", L"").c_str(), L"%lf,%lf,%lf,%lf", &m.t[0], &m.t[1], &m.t[2], &m.t[3]);
+        swscanf(IniGet(ini, L"map", L"origin", L"").c_str(), L"%lf,%lf", &m.ox, &m.oy);
+        swscanf(IniGet(ini, L"map", L"bounds", L"").c_str(), L"%lf,%lf,%lf,%lf", &m.bx0, &m.bz0, &m.bx1, &m.bz1);
+        { double ext = std::max(fabs(m.bx1 - m.bx0), fabs(m.bz1 - m.bz0)); int dmax = ext >= 500 ? 25 : ext >= 250 ? 12 : 8, dpin = ext >= 500 ? 6 : ext >= 250 ? 4 : 2;
+          m.maxZoom = std::clamp(_wtoi(IniGet(ini, L"map", L"maxzoom", std::to_wstring(dmax).c_str()).c_str()), 2, 25); m.pinZoom = std::clamp(_wtoi(IniGet(ini, L"map", L"pinzoom", std::to_wstring(dpin).c_str()).c_str()), 1, m.maxZoom);
+          swscanf(IniGet(ini, L"map", L"fit", L"").c_str(), L"%lf,%lf,%lf,%lf", &m.fit[0], &m.fit[1], &m.fit[2], &m.fit[3]); }
+        std::wstring imgp = md + L"\\" + IniGet(ini, L"map", L"image", (std::wstring(k) + L".jpg").c_str());
+        m.img = Bitmap::FromFile(imgp.c_str()); if (m.img && m.img->GetLastStatus() != Ok) { delete m.img; m.img = nullptr; }
+        std::string s;
+        if (ReadAll(md + L"\\" + k + L".labels.txt", s)) {
+            for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
+                std::string ln = s.substr(p, e - p); p = e + 1; double x, z; int n = 0;
+                if (sscanf(ln.c_str(), "%lf %lf %n", &x, &z, &n) >= 2 && n > 0) { std::string t = ln.substr(n); while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); m.labels.push_back({x, z, Utf8(t)}); } }
+        }
+        if (ReadAll(md + L"\\" + k + L".layers.txt", s)) {
+            for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
+                std::string ln = s.substr(p, e - p); p = e + 1; if (ln.empty() || ln[0] == '#') continue;
+                char ly[32]; double x, z, y; int n = 0;
+                if (sscanf(ln.c_str(), "%31s %lf %lf %lf %n", ly, &x, &z, &y, &n) >= 4) {
+                    std::wstring lw = Utf8(ly); int li = -1; for (int i = 0; i < L_COUNT; i++) if (lw == LNAME[i]) li = i;
+                    if (li < 0) continue; std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
+                    std::string card; size_t tab = t.find('\t'); if (tab != std::string::npos) { card = t.substr(tab + 1); t = t.substr(0, tab); while (!t.empty() && t.back() == ' ') t.pop_back(); }
+                    for (size_t q = 0; (q = card.find("\\n", q)) != std::string::npos;) card.replace(q, 2, "\n");
+                    m.pts.push_back({li, x, z, y, Utf8(t), Utf8(card)});
+                } }
+        }
+        if (ReadAll(md + L"\\" + k + L".poi.txt", s)) {
+            static const char* KN[] = {"place", "exit", "transit", "btr", "spawn", "door"};
+            for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
+                std::string ln = s.substr(p, e - p); p = e + 1; if (ln.empty() || ln[0] == '#') continue;
+                char kd[32]; int tier = 0; double x, z; int n = 0;
+                if (sscanf(ln.c_str(), "%31s %d %lf %lf %n", kd, &tier, &x, &z, &n) >= 4) {
+                    int ki = -1; for (int i = 0; i < 6; i++) if (strcmp(kd, KN[i]) == 0) ki = i; if (ki < 0) continue;
+                    std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
+                    if (ki == P_PLACE) tier = std::clamp(tier, 1, 3);
+                    if (ki == P_SPAWN && tier <= 0) tier = 1;   // spawn tier = category mask (1 PMC, 2 player Scav, 4 AI Scav, 8 sniper, 16 boss, 32 other AI); old files -> PMC
+                    m.pois.push_back({ki, tier, x, z, Utf8(t)});
+                } }
+        }
+        for (int z = 4; z <= 8; z++) if (z > m.zoom && DirExists(md + L"\\tiles\\" + k + L"\\" + std::to_wstring(z))) m.tileLevels.push_back(z);
+        LoadFloors(m, md);
+        ApplyOwnLoot(m);
+        ApplyOwnPoi(m);
+        ApplyOwnNotes(m);
+        AssignDoorFloors(m);
+        Log(L"map %ls: image %ls, %d labels, %d poi, %d notes, %d layer points, %d tile levels", k, m.img ? L"ok" : L"MISSING", (int)m.labels.size(), (int)m.pois.size(), (int)m.notes.size(), (int)m.pts.size(), (int)m.tileLevels.size());
+        g_maps.push_back(m);
+    }
+    std::sort(g_maps.begin(), g_maps.end(), [](const MapDef& a, const MapDef& b) { return Lower(a.title) < Lower(b.title); });
+}
+static MapDef* FindMap(const std::wstring& k) { for (auto& m : g_maps) if (m.key == k) return &m; return nullptr; }
+
+// ---------------------------------------------------------------- screenshots
+struct Pin { double x, y, z, fx, fz; std::wstring when; double gh = -1; };   // gh = in-game hour from the screenshot name (-1 unknown)
+static bool ParseShot(const std::wstring& name, double& x, double& y, double& z, double q[4]) {
+    // 2026-10-02[10-41]_-362.63, -32.91, 35.88_-0.00370, 0.98522, 0.02967, 0.16867_9.90 (0).png
+    size_t a = name.find(L"]_"); if (a == std::wstring::npos) return false;
+    std::wstring rest = name.substr(a + 2); size_t b = rest.find(L'_'); if (b == std::wstring::npos) return false;
+    std::wstring pos = rest.substr(0, b), r2 = rest.substr(b + 1); size_t c = r2.find(L'_'); std::wstring rot = r2.substr(0, c);
+    if (swscanf(pos.c_str(), L"%lf, %lf, %lf", &x, &y, &z) != 3) return false;
+    if (swscanf(rot.c_str(), L"%lf, %lf, %lf, %lf", &q[0], &q[1], &q[2], &q[3]) != 4) { q[0] = q[1] = q[2] = 0; q[3] = 1; }
+    return true;
+}
+static double ShotHour(const std::wstring& name) {   // last field before " (n).png" = in-game time as decimal hours (e.g. 17.37)
+    size_t e = name.rfind(L" ("); if (e == std::wstring::npos) e = name.rfind(L'.'); size_t s = name.rfind(L'_', e); if (s == std::wstring::npos || e == std::wstring::npos) return -1;
+    double h = -1; if (swscanf(name.substr(s + 1, e - s - 1).c_str(), L"%lf", &h) != 1 || h < 0 || h >= 24.5) return -1; return h;
+}
+static void Forward(const double q[4], double& fx, double& fz) {   // Unity quaternion (x,y,z,w) applied to (0,0,1)
+    fx = 2 * (q[0] * q[2] + q[3] * q[1]); fz = 1 - 2 * (q[0] * q[0] + q[1] * q[1]);
+    double l = sqrt(fx * fx + fz * fz); if (l > 1e-6) { fx /= l; fz /= l; } else { fx = 0; fz = 1; }
+}
+

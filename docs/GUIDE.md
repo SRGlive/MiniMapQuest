@@ -1,0 +1,213 @@
+# Mini Map Quest - guide
+
+This guide matches the in-app help (the `?` button) with more detail. Version 0.7.0.
+
+## 1. What Mini Map Quest is
+Mini Map Quest (MMQ) is a Tarkov map overlay for Windows. It shows the current map with loot,
+extracts, spawns, your pins and your track, a quest manager, a small mini HUD and a large In-game
+map. It reads the EFT log files and your screenshot folder, checks whether EscapeFromTarkov.exe is
+running (process list and window position only; no handle to the game is opened) and reads the peak
+level of its audio session for optional gunfight tagging. It never injects code, reads game memory
+or sends input to the game, plays no sounds and changes no audio settings.
+
+## 2. Setup
+- Install: there is no installer. Unzip the release zip into a normal folder you can write to, e.g.
+C:\Users\<you>\MiniMapQuest. Do not run it from inside the zip and do not use Program Files:
+MiniMapQuest.ini, pins, data and tracks are kept next to MiniMapQuest.exe.
+- First run: a privacy notice asks whether multiplayer may be available (you can switch it off for
+good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). Run
+`MiniMapQuest.exe --download-data` to repeat that download later.
+- Start: double-click MiniMapQuest.exe. MMQ does not start with Windows. Starting it a second time
+just brings the running one to the front. The first time it opens, the Getting started window
+appears (also the ? button on the map window or tray icon > Getting started / Help).
+- A Windows warning on the first start of a very new release is possible: see Troubleshooting.
+- Map detection: Auto reads the EFT logs. If the map is wrong or missing, use the Map button at the
+bottom and pick it.
+- Pins: press your screenshot key in Tarkov (default Insert). MMQ reads the position from the
+screenshot name, drops a pin and draws your track.
+- Settings live in MiniMapQuest.ini. Exit MMQ (tray icon > Exit) before editing it by hand, then
+start it again.
+- Updating: unzip the new version over/next to the old one; keep your MiniMapQuest.ini, pins, data
+and tracks folders.
+
+## 3. The map window
+
+```
+Drag                     Pan the map
+Mouse wheel              Zoom (1x to 25x)
+Click a marker           Info card (pin, extract, loot spot)
+Right-click the map      Add a note, loot spot or POI; edit or delete one
+Right-click a track dot  Delete, move, split, join, delete segment (see Track editing)
+Ctrl+Z                   Undo the last track edit (up to 30)
+F1                       Help overlay with every key (F1 or Esc closes)
+Corner grip              Drag the bottom-right corner to resize
+```
+
+Bottom buttons: Loot, POI, Spawns, Lyr (layers), Zoom, Map, Clear pins, Shots, Track, Clear track,
+Quests, Mini. Hover a button for a tooltip. Floor buttons on the right switch floors on maps that
+have them.
+
+## 4. Features
+Extract selector. POI menu > Extract > pick an exit. It gets a green ring, the head line shows its
+name, distance and direction, and an arrow points to it when it is off screen. 'Only show the
+selected extract' hides the rest. Saved per map.
+
+Mini HUD. Num* (or the Mini button) shows a small always-on-top map. Right-click it for shape, size,
+opacity and 'Sync zoom'. Hovering a marker shows its description in a fixed bar at the bottom (or a
+corner on square shapes), so the text no longer jumps around. [mini] tip = bar | corner | follow.
+
+Sync zoom (off by default): the mini HUD and the map window share one zoom. Tray or mini HUD menu.
+
+In-game map (Num/): a large map on the Tarkov monitor. Pan and zoom keys work there too. Esc closes
+it.
+
+Num5 info: walks the nearest valuables, then keys, then caches, closest first, with a count such as
+'Valuables 2/7'. Double-tap Num5 jumps to the next category. Num0 turns it off. [numpad] info_step =
+items | category.
+
+Track editing: right-click a track dot to delete it, move it (then click the new spot, Esc cancels),
+split the line there, join it to the previous part, or delete a whole segment (asks first). Ctrl+Z
+undoes. The first edit in any 10 minutes saves a copy of your pins first.
+
+Spawns: the Spawns menu turns spawn types on and off; under Bosses and Other each name has its own
+tick (for example hide one boss). Saved as [poi] spawn_hide.
+
+Layers (Lyr): every map element on/off, size and colour. 'Party members (stub)' reads
+pins\party.txt; 'Shared traces (stub)' is a placeholder for multiplayer sharing (nothing is sent;
+see section 7).
+
+Quest manager (Quests button or tray): PvE, PvP and PvP Seasonal tabs, objectives, notes, show on
+map. The details pane shows the quest line; 'Lines...' lists quests by line. Until line data exists
+every quest is grouped as '(no line data)'.
+
+Gunfire meter: reads the peak level of the game's audio session only (read-only, nothing is recorded or played; switch off with [gunfight_meter] enabled=0). The tray menu shows its
+state. MMQ never plays sounds or changes audio devices or routing.
+
+OBS mode: tray > 'OBS mode'. The windows become plain capturable windows (no transparency). See
+troubleshooting.
+
+## 5. Hotkeys (defaults, change them in [numpad])
+
+```
+Num+ / Num-              Zoom in / out
+Num8 / 2 / 4 / 6         Pan up / down / left / right
+Num5                     Info: next spot (double-tap = next category)
+Num0                     Recenter on newest pin / Num5 off
+Num/                     In-game map on the Tarkov monitor
+Ctrl+Num/                Cycle mini HUD / full screen / windowed
+Num*                     Mini HUD on / off
+Num9 / Num3              Floor up / down
+F1                       Key overview (map window focused)
+? button                 Getting started / Help window (step-by-step, incl. multiplayer)
+```
+
+Values are virtual-key codes such as 0x6B, optionally with ctrl+, shift+ or alt+. A value MMQ cannot
+read falls back to its default, and two actions on one key are reported in a notice and in
+MiniMapQuest.log; the ini is not changed. NumLock must be on. Numpad keys are only taken while a map
+view is shown.
+
+## 6. Troubleshooting
+Windows says 'Windows protected your PC' (SmartScreen). Official releases are code-signed (free code
+signing provided by SignPath.io, certificate by SignPath Foundation), but SmartScreen also weighs how
+many people already ran a file, so a brand-new release can still show the prompt: click 'More info',
+then 'Run anyway'. A build you compiled yourself, or a CI artifact, is unsigned and always shows it.
+
+Smart App Control blocks an unsigned build ('This app has been blocked'). Smart App Control (Windows
+11, Enforce mode) blocks unsigned apps and has no Run anyway button. MMQ does not change this
+setting. Use the signed release from the Releases page.
+
+My antivirus flags it. Check the file is the one published: PowerShell, in the folder,
+Get-FileHash .\MiniMapQuest.exe -Algorithm SHA256 and compare it with the SHA256 on the release page.
+MMQ is not packed or obfuscated and the whole source is in this repository. False positives can be
+reported to the antivirus vendor.
+
+The map window opens behind other windows. Tray icon > Show map (or click the tray icon). Since
+0.5.9 the window is lifted above other windows even when Windows refuses to give it focus. It only
+lifts itself when you ask (Show map) or open the In-game map (Num/).
+
+OBS shows nothing or a black box. Turn on tray > OBS mode, then add a Window Capture source for
+'Mini Map Quest' (and one for the mini HUD if you want it). If it is still black, try the capture
+method 'Windows 10 (1903 and up)'. Transparent (layered) windows cannot be captured, which is why
+OBS mode turns transparency off.
+
+Wrong or no map. Map button > pick the map, or Map > Auto to follow the EFT logs again. Check
+[tarkov] logs in the ini.
+
+No pins when I press Insert. Check the Shots button is ON and [tarkov] screenshots points to your
+EFT Screenshots folder.
+
+Numpad keys do nothing. NumLock on; tray > 'Numpad controls for the mini HUD' ticked; a map view
+shown; check MiniMapQuest.log for 'numpad' lines.
+
+Where is the log? Tray > Open log. When it grows over 4 MB it is moved (not deleted) to the logs
+folder at start.
+
+## 7. Multiplayer (friends on the map)
+Start a room. Tray > Multiplayer > 'Create a room'. MMQ makes a code like E-ABCD-EFGH-JKMN and
+copies it to the clipboard. Send it to your friends yourself (Discord, text). Join. Tray >
+Multiplayer > 'Join a room', paste the code, type your name. Stop. Tray > Multiplayer > 'Leave room'
+stops all sending at once.
+
+What you see. Friends are coloured arrows with names on the map window, mini HUD and In-game map,
+with their route as a dashed line. Faded = not updated for over a minute; hollow with an arrow = on
+another floor. Right-click the map > 'Ping here' shows a pulsing marker to everyone for 2 minutes.
+Positions are sent when a player takes an in-game screenshot (Insert). Friends outside the view get
+a small arrow at the edge; labels show distance and direction from your newest pin. Tray >
+Multiplayer lists friends; click one to centre the map on them. 'Send my position and route' off =
+only watch.
+
+Privacy. Nothing is sent until you join a room; Multiplayer > 'Allow multiplayer (uses the network)' is a master switch (also asked at the first run). See PRIVACY.md. Messages go through a free public broker
+(code letter E = EMQX, H = HiveMQ) over TLS and are encrypted with a key made from the room code, so
+the broker only sees random bytes. Anyone with the code can join, so share it only with friends;
+make a new room for a new group.
+
+Friends need the same or newer MMQ, normal internet (no port forwarding) and possibly to deal with
+a possible one-time Windows prompt (see Troubleshooting). If the connection drops, MMQ
+keeps working and retries; the head line shows 'room offline'.
+
+Team map layer. While in a room, everyone can add loot spots, POIs / extracts, notes and flags to a
+shared team layer. Right-click the map > 'Add new items to: Team layer' (or Tray > Multiplayer),
+then use the normal Add note / loot / POI items; they show with a teal ring for everyone in the
+room. Right-click a team item to edit or delete it. 'Team: flag this item' marks a built-in item as
+gone or wrong for the team; the built-in map data is never changed. If two people edit the same
+item, the newest edit wins. Deletes can always be undone: right-click > 'Recent team changes /
+restore' lists the last 50 changes; Ctrl+Z undoes your own last team edit. Edits made while offline
+are sent when the room is back. Files: data\team\(room id)\(map).json and history.jsonl; one backup
+a day in data_backups\team. Layers > 'Team map layer' hides it. Export / import. Tray > Multiplayer
+> 'Export team layer (this map / all maps)' writes its own file, e.g. customs_team_(room id).json;
+your own map data export (share pack) is separate and unchanged. 'Import a team layer file' adds
+items the room does not have and newer versions of ones it has (never replaces a newer edit), after
+a backup and a question.
+
+## 7b. Options (advanced)
+Clear screenshots... Tray > Options (advanced) > Clear screenshots... shows how many images and how
+many MB are in the Tarkov screenshot folder ([tarkov] screenshots in the ini) and, after you
+confirm, sends them to the Recycle Bin. Only .png / .jpg files directly in that folder; never a
+drive root or system folder. If pins or a route are open they are backed up first with their
+screenshots. It waits (refuses) while a recap is being made. There is no button on the map for it on
+purpose.
+
+Quest lines (stub): data\quests\quest_lines.json, [quests] lines_source=none; nothing is downloaded
+yet.
+
+## 8. Files
+
+```
+MiniMapQuest.ini         All settings
+pins\                    Pins, tracks, party.txt, pin backups
+data\quests\             Quest files (PvE / PvP / Seasonal), quest_lines.json
+tracks\                  Saved tracks (CSV + PNG)
+data\team\               Team map layer per room (shared edits)
+maps\                    Map images and data (downloaded on first run, see MAPDATA.md)
+docs\                    Changelogs and this guide
+MiniMapQuest.log         Log (Tray > Open log)
+```
+
+## 9. Data sources and credits
+Map data (map images, extracts, transits, spawns, loot containers, loose-loot spawns, locked doors,
+floors, quests) comes from the tarkov.dev community project (github.com/the-hideout/tarkov-dev, MIT;
+data from tarkov-api / tarkov-data-manager, GPL-3.0; map art by Shebuka, CC BY-NC-SA 4.0, non-
+commercial use only). Prices in info cards are a snapshot from the day the data was made. See
+THIRD_PARTY_NOTICES.md. Mini Map Quest is an unofficial fan tool and is not affiliated with or
+endorsed by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited.
+
