@@ -243,7 +243,7 @@ static void MpDoJoin(const std::wstring& code, const std::wstring& name) {
     if (!OssMpAllowed()) { MessageBoxW(g_hwnd, L"Multiplayer is switched off. Tick 'Allow multiplayer (uses the network)' in the Multiplayer menu to turn it on.", L"Mini Map Quest - Multiplayer", MB_OK | MB_ICONINFORMATION); return; }
     std::wstring err; std::wstring relay = IniGet(g_ini, L"share", L"relay_url", L"");
     if (!g_mp.Join(code, name, relay, g_hwnd, WM_MP_IN, WM_MP_STATE, err)) { MessageBoxW(g_hwnd, err.c_str(), L"Mini Map Quest - Multiplayer", MB_OK | MB_ICONWARNING); return; }
-    IniSet(L"share", L"enabled", L"1"); IniSet(L"share", L"room", g_mp.room.pretty); IniSet(L"share", L"name", g_mp.myName);
+    IniSet(L"share", L"enabled", L"1"); IniSet(L"share", L"room", g_mp.room.pretty); IniSet(L"share", L"name", g_mp.myName); g_share.name = g_mp.myName;
     if (!g_ly[LY_SHARE].on) { g_ly[LY_SHARE].on = true; SaveLayerStyle(LY_SHARE); }
     TeamOnJoin();
     SetTimer(g_hwnd, MP_TIMER, 1000, nullptr); Notice(L"Multiplayer: joining room " + g_mp.room.pretty + L" as " + g_mp.myName); Present(); }
@@ -408,20 +408,23 @@ static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double
               if (t > 1e8f) continue; float ex = cx + dx * t, ey = cy + dy * t, l = sqrtf(dx * dx + dy * dy); float ux = dx / l, uy = dy / l, kk = 8.f * k;
               PointF ar[3] = {{ex + ux * kk, ey + uy * kk}, {ex - uy * kk * 0.7f - ux * kk * 0.6f, ey + ux * kk * 0.7f - uy * kk * 0.6f}, {ex + uy * kk * 0.7f - ux * kk * 0.6f, ey - ux * kk * 0.7f - uy * kk * 0.6f}};
               SolidBrush eb(base); Pen eo(Color(255, 0, 0, 0), 2.f); g.DrawPolygon(&eo, ar, 3); g.FillPolygon(&eb, ar, 3);
-              if (!slim) { std::wstring el = p.name; if (!m->floors.empty()) el += L" - " + FloorCode(m, FloorAt(*m, p.x, p.y, p.z)); Text(g, el, std::clamp(ex - ux * 40 - 20, bx0, bx1 - 60), std::clamp(ey - uy * 22 - 7, by0, by1 - 14), 10.5f, base, true); } continue; } }
+              { std::wstring el = NameFloorLabelAt(p.name, m, p.x, p.y, p.z, L"player"); float es = slim ? 8.5f : 10.5f, tw = TextW(el, es, true);
+                Text(g, el, std::clamp(ex - ux * (slim ? 16.f : 40.f) - 6.f, bx0, std::max(bx0, bx1 - tw - 2.f)), std::clamp(ey - uy * (slim ? 12.f : 22.f) - 7.f, by0, std::max(by0, by1 - (slim ? 11.f : 14.f))), es, base, true); } continue; } }
         unsigned age = (unsigned)((now - p.posSeen) / 1000); int fl = m->floors.empty() ? -1 : FloorAt(*m, p.x, p.y, p.z); bool otherFloor = cf >= 0 && fl >= 0 && fl != cf;
         BYTE a = age > 300 ? 110 : age > 60 ? 170 : 255; if (otherFloor) a = (BYTE)std::min<int>(a, 150); Color c(a, base.GetR(), base.GetG(), base.GetB());
         float x2, y2; S(p.x + p.fx * 10, p.z + p.fz * 10, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) { dx = 0; dy = -1; l = 1; } dx /= l; dy /= l;
         float r = 7.f * k, L = 16.f * k; PointF tri[3] = {{x + dx * (r + L), y + dy * (r + L)}, {x - dy * r * 0.9f, y + dx * r * 0.9f}, {x + dy * r * 0.9f, y - dx * r * 0.9f}};
         SolidBrush cb(c); Pen ol(Color(a, 0, 0, 0), 2.5f * k); g.DrawPolygon(&ol, tri, 3); g.FillPolygon(&cb, tri, 3);
         if (otherFloor) { Pen ring(c, 2.f * k); g.DrawEllipse(&ring, x - r, y - r, 2 * r, 2 * r); } else { g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); Pen w(Color(a, 255, 255, 255), 1.5f * k); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r); }
-        std::wstring lab = p.name; if (otherFloor && fl >= 0 && fl < (int)m->floors.size()) lab += (fl > cf ? L" \u2191" : L" \u2193") + std::wstring(L" ") + m->floors[fl].name;
+        std::wstring lab = NameFloorLabel(p.name, m, fl, L"player"); if (otherFloor && fl >= 0 && fl < (int)m->floors.size()) lab += (fl > cf ? L" \u2191" : L" \u2193") + std::wstring(L" ") + m->floors[fl].name;
         if (age >= 60) lab += L"  " + std::to_wstring(age / 60) + L"m";
-        if (!slim) { double ox, oz; if (ExtRef(m, ox, oz)) { double u0_, v0_, u1_, v1_; ToImg(*m, ox, oz, u0_, v0_); ToImg(*m, p.x, p.z, u1_, v1_); wchar_t db[40]; swprintf(db, 40, L"  %.0f m %ls", hypot(p.x - ox, p.z - oz), CompassDir(u1_ - u0_, v1_ - v0_).c_str()); lab += db; } } if (!m->floors.empty()) lab += L" - " + FloorCode(m, FloorAt(*m, p.x, p.y, p.z)); Text(g, lab, x + r + 3, y - 8 * k, (slim ? 9.5f : 11.5f) * std::max(0.8f, LySz(LY_SHARE)), c, true); }
+        if (!slim) { double ox, oz; if (ExtRef(m, ox, oz)) { double u0_, v0_, u1_, v1_; ToImg(*m, ox, oz, u0_, v0_); ToImg(*m, p.x, p.z, u1_, v1_); wchar_t db[40]; swprintf(db, 40, L"  %.0f m %ls", hypot(p.x - ox, p.z - oz), CompassDir(u1_ - u0_, v1_ - v0_).c_str()); lab += db; } } Text(g, lab, x + r + 3, y - 8 * k, (slim ? 9.f : 11.5f) * std::max(0.85f, LySz(LY_SHARE)), c, true); }
     for (auto& pg : g_mp.pings) { if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y); Color base = MPCOL[pg.col & 7]; float ph = (float)((now / 120) % 10) / 10.f, rr = (10.f + 8.f * ph) * k;
         Pen p1(Color((BYTE)(255 * (1 - ph)), base.GetR(), base.GetG(), base.GetB()), 2.5f * k); g.DrawEllipse(&p1, x - rr, y - rr, 2 * rr, 2 * rr);
         PointF d[4] = {{x, y - 7 * k}, {x + 7 * k, y}, {x, y + 7 * k}, {x - 7 * k, y}}; SolidBrush b(base); Pen ol(Color(255, 0, 0, 0), 2.f); g.DrawPolygon(&ol, d, 4); g.FillPolygon(&b, d, 4);
-        { std::wstring pl = (pg.from == g_mp.myId ? std::wstring(L"you") : pg.name) + (pg.label.empty() ? L" ping" : L": " + pg.label); if (!m->floors.empty()) pl += L" - " + FloorCode(m, FloorAt(*m, pg.x, pg.y, pg.z)); Text(g, pl, x + 10 * k, y - 18 * k, slim ? 9.5f : 11.f, base, true); } } }
+        { std::wstring who = pg.from == g_mp.myId ? LocalPlayerName() : pg.name; if (TrimWs(who).empty()) who = L"player";
+          std::wstring pl = who + (pg.label.empty() ? L" ping" : L": " + pg.label); if (!m->floors.empty()) pl += L" -" + Lower(FloorCode(m, FloorAt(*m, pg.x, pg.y, pg.z)));
+          Text(g, pl, x + 10 * k, y - 18 * k, slim ? 9.f : 11.f, base, true); } } }
 
 // ---- --net-selftest <dir> [online]: crypto, room codes, MQTT framing, protocol; "online" adds two clients talking through the real brokers
 static int NetSelfTest(const std::wstring& dir, bool online) {

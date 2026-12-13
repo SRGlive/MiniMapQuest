@@ -48,8 +48,10 @@ Bottom buttons: Loot, POI, Spawns, Lyr (layers), Multiplayer, Map Control, Zoom,
 Markers, Quests, Mini. At the right: full screen, ? (Getting started), minimise, exit. The Getting
 started window opens on every launch until you tick "Don't show this on startup". The ? button
 still opens it after that. Hover a button for a tooltip. Floor buttons on the right switch floors
-on maps that have them. On those maps every pin is labelled with a short floor code (`G`, `2F`, `3F`,
-`U`) and the route is tagged where the floor changes. The same labels are on the mini HUD.
+on maps that have them. On those maps every pin, every friend's marker and the newest point of your
+route are labelled `Name -g`, `Name -2f` or `Name -u` (the name is `[share] name=`, or You). Earlier
+points where the route changes floor stay short (`g`, `2f`, `u`). A map with no floor plans shows
+the name only. The same labels are on the mini HUD.
 
 ## 4. Features
 Extract selector. POI menu > Extract > pick an exit. It gets a green ring, the head line shows its
@@ -57,7 +59,8 @@ name, distance and direction, and an arrow points to it when it is off screen. '
 selected extract' hides the rest. Saved per map.
 
 Mini HUD. Num* (or the Mini button) shows a small always-on-top map with the same pins and route as
-the main window, including floor codes. Right-click it for shape, zoom and Sync zoom. Opacity is
+the main window, including the name and floor labels (`Name -g`). Right-click it for shape, zoom
+and Sync zoom. Opacity is
 only `[mini] opacity` in the ini, and only while OBS mode is off. Hovering a marker shows its
 description in a fixed bar at the bottom (or a corner on square shapes). [mini] tip = bar | corner | follow.
 
