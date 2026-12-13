@@ -1,10 +1,10 @@
 # Privacy policy - Mini Map Quest
 
-Last updated: 2026-12-07 (version 0.7.0)
+Last updated: 2026-12-13 (version 0.7.0)
 
 **Short version:** Mini Map Quest (MMQ) has no accounts, no telemetry, no analytics, no ads, no crash reporting and no update checks.
 It does not transfer any information to other networked systems unless you specifically ask for it: the one-time map-data download you
-approve on the first run, and multiplayer after you create or join a room.
+approve on the first run, a quest-list refresh after you click Update quests, and multiplayer after you create or join a room.
 
 ## What stays on your PC
 Everything MMQ stores is in its own folder next to `MiniMapQuest.exe`: settings (`MiniMapQuest.ini`), a log (`MiniMapQuest.log`),
@@ -17,14 +17,23 @@ Nothing in it is uploaded. Delete the folder to remove everything (see "Uninstal
 - Whether `EscapeFromTarkov.exe` is running and where its window is (process list + window list; no handle to the game process is opened).
 - It does not read or write game memory, inject code, hook the game or send input to it.
 
-## Network use (the only two cases)
+## Network use (only when you ask)
 ### 1. Map-data download (first run, only after you click Yes)
 MMQ downloads one zip and its checksum file with an HTTPS GET from the project's GitHub release page (address in `[data] url` of the ini if you
 want to point it elsewhere). GitHub (and its CDN) sees your IP address and the request, as with any download; MMQ sends no identifier
 beyond a user-agent `MiniMapQuest/<version>`. The file is checked against its SHA-256 and unpacked next to the program. GitHub's policy:
 <https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement>.
 
-### 2. Multiplayer (only after you create or join a room)
+### 2. Quest refresh (only after you click Update quests)
+Nothing is contacted until you click **Update quests** in the quest manager, or the matching tray item. There is no timer and no check at startup.
+MMQ then sends one HTTPS POST to `api.tarkov.dev` (`/graphql`) with a quest query and the user-agent `MiniMapQuest/<version>`. The body is the query
+itself: no account, no quest progress, no file names. If that endpoint answers that the GraphQL server is unavailable (tarkov.dev retired it), MMQ
+instead downloads the public quest JSON with HTTPS GET from `json.tarkov.dev` (the PvE, PvP and PvP Seasonal task lists, plus the English names for
+tasks, traders and maps). That is the same public data tarkov.dev publishes for its own site (<https://tarkov.dev/api>). Your completed quests, ticked
+objectives and notes stay on this PC and are not uploaded. tarkov.dev (and its host) can see your IP address and the request, as with any download.
+A failed refresh leaves the quest files as they were.
+
+### 3. Multiplayer (only after you create or join a room)
 Nothing is sent until you join a room, and you can switch multiplayer off completely (first-run notice, or Multiplayer menu >
 *Allow multiplayer (uses the network)*; `[privacy] multiplayer=0` in the ini). While you are in a room MMQ connects over TLS to a free public MQTT broker -
 `broker.emqx.io` (EMQX) or `broker.hivemq.com` (HiveMQ), chosen by the first letter of the room code - with no username or password, and sends:

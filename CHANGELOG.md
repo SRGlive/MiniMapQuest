@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.7.0 - first open-source release (unreleased draft)
+- Quest manager: Update quests (also on the tray) checks tarkov.dev only when you click it. The check runs in the background. New and changed quests are merged into data\quests; completed quests, ticked objectives, notes and hand-typed quests stay. api.tarkov.dev is tried first; if that GraphQL endpoint is unavailable, the same public lists are read from json.tarkov.dev. The last check is stored in [quests] last_refresh.
 - Open-source (MIT). Source, build scripts and CI are public; releases are built by GitHub Actions and signed through SignPath Foundation.
 - Map data is no longer bundled: on first run MMQ asks, then downloads the community map-data pack (about 320 MB) over HTTPS, verifies its SHA-256 and unpacks it next to the exe (`--download-data` repeats it).
 - First-run privacy notice with a switch to turn multiplayer off for good; Multiplayer menu > "Allow multiplayer (uses the network)".

@@ -15,7 +15,8 @@ static void OssPrivacyFirstRun() {
     if (IniD(L"privacy", L"seen", 0) != 0) return;
     int r = MessageBoxW(nullptr,
         L"Mini Map Quest works fully offline: no account, no telemetry, no ads, no update checks.\n\n"
-        L"The only network feature is optional MULTIPLAYER. It does nothing until you create or join a room; then it connects to a free public "
+        L"Update quests (in the quest manager) does nothing until you click it. It only downloads the public quest list from tarkov.dev. Your progress is not uploaded.\n\n"
+        L"The other network feature is optional MULTIPLAYER. It does nothing until you create or join a room; then it connects to a free public "
         L"MQTT server (broker.emqx.io or broker.hivemq.com) and sends your chosen display name, map, position and route, end-to-end encrypted "
         L"with a key made from the room code. The server operator can still see your IP address and message timing.\n\n"
         L"The map data (about 320 MB) is not part of the program. MMQ will ask before it downloads it from the project's release page.\n\n"

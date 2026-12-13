@@ -155,6 +155,11 @@ static std::wstring QuestMapSummary(int cat, int qi) {
 static std::vector<std::pair<std::wstring, int>> QuestMapsFor(int cat, int qi) {
     std::vector<std::pair<std::wstring, int>> v; if (cat < 0 || cat > 2 || qi < 0 || qi >= (int)g_qc[cat].q.size()) return v; const Quest& q = g_qc[cat].q[qi]; const QLTask* T = QLTaskOf(cat, q);
     if (T) for (auto& k : T->maps) v.push_back({k, QLCount(T, k)}); std::wstring k = QuestMapKey(q.map); bool have = false; for (auto& p : v) if (p.first == k) have = true; if (!k.empty() && !have) v.push_back({k, 0}); return v; }
+// Drop the cached tarkov.dev spot files so the next quest click reads what Update quests just wrote. reshown = the quest on the map had its spots changed.
+static void QuestLocsInvalidate() { for (int c = 0; c < 3; c++) g_qlTried[c] = false; }
+static void QuestLocsReshow() {
+    if (!g_qv.on || g_qv.cat < 0 || g_qv.cat > 2) return; int c = g_qv.cat; std::wstring pref = g_qv.map;
+    for (int i = 0; i < (int)g_qc[c].q.size(); i++) if (g_qc[c].q[i].id == g_qv.qid) { bool ok = false; QuestViewShow(c, i, pref, &ok); return; } }
 
 // ---- --render-quest <pve|pvp|pvp_season|0..2> <taskId | quest name> <out.png> <width> [map=<key>] [layers=<mask>] [zoom=<n>]   offline check of the quest view
 static int QuestRenderCli(int argc, LPWSTR* argv) {
