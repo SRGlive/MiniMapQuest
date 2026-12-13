@@ -16,5 +16,6 @@
 - Removed the gunfire audio meter, gunfight cones and history, the mouse-hook fallback, and directional ticks on the route.
 - A full empty multiplayer trace no longer wipes a friend's route. Clear multiplayer markers / routes drops local trails, positions and pings and publishes `clear` (not retained) so the room drops yours. A new raid does the same.
 - Right-click Ping here brings the map window forward before the menu opens, so the click is not thrown away.
+- The Getting started window opens on every launch. Tick "Don't show this on startup" to stop that (`[help] skip_startup=1`). The ? button next to minimise still opens it.
 
 Earlier versions (0.1 - 0.6.7) were private builds and are not part of this repository's history.

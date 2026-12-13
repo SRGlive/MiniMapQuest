@@ -17,8 +17,9 @@ MiniMapQuest.ini, pins, data and tracks are kept next to MiniMapQuest.exe.
 good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). Run
 `MiniMapQuest.exe --download-data` to repeat that download later.
 - Start: double-click MiniMapQuest.exe. MMQ does not start with Windows. Starting it a second time
-just brings the running one to the front. The first time it opens, the Getting started window
-appears (also the ? button on the map window or tray icon > Getting started / Help).
+just brings the running one to the front. Getting started opens on every launch until you tick
+"Don't show this on startup". The ? button next to minimise, or tray icon > Getting started / Help,
+still opens it after that.
 - A Windows warning on the first start of a very new release is possible: see Troubleshooting.
 - Map detection: Auto reads the EFT logs. If the map is wrong or missing, use the Map button at the
 bottom and pick it.
@@ -44,8 +45,10 @@ Corner grip              Drag the bottom-right corner to resize
 ```
 
 Bottom buttons: Loot, POI, Spawns, Lyr (layers), Multiplayer, Map Control, Zoom, Map, Clear pins,
-Markers, Quests, Mini. Hover a button for a tooltip. Floor buttons on the right switch floors on
-maps that have them. On those maps every pin is labelled with a short floor code (`G`, `2F`, `3F`,
+Markers, Quests, Mini. At the right: full screen, ? (Getting started), minimise, exit. The Getting
+started window opens on every launch until you tick "Don't show this on startup". The ? button
+still opens it after that. Hover a button for a tooltip. Floor buttons on the right switch floors
+on maps that have them. On those maps every pin is labelled with a short floor code (`G`, `2F`, `3F`,
 `U`) and the route is tagged where the floor changes. The same labels are on the mini HUD.
 
 ## 4. Features

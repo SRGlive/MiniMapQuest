@@ -1,6 +1,6 @@
 
 // ================================================================ v0.6.7 in-app Getting started / Help window
-// Opened by the "?" button on the map window, by Tray > "Getting started / Help", and (public build only) once on the first run.
+// Opens on every launch unless [help] skip_startup=1. The ? button next to minimise, and Tray > Getting started / Help, always open it.
 // A plain resizable window with read-only text: no network, no sounds, nothing is written except [help] in the ini.
 static HWND g_helpHwnd = nullptr, g_helpEdit = nullptr, g_helpChk = nullptr, g_helpCopy = nullptr, g_helpClose = nullptr; static HFONT g_helpFont = nullptr; static int g_helpDpi = 96;
 enum { HELP_CHK = 9101, HELP_COPY, HELP_CLOSE };
@@ -33,7 +33,7 @@ static std::wstring HelpText() {
     L_(pub ? L"3. THE MAP WINDOW" : L"2. THE MAP WINDOW");
     L_(L"- Move it: drag the dark title strip at the top (it shows the version). Resize: drag an edge or corner. Lost or off-screen: tray icon > Reset window position.");
     L_(L"- Mouse wheel zooms; drag the map to pan; click a marker for its info card; right-click the map to add a note or spot.");
-    L_(L"- Bottom buttons (hover one for a tooltip): Loot, POI, Spawns, Lyr (layers on/off, size, colour), Multiplayer, Map Control (numpad / laptop / custom keys), Zoom, Map, Clear pins, Markers, Quests, Mini; at the right: ? (this help), full screen, minimise, exit. Floor buttons appear on the right edge on maps with several floors.");
+    L_(L"- Bottom buttons (hover one for a tooltip): Loot, POI, Spawns, Lyr (layers on/off, size, colour), Multiplayer, Map Control (numpad / laptop / custom keys), Zoom, Map, Clear pins, Markers, Quests, Mini; at the right: full screen, ? (this guide, next to minimise), minimise, exit. Floor buttons appear on the right edge on maps with several floors.");
     L_(L"- Markers (default Tracks): take a screenshot in Tarkov with your screenshot key (this guide assumes Insert; check Settings > Control). MMQ reads the position from the file name. Tracks extends your route. Pins drops a pin. Off pauses capture. The same menu clears or saves the track.");
     L_(L"- MMQ does not press the screenshot key for you. Doing that from inside the app would send input into Tarkov, and MMQ never does that. Press the key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside MMQ.");
     L_(L"- Mini HUD (Num*): a small always-on-top map. It draws the same pins and the same route as the main map, including a short floor code (G, 2F, U) on each pin and where the route changes floor. In-game map (Num/): a large map on the Tarkov monitor, Esc closes it.");
@@ -103,13 +103,13 @@ static std::wstring HelpText() {
     L_(L"- More detail: docs\\GUIDE.md and press F1 in the map window.");
     L_(L"");
     if (pub) { L_(L"Map data comes from the tarkov.dev community project (see THIRD_PARTY_NOTICES.md; non-commercial use). Escape from Tarkov is a trademark of Battlestate Games Limited; this tool is not affiliated with them."); L_(L""); }
-    L_(L"You can open this window again any time: the ? button on the map window, or tray icon > Getting started / Help.");
+    L_(L"This window opens every time Mini Map Quest starts. Tick \"Don't show this on startup\" to stop that. The ? button next to minimise, or tray icon > Getting started / Help, still opens it.");
     return t; }
 static void HelpLayout() {
     if (!g_helpHwnd) return; RECT rc; GetClientRect(g_helpHwnd, &rc); auto S = [&](int v) { return MulDiv(v, g_helpDpi, 96); };
     int m = S(10), bh = S(28), cw = rc.right, ch = rc.bottom, by = ch - m - bh;
     MoveWindow(g_helpEdit, m, m, cw - 2 * m, std::max(S(60), by - 2 * m), TRUE);
-    MoveWindow(g_helpChk, m, by + S(4), S(300), S(22), TRUE); MoveWindow(g_helpClose, cw - m - S(90), by, S(90), bh, TRUE); MoveWindow(g_helpCopy, cw - m - S(90) - S(8) - S(110), by, S(110), bh, TRUE); }
+    MoveWindow(g_helpChk, m, by + S(4), S(280), S(22), TRUE); MoveWindow(g_helpClose, cw - m - S(90), by, S(90), bh, TRUE); MoveWindow(g_helpCopy, cw - m - S(90) - S(8) - S(110), by, S(110), bh, TRUE); }
 static void HelpFont(HWND h) { UINT d = 96; typedef UINT(WINAPI * GDW)(HWND); if (auto f = (GDW)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")) d = f(h); if (!d) d = 96; g_helpDpi = (int)d;
     if (g_helpFont) DeleteObject(g_helpFont); g_helpFont = CreateFontW(-MulDiv(10, g_helpDpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     for (HWND c : {g_helpEdit, g_helpChk, g_helpCopy, g_helpClose}) if (c) SendMessageW(c, WM_SETFONT, (WPARAM)g_helpFont, TRUE); }
@@ -118,18 +118,18 @@ static LRESULT CALLBACK HelpProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_CREATE: {
         HINSTANCE hi = GetModuleHandleW(nullptr);
         g_helpEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10, h, nullptr, hi, nullptr);
-        g_helpChk = CreateWindowExW(0, L"BUTTON", L"Show this window every time MMQ starts", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CHK, hi, nullptr);
+        g_helpChk = CreateWindowExW(0, L"BUTTON", L"Don't show this on startup", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CHK, hi, nullptr);
         g_helpCopy = CreateWindowExW(0, L"BUTTON", L"Copy text", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_COPY, hi, nullptr);
         g_helpClose = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CLOSE, hi, nullptr);
         HelpFont(h); SetWindowTextW(g_helpEdit, HelpText().c_str()); SendMessageW(g_helpEdit, EM_SETSEL, 0, 0);
-        SendMessageW(g_helpChk, BM_SETCHECK, IniD(L"help", L"show_at_start", 0) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); return 0; }
+        SendMessageW(g_helpChk, BM_SETCHECK, IniD(L"help", L"skip_startup", 0) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); return 0; }
     case WM_SIZE: HelpLayout(); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = {MulDiv(520, g_helpDpi, 96), MulDiv(380, g_helpDpi, 96)}; return 0;
     case WM_DPICHANGED: { HelpFont(h); RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); HelpLayout(); return 0; }
     case WM_CTLCOLORSTATIC: if ((HWND)l == g_helpEdit) { SetTextColor((HDC)w, RGB(20, 20, 20)); SetBkColor((HDC)w, RGB(255, 255, 255)); return (LRESULT)GetStockObject(WHITE_BRUSH); } break;
     case WM_COMMAND: switch (LOWORD(w)) {
         case HELP_CLOSE: DestroyWindow(h); return 0;
-        case HELP_CHK: IniSet(L"help", L"show_at_start", SendMessageW(g_helpChk, BM_GETCHECK, 0, 0) == BST_CHECKED ? L"1" : L"0"); return 0;
+        case HELP_CHK: IniSet(L"help", L"skip_startup", SendMessageW(g_helpChk, BM_GETCHECK, 0, 0) == BST_CHECKED ? L"1" : L"0"); return 0;
         case HELP_COPY: { std::wstring t = HelpText(); if (OpenClipboard(h)) { EmptyClipboard(); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (t.size() + 1) * 2); if (g) { memcpy(GlobalLock(g), t.c_str(), (t.size() + 1) * 2); GlobalUnlock(g); SetClipboardData(CF_UNICODETEXT, g); } CloseClipboard(); } return 0; } }
         break;
     case WM_KEYDOWN: if (w == VK_ESCAPE) { DestroyWindow(h); return 0; } break;
@@ -147,8 +147,8 @@ static void HelpOpen(bool firstRun) {
     g_helpHwnd = CreateWindowExW(WS_EX_APPWINDOW, L"MMQHelpWnd", title.c_str(), WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, W, H, nullptr, nullptr, hi, nullptr);
     if (!g_helpHwnd) { Log(L"help window: CreateWindow failed (%lu)", GetLastError()); return; }
     HelpFont(g_helpHwnd); HelpLayout(); ShowWindow(g_helpHwnd, SW_SHOW); SetForegroundWindow(g_helpHwnd); IniSet(L"help", L"seen", L"1"); Log(L"help window opened%ls", firstRun ? L" (first run)" : L""); }
-static void HelpFirstRun() {   // public build: once on the first run (and again at every start when the box is ticked)
+static void HelpFirstRun() {   // every launch, unless [help] skip_startup=1 (the "Don't show this on startup" box)
 #ifdef MMQ_PUBLIC
-    if (IniD(L"help", L"seen", 0) == 0 || IniD(L"help", L"show_at_start", 0) != 0) HelpOpen(true);
+    if (IniD(L"help", L"skip_startup", 0) == 0) HelpOpen(true);
 #endif
 }

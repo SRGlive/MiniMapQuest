@@ -528,12 +528,12 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
     add(B_QUESTS, L"Quests", L"Open the quest manager (PvE / PvP / PvP Seasonal). Same as the tray menu. If it is already open, bring it to the front.", Color(255, 180, 160, 255), g_qHwnd != nullptr);
     add(B_MINI, L"Mini", L"Mini-map: show a small always-on-top HUD next to this window (press Mini again to close it)", Color(255, 120, 220, 255), g_mini);
     {   // window controls, right-aligned: stick-to-bottom toggle, minimise, exit
-        float bw[4] = {0.f, 26.f, 26.f, 26.f}, need = bw[1] + bw[2] + bw[3] + 26.f + 3 * gap;   // full screen, minimise, exit (Hide / On top removed)
+        float bw[4] = {0.f, 26.f, 26.f, 26.f}, need = bw[1] + bw[2] + bw[3] + 26.f + 3 * gap;   // full screen, help, minimise, exit
         float rx = (float)W - 10.f - need; if (rx < x) { y += ROWH; rows++; rx = (float)W - 10.f - need; }
-        v.push_back({B_HELP, RectF(rx, y, 26.f, bh), L"?", L"Getting started / help: install, hotkeys, the map window and multiplayer step by step (also tray icon > Getting started / Help; F1 = key overview)", Color(255, 120, 200, 255), false, -1});
-        rx += 26.f + gap;
         v.push_back({B_FULL, RectF(rx, y, bw[3], bh), L"", g_full ? L"Leave full screen (or double-click the strip)" : L"Full screen on this monitor (double-click the strip to restore)", Color(255, 220, 220, 220), g_full, -1});
         rx += bw[3] + gap;
+        v.push_back({B_HELP, RectF(rx, y, 26.f, bh), L"?", L"Getting started / help. Opens every launch unless you tick Don't show this on startup. This button still opens it after that (also tray > Getting started / Help; F1 = key overview).", Color(255, 120, 200, 255), false, -1});
+        rx += 26.f + gap;
         v.push_back({B_MIN, RectF(rx, y, bw[1], bh), L"\u2013", L"Minimise to the taskbar", Color(255, 220, 220, 220), false, -1});
         v.push_back({B_EXIT, RectF(rx + bw[1] + gap, y, bw[2], bh), L"\u2715", L"Exit Mini Map Quest (saves settings)", Color(255, 255, 90, 90), false, -1});
     }
@@ -1542,7 +1542,7 @@ static void DrawHelp(Graphics& g, int W, int H) {
     row(L"Options", L"Tray > Options (advanced): optional raid recap add-on (off by default) and Clear screenshots...");
     row(L"Team layer", L"In a room: right-click > Add new items to: Team layer; right-click a team item to edit / delete; Recent team changes restores; Tray > Multiplayer: export / import");
     row(L"Window hidden?", L"Tray > Show map lifts it above other windows; Tray > Reset window position centres it on the primary monitor");
-    row(L"?", L"The ? button (bottom right) or tray > Getting started / Help opens the step-by-step help window"); row(L"Multiplayer", L"The Multiplayer button (next to Lyr) opens the multiplayer panel (same commands as Tray > Multiplayer). It stays open until you click the button again or click outside; the dot shows you are in a room");
+    row(L"?", L"The ? button next to minimise opens Getting started, even if you turned off the startup window. Tray > Getting started / Help does the same."); row(L"Multiplayer", L"The Multiplayer button (next to Lyr) opens the multiplayer panel (same commands as Tray > Multiplayer). It stays open until you click the button again or click outside; the dot shows you are in a room");
     row(L"OBS", L"On by default: plain windows OBS Window Capture can see. Turn it off in the tray only if you want ini opacity.");
     row(L"Guide", L"docs\\MiniMapQuest_Guide.pdf next to the exe (setup, features, troubleshooting)");
     if (std::max(ys[0], ys[1]) > H - 4) { SolidBrush wb(Color(255, 255, 160, 60)); g.DrawString(L"(window too small to show everything - make it larger or use the guide)", -1, &bf, PointF(x0, (REAL)H - 18), &wb); }
