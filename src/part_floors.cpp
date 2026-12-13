@@ -74,7 +74,7 @@ static int FloorSelfTest(const std::wstring& outdir) {
       CHECK(m && CurFloor(m) >= 0 && m->floors[CurFloor(m)].id == L"technical", L"screenshot y=-3 on Lab -> " + FloorName(m, CurFloor(m)));
       shot(L"2026-10-04[12-12]_-200.0, 0.5, -350.0_0, 0, 0, 1_12.00 (0).png");
       CHECK(m && CurFloor(m) == -1, L"screenshot y=0.5 on Lab -> " + FloorName(m, CurFloor(m)));
-      CHECK(GetFileAttributesW((g_save + L"\\pins\\the-lab.txt").c_str()) == INVALID_FILE_ATTRIBUTES || g_noPinWrites, L"no pins written (g_noPinWrites)");
+      CHECK(GetFileAttributesW((g_dir + L"\\pins\\the-lab.txt").c_str()) == INVALID_FILE_ATTRIBUTES || g_noPinWrites, L"no pins written (g_noPinWrites)");
       g_pins.clear(); g_pinsMap.clear(); g_shotDir.clear(); }
     // 7. quest objective height picks the floor; clearing restores the old floor
     { QEnsureLoaded(); int done = 0; std::set<std::wstring> usedMaps;

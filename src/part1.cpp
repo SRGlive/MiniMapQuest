@@ -34,7 +34,7 @@
 using namespace Gdiplus;
 
 static const wchar_t* APPNAME = L"Mini Map Quest";
-static std::wstring g_dir, g_ini, g_log, g_save;   // g_dir = exe folder (maps, quests, docs). g_save = writable root (ini, pins, team, log); same as g_dir unless that folder is inside OneDrive
+static std::wstring g_dir, g_ini, g_log;
 
 // ---------------------------------------------------------------- utils
 static void Log(const wchar_t* fmt, ...) {
