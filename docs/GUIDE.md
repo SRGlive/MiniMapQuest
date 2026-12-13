@@ -12,10 +12,13 @@ code, reads game memory or sends input to the game, plays no sounds and changes 
 ## 2. Setup
 - Install: there is no installer. Unzip the release zip into a normal folder you can write to, e.g.
 C:\Users\<you>\MiniMapQuest. Do not run it from inside the zip and do not use Program Files:
-MiniMapQuest.ini, pins, data and tracks are kept next to MiniMapQuest.exe.
+MiniMapQuest.ini, pins, data and tracks are kept next to MiniMapQuest.exe. If that folder is inside
+OneDrive, the ini, pins, team data and the log are stored in the local MiniMapQuest folder instead
+(a one-time notice explains this). Maps and quest data still load from the program folder.
 - First run: a privacy notice asks whether multiplayer may be available (you can switch it off for
-good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). Run
-`MiniMapQuest.exe --download-data` to repeat that download later.
+good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). It also asks
+where Tarkov saves screenshots: OneDrive Documents, local Documents, or Browse. Tray > Set Tarkov
+Screenshots folder changes that later. Run `MiniMapQuest.exe --download-data` to repeat the map download.
 - Start: double-click MiniMapQuest.exe. MMQ does not start with Windows. Starting it a second time
 just brings the running one to the front. Getting started opens on every launch until you tick
 "Don't show this on startup". The ? button next to minimise, or tray icon > Getting started / Help,
@@ -153,8 +156,9 @@ OBS mode turns transparency off.
 Wrong or no map. Map button > pick the map, or Map > Auto to follow the EFT logs again. Check
 [tarkov] logs in the ini.
 
-No pins when I press Insert. Check the Shots button is ON and [tarkov] screenshots points to your
-EFT Screenshots folder.
+No pins when I press Insert. Markers must be Tracks or Pins (not Off). Tray > Set Tarkov Screenshots
+folder if the shots are not picked up. OneDrive often moves Documents, so the real folder is
+OneDrive\Documents\Escape from Tarkov\Screenshots rather than an empty Documents folder.
 
 Numpad or laptop keys do nothing. Map Control (or the tray) has the scheme you expect; NumLock on for
 the numpad; a map view is shown; check MiniMapQuest.log for 'hotkey' lines. Only one scheme is active.
@@ -213,9 +217,10 @@ yet.
 ## 8. Files
 
 ```
-MiniMapQuest.ini         All settings
-pins\                    Pins, tracks, party.txt, pin backups
-data\quests\             Quest files (PvE / PvP / Seasonal), quest_lines.json
+MiniMapQuest.ini         All settings. If the program folder is inside OneDrive, this file,
+                         pins\, data\team\ and the log are in the local MiniMapQuest folder.
+pins\                    Pins, tracks, party.txt
+data\quests\             Quest files (PvE / PvP / Seasonal), quest_lines.json (always next to the exe)
 tracks\                  Saved tracks (CSV + PNG)
 data\team\               Team map layer per room (shared edits)
 maps\                    Map images and data (downloaded on first run, see MAPDATA.md)

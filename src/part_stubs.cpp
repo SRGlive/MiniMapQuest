@@ -59,7 +59,7 @@ static bool ShareFromJson(const std::string& line, ShareMsg& m) {
     return m.type == L"hello" || m.type == L"pos" || m.type == L"trace" || m.type == L"bye"; }
 // Feed into the Party layer (pins\party.txt "name,x,z"). Only writes a file that MMQ created itself (first line "# shared traces (auto)"); a hand-made party.txt is never overwritten.
 static bool ShareFeedParty(const std::vector<ShareMsg>& msgs) {
-    std::wstring p = g_partyOverride.empty() ? g_dir + L"\\pins\\party.txt" : g_partyOverride; const wchar_t* HDR = L"# shared traces (auto)";
+    std::wstring p = g_partyOverride.empty() ? g_save + L"\\pins\\party.txt" : g_partyOverride; const wchar_t* HDR = L"# shared traces (auto)";
     if (GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES) { FILE* r = _wfopen(p.c_str(), L"r, ccs=UTF-8"); wchar_t first[64] = {}; if (r) { fgetws(first, 64, r); fclose(r); }
         if (wcsncmp(first, HDR, wcslen(HDR)) != 0) { Log(L"share: %ls was made by hand - not overwritten", p.c_str()); return false; } }
     std::map<std::wstring, ShareMsg> last; for (auto& m : msgs) if ((m.type == L"pos" || m.type == L"trace") && !m.player.empty()) { auto it = last.find(m.player); if (it == last.end() || m.seq >= it->second.seq) last[m.player] = m; }

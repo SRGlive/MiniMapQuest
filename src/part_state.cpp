@@ -66,10 +66,10 @@ static void QuestDrawOverlay(Graphics& g, MapDef* m, double u0, double v0, doubl
 static bool QuestBannerHit(int x, int y); static std::wstring QuestMapSummary(int cat, int qi); static std::vector<std::pair<std::wstring, int>> QuestMapsFor(int cat, int qi);
 static std::wstring QTitle(const std::wstring& k); static int QuestRenderCli(int argc, LPWSTR* argv);
 static void Notice(const std::wstring& s) { g_notice = s; g_noticeUntil = GetTickCount64() + 6000; Log(L"%ls", s.c_str()); }
-static std::wstring PinsFile(const std::wstring& k) { return g_dir + L"\\pins\\" + k + L".txt"; }
+static std::wstring PinsFile(const std::wstring& k) { return g_save + L"\\pins\\" + k + L".txt"; }
 static bool g_noPinWrites = false;   // --render-quest / --quest-selftest: never write pins\ (they only look at maps)
 static void SavePins() {
-    if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_dir + L"\\pins").c_str(), nullptr);
+    if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_save + L"\\pins").c_str(), nullptr);
     FILE* f = _wfopen(PinsFile(g_pinsMap).c_str(), L"w, ccs=UTF-8"); if (!f) return;
     fwprintf(f, L"raid=%ls\n", g_raid.c_str());
     for (auto& p : g_pins) fwprintf(f, L"%.3f %.3f %.3f %.5f %.5f %ls %.2f\n", p.x, p.y, p.z, p.fx, p.fz, p.when.c_str(), p.gh);
@@ -79,9 +79,9 @@ static void SavePins() {
 static float g_ovLw = 1.f;   // route line scale (full-map overview draws it thicker)
 struct TPt { double x, y, z, fx, fz; int seg; std::wstring when; double gh = -1; };
 static std::vector<TPt> g_trk; static bool g_trackOn = true, g_trkNewSeg = true, g_clearTrack = false;   // tracks until the ini says otherwise
-static std::wstring TrackFile(const std::wstring& k) { return g_dir + L"\\pins\\" + k + L".track.txt"; }
+static std::wstring TrackFile(const std::wstring& k) { return g_save + L"\\pins\\" + k + L".track.txt"; }
 static void SaveTrack() {
-    if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_dir + L"\\pins").c_str(), nullptr);
+    if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_save + L"\\pins").c_str(), nullptr);
     FILE* f = _wfopen(TrackFile(g_pinsMap).c_str(), L"w, ccs=UTF-8"); if (!f) return;
     for (auto& p : g_trk) fwprintf(f, L"%d %.3f %.3f %.3f %.5f %.5f %ls %.2f\n", p.seg, p.x, p.y, p.z, p.fx, p.fz, p.when.c_str(), p.gh); fclose(f);
 }

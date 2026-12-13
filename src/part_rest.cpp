@@ -289,7 +289,7 @@ struct PartyM { std::wstring name; double x, z; };
 static std::vector<PartyM> g_party; static FILETIME g_partyFt = {0, 0}; static ULONGLONG g_partyChk = 0;
 static void PartyLoad() {
     ULONGLONG now = GetTickCount64(); if (g_partyChk && now - g_partyChk < 1500) return; g_partyChk = now ? now : 1;
-    std::wstring p = g_dir + L"\\pins\\party.txt"; WIN32_FILE_ATTRIBUTE_DATA fa; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa)) { g_party.clear(); g_partyFt = {0, 0}; return; }
+    std::wstring p = g_save + L"\\pins\\party.txt"; WIN32_FILE_ATTRIBUTE_DATA fa; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &fa)) { g_party.clear(); g_partyFt = {0, 0}; return; }
     if (CompareFileTime(&fa.ftLastWriteTime, &g_partyFt) == 0) return; g_partyFt = fa.ftLastWriteTime; g_party.clear();
     FILE* f = _wfopen(p.c_str(), L"r, ccs=UTF-8"); if (!f) return; wchar_t line[512];
     while (fgetws(line, 512, f)) { std::wstring l = line; while (!l.empty() && (l.back() == L'\n' || l.back() == L'\r' || l.back() == L' ')) l.pop_back(); size_t a = l.find(L','); if (l.empty() || l[0] == L'#' || l[0] == L';' || a == std::wstring::npos) continue;
@@ -298,6 +298,7 @@ static void PartyLoad() {
     fclose(f); }
 // v0.6.6 window placement + Multiplayer button (part_win.cpp)
 static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
+static void ShotsSetupDialog(bool force);
 // v0.6.1 multiplayer (part_net.cpp)
 static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim); static std::wstring MpHeadSuffix();
 static void MpOnShot(const std::wstring& map, double x, double y, double z, double fx, double fz); static void MpOnNewRaid(); static void MpTrayAppend(HMENU m); static bool MpTrayCmd(int id);
@@ -579,11 +580,13 @@ static const wchar_t* HKSHORT[NHK] = {L"Zoom in", L"Zoom out", L"Pan up", L"Pan 
 static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
     auto bs = Buttons(W, H, m); RectF anchor; for (auto& b : bs) if (b.id == (g_menu == 1 ? B_LOOT : g_menu == 5 ? B_SPAWNS : B_POI)) anchor = b.r;
-    float top = anchor.Y; for (auto& b : bs) top = std::min(top, b.r.Y);
+    float barTop = 1e9f;   // top of the bottom toolbar only. Floor buttons sit on the right, near the top; they must not pull popups up there.
+    for (auto& b : bs) { if (b.id == B_LOOTBYFLOOR || (b.id > B_FLOOR0 && b.id < B_LYSUB0)) continue; barTop = std::min(barTop, b.r.Y); }
+    if (barTop > 1e8f) barTop = (float)H - 36.f;
     const float rh = 21.f;
     if (g_menu == 7) {   // v0.5.0 Layers panel: one row per element type: [x] name   - size +   colour swatch (click = next colour, last = default)
         for (auto& b : bs) if (b.id == B_LAYERS) anchor = b.r;
-        float pw = 420, ph = 30 + LY_COUNT * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = std::max(4.f, top - ph - 4); panel = RectF(px, py, pw, ph);
+        float pw = 420, ph = 30 + LY_COUNT * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_LYRESET, RectF(px + pw - 120, py + 5, 114, 20), L"Reset defaults", L"", Color(255, 230, 230, 230), false, -1});
         for (int i = 0; i < LY_COUNT; i++) { float y = py + 30 + i * rh;
             v.push_back({B_LY0 + 4 * i, RectF(px + 6, y, 232, rh - 1), LYTITLE[i], L"", LyCol(i, LYDEFCOL[i]), g_ly[i].on, -7});
@@ -594,14 +597,14 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     if (g_menu == 6) {   // Map picker: Auto + every loaded map (two columns when long)
         for (auto& b : bs) if (b.id == B_MAP) anchor = b.r;
         int n = (int)g_maps.size() + 1, cols = n > 8 ? 2 : 1, rows = (n + cols - 1) / cols; float cw = 190.f, pw = cols * cw + 12, ph = 30 + rows * rh + 8;
-        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         for (int i = 0; i < n; i++) { std::wstring lab = i == 0 ? L"Auto (EFT logs)" : g_maps[i - 1].title; bool cur = i == 0 ? g_manual == L"auto" : g_manual == g_maps[i - 1].key;
             if (i == 0 && FindMap(g_logMap)) lab += L": " + FindMap(g_logMap)->title;
             v.push_back({B_MMAP0 + i, RectF(px + 6 + (i / rows) * cw, py + 30 + (i % rows) * rh, cw - 4, rh - 1), lab, L"", Color(255, 230, 200, 120), cur, -5}); }
         return v; }
     if (g_menu == 4) {
         for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
-        float pw = 300, ph = 30 + 5 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        float pw = 300, ph = 30 + 5 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_MK_TRACK, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Tracks (default)", L"", Color(255, 90, 230, 255), g_markerMode == 0, -5});
         v.push_back({B_MK_PINS, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Pins", L"", Color(255, 255, 176, 70), g_markerMode == 1, -5});
         v.push_back({B_MK_OFF, RectF(px + 6, py + 30 + 2 * rh, pw - 12, rh - 1), L"Off (pause capture)", L"", Color(255, 180, 180, 186), g_markerMode == 2, -5});
@@ -610,7 +613,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 10) {   // Map Control: one scheme (numpad / laptop / custom), that scheme's bindings, map-feature toggles
         for (auto& b : bs) if (b.id == B_MAPCTRL) anchor = b.r;
-        const int rows = 3 + 1 + NHK + 1 + 3; float pw = 440, ph = 30 + rows * rh + 72, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        const int rows = 3 + 1 + NHK + 1 + 3; float pw = 440, ph = 30 + rows * rh + 72, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_CKRESET, RectF(px + pw - 158, py + 5, 150, 20), L"Reset custom keys", L"", Color(255, 230, 230, 230), false, -1});
         float y = py + 30;
         std::wstring labs[3] = {(g_scheme == 0 && !g_numpad) ? L"Numpad (default) - off, click to turn on" : L"Numpad (default)", L"Laptop (arrow keys, gentler)", L"Custom (remap any binding)"};
@@ -625,7 +628,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 5) {   // Spawns: one checkbox per type (icon + colour = legend), All / None; v0.5.9: each boss / other AI name nested below its type
         auto bn = SpNameList(m, SP_BOSS), on = SpNameList(m, SP_OTHER); g_spRows = SP_COUNT + (int)bn.size() + (int)on.size();
-        float pw = 340, ph = 30 + g_spRows * rh + 48, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        float pw = 340, ph = 30 + g_spRows * rh + 48, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_SPALL, RectF(px + pw - 104, py + 5, 46, 20), L"All", L"", Color(255, 230, 230, 230), (g_poi & SP_ALLMASK) == SP_ALLMASK, -1});
         v.push_back({B_SPNONE, RectF(px + pw - 54, py + 5, 48, 20), L"None", L"", Color(255, 230, 230, 230), (g_poi & SP_ALLMASK) == 0, -1});
         int row = 0, k = 0;
@@ -635,24 +638,24 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 3) {
         for (auto& b : bs) if (b.id == B_CLEAR) anchor = b.r;
-        float pw = 290, ph = 30 + 3 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        float pw = 290, ph = 30 + 3 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_MCLRSHOTS, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Also clear screenshots folder", L"", Color(255, 255, 160, 120), g_clearShots, -5});
         v.push_back({B_MCLRTRACK, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Also clear track (" + std::to_wstring(g_trk.size()) + L" points)", L"", Color(255, 90, 230, 255), g_clearTrack, -5});
         v.push_back({B_MCLRNOW, RectF(px + 6, py + 32 + 2 * rh, pw - 12, rh - 1), g_clearShots ? L"Clear pins + screenshots now" : L"Clear pins now", L"", Color(255, 255, 120, 100), false, -6});
         return v;
     }
     if (g_menu == 8) {   // v0.5.8 extract picker: only-selected toggle, None, every exit / transit of this map
-        auto ex = ExtList(m); const Poi* sel = ExtSel(m); float pw = 300, ph = 30 + (ex.size() + 2) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        auto ex = ExtList(m); const Poi* sel = ExtSel(m); float pw = 300, ph = 30 + (ex.size() + 2) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_EXTONLY, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Only show the selected extract", L"", Color(255, 90, 255, 120), g_extOnly, -5});
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"None (no extract selected)", L"", Color(255, 220, 220, 225), sel == nullptr, -5});
         for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (2 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"", PCOL[ex[i]->kind], ex[i] == sel, 100 + ex[i]->kind});
         return v; }
     if (g_menu == 9) {   // v0.7.0: Multiplayer panel, drawn in the map window (same open / close rules as Spawns)
         for (auto& b : bs) if (b.id == B_MPLAY) anchor = b.r;
-        MpFillMenu(v, panel, anchor.X, top, W); return v; }
+        MpFillMenu(v, panel, anchor.X, barTop, W); return v; }
     if (g_menu == 1) {
         int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0; float cw = 200.f, pw = 2 * cw + 12, ph = 30 + (rows + 1 + flRow) * rh + 8;
-        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_MHOVER, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Hover labels (name under the mouse)", L"", Color(255, 250, 245, 200), g_hoverOn, -5});
         if (flRow) v.push_back({B_LOOTBYFLOOR, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Loot by floor (only active floor)", L"When ON, only loot and locked doors on the selected floor are shown. When OFF, all are shown (off-floor loot faded).", Color(255, 150, 235, 170), g_lootByFloor, -5});
         v.push_back({B_MALL, RectF(px + pw - 104, py + 5, 46, 20), L"All", L"", Color(255, 230, 230, 230), (g_layers & L_ALLMASK) == L_ALLMASK, -1});
@@ -666,25 +669,28 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         static const wchar_t* names[6] = {L"T1  major areas", L"T2  smaller spots", L"T3  minor callouts", L"Exits + transits", L"BTR stops", L"Locked doors"};
         int counts[6] = {CountPoi(m, P_PLACE, 1), CountPoi(m, P_PLACE, 2), CountPoi(m, P_PLACE, 3), CountPoi(m, P_EXIT) + CountPoi(m, P_TRANSIT), CountPoi(m, P_BTR), CountPoi(m, P_DOOR)};
         static const int icon[6] = {-2, -3, -4, 100 + P_EXIT, 100 + P_BTR, 100 + P_DOOR};
-        float pw = 260, ph = 30 + 7 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        float pw = 260, ph = 30 + 7 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         { const Poi* e = ExtSel(m); v.push_back({B_EXTPICK, RectF(px + 6, py + 32 + 6 * rh, pw - 12, rh - 1), L"Extract: " + (e ? e->text : std::wstring(L"none")) + L"  \u25B8", L"", Color(255, 90, 255, 120), false, -6}); }   // v0.5.8
         for (int k = 0; k < 6; k++) { Color c = k < 3 ? (k == 0 ? Color(255, 255, 240, 205) : k == 1 ? Color(255, 220, 228, 238) : Color(255, 180, 192, 205)) : PCOL[k == 3 ? P_EXIT : k == 4 ? P_BTR : P_DOOR];
             v.push_back({B_MPOI0 + bits[k], RectF(px + 6, py + 30 + k * rh, pw - 12, rh - 1), std::wstring(names[k]) + L"  " + std::to_wstring(counts[k]), L"", c, ((g_poi >> bits[k]) & 1) != 0, icon[k]}); }
     }
     return v;
 }
-// v0.5.1: every popup stays fully inside the client area. It opens upward from its button; if that runs past the top it is moved down
-// (it may cover the button bar); if it is taller than the window, the rows scroll (mouse wheel) under a fixed header (title, All / None / Reset).
+// Every bottom-toolbar popup opens upward from its button, bottom edge just above the bar. If it is taller
+// than the space above the bar, that bottom edge stays put and the rows scroll. It is not slid down to the top of the window.
 static int g_menuScroll = 0, g_menuScrollMax = 0, g_menuLast = 0; static const float MENU_HDR = 28.f;
 static std::vector<Btn> MenuItems(int W, int H, MapDef* m, RectF& panel) {
     auto v = MenuItems0(W, H, m, panel); if (v.empty()) { g_menuScrollMax = 0; return v; }
     if (g_menu != g_menuLast) { g_menuLast = g_menu; g_menuScroll = 0; }
-    const float top = 4.f, bot = (float)H - 4.f, left = 4.f, right = (float)W - 4.f;
-    float dx = 0, dy = 0; if (panel.GetRight() > right) dx = right - panel.GetRight(); if (panel.X + dx < left) dx = left - panel.X; if (panel.Y < top) dy = top - panel.Y;
-    panel.X += dx; panel.Y += dy; for (auto& b : v) { b.r.X += dx; b.r.Y += dy; }
+    const float margin = 4.f, left = margin, right = (float)W - margin, minTop = margin, maxBot = (float)H - margin;
+    float dx = 0; if (panel.GetRight() > right) dx = right - panel.GetRight(); if (panel.X + dx < left) dx = left - panel.X;
+    panel.X += dx; for (auto& b : v) b.r.X += dx;
     if (panel.Width > right - left) panel.Width = right - left;
-    float over = panel.GetBottom() - bot; g_menuScrollMax = over > 0 ? (int)ceil(over) : 0; g_menuScroll = std::clamp(g_menuScroll, 0, g_menuScrollMax);
-    if (over > 0) { panel.Height = bot - panel.Y; float hdr = panel.Y + MENU_HDR; std::vector<Btn> o;
+    if (panel.GetBottom() > maxBot) { float dy = maxBot - panel.GetBottom(); panel.Y += dy; for (auto& b : v) b.r.Y += dy; }
+    float cut = minTop - panel.Y; if (cut < 0) cut = 0;
+    if (cut > 0) { panel.Y = minTop; panel.Height -= cut; for (auto& b : v) b.r.Y += cut; }
+    g_menuScrollMax = cut > 0.5f ? (int)ceil(cut) : 0; g_menuScroll = std::clamp(g_menuScroll, 0, g_menuScrollMax);
+    if (g_menuScrollMax > 0) { float hdr = panel.Y + MENU_HDR; std::vector<Btn> o;
         for (auto& b : v) { if (b.r.Y < hdr - 1) { o.push_back(b); continue; } b.r.Y -= (float)g_menuScroll; if (b.r.Y >= hdr - 1 && b.r.GetBottom() <= panel.GetBottom() + 0.5f) o.push_back(b); }
         v.swap(o); }
     return v; }
@@ -1766,7 +1772,7 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225 };
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_SHOW, L"Show map");
@@ -1799,6 +1805,7 @@ static void TrayMenu() {
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     MapEditAppendTray(m);
     RecapTrayAppend(m);   // v0.6.5 Options (advanced): raid recap add-on, Clear screenshots...
+    AppendMenuW(m, MF_STRING, ID_SETSHOTS, L"Set Tarkov Screenshots folder\u2026");
     AppendMenuW(m, MF_STRING, ID_FOLDER, L"Open folder (config, pins)"); AppendMenuW(m, MF_STRING, ID_EDITMAP, L"Open own loot folder…"); AppendMenuW(m, MF_STRING, ID_LOG, L"Open log");
     AppendMenuW(m, MF_STRING, ID_EXIT, L"Exit Mini Map Quest");
     POINT pt; GetCursorPos(&pt); SetForegroundWindow(g_hwnd);
@@ -2193,7 +2200,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (id == ID_MINI) SetMini(!g_mini); else if (id == ID_COLLAPSE) SetCollapsed(true);
         else if (id == ID_CLEAR) ClearPins();
         else if (id == ID_MARK_TRACK) SetMarkerMode(0); else if (id == ID_MARK_PINS) SetMarkerMode(1); else if (id == ID_MARK_OFF) SetMarkerMode(2);
-        else if (id == ID_FOLDER) ShellExecuteW(nullptr, L"open", g_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+        else if (id == ID_SETSHOTS) { ShotsSetupDialog(true); ScanScreenshots(false); Present(); }
+        else if (id == ID_FOLDER) ShellExecuteW(nullptr, L"open", g_save.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else if (id == ID_EDITMAP) { std::wstring d = OwnLootDir(); QMkDirs(d); ShellExecuteW(nullptr, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL); Log(L"opened own loot folder: %ls", d.c_str()); }
         else if (id == ID_LOG) ShellExecuteW(nullptr, L"open", g_log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else if (id == ID_EXIT) ExitApp();
@@ -2242,12 +2250,181 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     }
     return DefWindowProcW(h, msg, w, l);
 }
+// ---------------------------------------------------------------- OneDrive + Tarkov Screenshots folder
+// FOLDERID_Documents (knownfolders.h only defines the symbol when INITGUID is set).
+static const GUID kFolderDocs = {0xFDD39AD0, 0x238F, 0x46AF, {0xAD, 0xB4, 0x6C, 0x85, 0x48, 0x03, 0x69, 0xC7}};
+static const GUID kCLSID_FileOpenDialog = {0xDC1C5A9C, 0xE88A, 0x4DDE, {0xA5, 0xA1, 0x60, 0xF8, 0x2A, 0x20, 0xAE, 0xF7}};
+static const GUID kIID_FileOpenDialog = {0xD57C7288, 0xD4AD, 0x4768, {0xBE, 0x02, 0x9D, 0x96, 0x95, 0x32, 0xD9, 0x60}};
+static const GUID kIID_ShellItem = {0x43826D1E, 0xE718, 0x42EE, {0xBC, 0x55, 0xA1, 0xE2, 0x61, 0xC3, 0x7B, 0xFE}};
+static const wchar_t* kShotTail = L"\\Escape from Tarkov\\Screenshots";
+static bool g_saveRedirect = false;
+static std::wstring TrimW(std::wstring s) {
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t' || s.back() == L'\r' || s.back() == L'\n')) s.pop_back();
+    size_t i = 0; while (i < s.size() && (s[i] == L' ' || s[i] == L'\t')) i++; return s.substr(i); }
+static std::wstring NormPath(std::wstring p) {
+    for (auto& c : p) if (c == L'/') c = L'\\';
+    while (p.size() > 3 && (p.back() == L'\\' || p.back() == L' ')) p.pop_back(); return Lower(p); }
+static bool PathEq(const std::wstring& a, const std::wstring& b) { return NormPath(a) == NormPath(b); }
+static std::wstring EnvVar(const wchar_t* n) { wchar_t b[1024]; DWORD nch = GetEnvironmentVariableW(n, b, 1024); return (!nch || nch >= 1024) ? L"" : std::wstring(b); }
+static bool PathInOneDrive(const std::wstring& path) {
+    std::wstring p = NormPath(path);
+    if (p.find(L"\\onedrive") != std::wstring::npos || p.rfind(L"onedrive\\", 0) == 0 || p == L"onedrive") return true;
+    for (const wchar_t* ev : {L"OneDrive", L"OneDriveConsumer", L"OneDriveCommercial"}) {
+        std::wstring root = NormPath(EnvVar(ev)); if (root.size() < 3) continue;
+        if (p == root || p.rfind(root + L"\\", 0) == 0) return true; }
+    return false; }
+static std::wstring KnownDocuments() {
+    PWSTR p = nullptr; if (FAILED(SHGetKnownFolderPath(kFolderDocs, 0, nullptr, &p)) || !p) return L"";
+    std::wstring s = p; CoTaskMemFree(p); return s; }
+static int CountPng(const std::wstring& dir) {   // -1 missing, else .png files directly in the folder
+    if (!DirExists(dir)) return -1; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*.png").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return 0;
+    int n = 0; do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) n++; } while (FindNextFileW(h, &fd)); FindClose(h); return n; }
+static std::wstring ShotStatus(const std::wstring& p) {
+    int n = CountPng(p);
+    if (n < 0) return L"This folder was not found yet. Tarkov creates it the first time you take a screenshot.";
+    if (n == 0) return L"Folder found. No .png screenshots in it yet.";
+    return L"Folder found, " + std::to_wstring(n) + L" .png screenshot(s)."; }
+static void ApplyWritableRoot() {
+    g_save = g_dir; g_saveRedirect = false;
+    if (PathInOneDrive(g_dir)) {
+        std::wstring local = Expand(L"%LOCALAPPDATA%\\MiniMapQuest");
+        if (!local.empty() && local.find(L'%') == std::wstring::npos) {
+            SHCreateDirectoryExW(nullptr, local.c_str(), nullptr);
+            if (DirExists(local)) { g_save = local; g_saveRedirect = true; } } }
+    g_ini = g_save + L"\\MiniMapQuest.ini"; g_log = g_save + L"\\MiniMapQuest.log";
+    if (g_saveRedirect) Log(L"OneDrive: program folder %ls is inside OneDrive. ini, pins, team data and log -> %ls (maps and quests stay in the program folder)", g_dir.c_str(), g_save.c_str()); }
+static void OneDriveNoticeOnce() {
+    if (!g_saveRedirect) return; if (IniGet(g_ini, L"onedrive", L"noticed", L"") == L"1") return;
+    std::wstring m = L"Mini Map Quest is running from a OneDrive folder.\n\nYour settings, pins, team data and log are saved here so OneDrive does not sync them and cause conflicts:\n"
+        + g_save + L"\n\nMaps and quest data still load from the program folder. This notice is shown once.";
+    MessageBoxW(nullptr, m.c_str(), L"Mini Map Quest - OneDrive", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
+    IniSet(L"onedrive", L"noticed", L"1"); }
+struct ShotCand { std::wstring path; std::wstring why; int png = -1; bool exists = false; };
+static void AddShotCand(std::vector<ShotCand>& v, const std::wstring& path, const std::wstring& why) {
+    if (path.empty() || path.find(L'%') != std::wstring::npos) return;
+    std::wstring n = NormPath(path); for (auto& c : v) if (NormPath(c.path) == n) return;
+    ShotCand c; c.path = path; c.why = why; c.png = CountPng(path); c.exists = c.png >= 0; v.push_back(c); }
+static ShotCand PickShotCand(const std::vector<ShotCand>& v) {
+    for (auto& c : v) if (c.exists && c.png > 0) return c;
+    for (auto& c : v) if (c.exists) return c;
+    if (!v.empty()) return v.front();
+    ShotCand c; c.path = Expand(L"%USERPROFILE%\\Documents") + kShotTail; c.why = L"no Screenshots folder found; falling back to the local Documents folder"; c.png = CountPng(c.path); c.exists = c.png >= 0; return c; }
+static std::wstring LocalShotsPath() { return Expand(L"%USERPROFILE%\\Documents") + kShotTail; }
+static ShotCand OneDriveShotsCand() {
+    std::vector<ShotCand> v; std::wstring docs = KnownDocuments();
+    if (!docs.empty() && PathInOneDrive(docs)) AddShotCand(v, docs + kShotTail, L"Windows Documents folder is OneDrive");
+    if (!EnvVar(L"OneDrive").empty()) AddShotCand(v, EnvVar(L"OneDrive") + L"\\Documents" + kShotTail, L"%OneDrive%\\Documents");
+    if (!EnvVar(L"OneDriveConsumer").empty()) AddShotCand(v, EnvVar(L"OneDriveConsumer") + L"\\Documents" + kShotTail, L"%OneDriveConsumer%\\Documents");
+    std::wstring up = Expand(L"%USERPROFILE%"); if (!up.empty() && up.find(L'%') == std::wstring::npos) AddShotCand(v, up + L"\\OneDrive\\Documents" + kShotTail, L"%USERPROFILE%\\OneDrive\\Documents");
+    if (v.empty()) { ShotCand c; c.path = Expand(L"%USERPROFILE%") + L"\\OneDrive\\Documents" + kShotTail; c.why = L"%USERPROFILE%\\OneDrive\\Documents"; c.png = CountPng(c.path); c.exists = c.png >= 0; return c; }
+    return PickShotCand(v); }
+static ShotCand BestShotsCand() {
+    std::vector<ShotCand> v; std::wstring docs = KnownDocuments();
+    if (!docs.empty()) AddShotCand(v, docs + kShotTail, PathInOneDrive(docs) ? L"OneDrive Documents detected (Windows Documents folder)" : L"Windows Documents folder");
+    ShotCand od = OneDriveShotsCand(); AddShotCand(v, od.path, od.why);
+    std::wstring up = Expand(L"%USERPROFILE%"); if (!up.empty() && up.find(L'%') == std::wstring::npos) AddShotCand(v, up + L"\\OneDrive\\Documents" + kShotTail, L"%USERPROFILE%\\OneDrive\\Documents");
+    AddShotCand(v, LocalShotsPath(), L"local Documents folder");
+    ShotCand best = PickShotCand(v);
+    if (best.exists && best.png > 0) best.why += L"; folder has .png screenshots";
+    else if (best.exists) best.why += L"; folder exists";
+    else best.why += L"; folder not found yet";
+    return best; }
+static bool ShotsIsStock(const std::wstring& raw, const std::wstring& expanded) {
+    std::wstring r = TrimW(raw); if (r.empty() || Lower(r) == L"auto") return true;
+    if (PathEq(expanded, LocalShotsPath())) return true;
+    if (Lower(r) == Lower(L"%USERPROFILE%\\Documents\\Escape from Tarkov\\Screenshots")) return true;
+    return false; }
+static void ShotsResolveMemory() {
+    std::wstring raw = TrimW(IniGet(g_ini, L"tarkov", L"screenshots", L"%USERPROFILE%\\Documents\\Escape from Tarkov\\Screenshots"));
+    std::wstring exp = Expand(raw); bool set = IniGet(g_ini, L"tarkov", L"screenshots_set", L"") == L"1";
+    ShotCand best = BestShotsCand();
+    if (set && DirExists(exp)) { g_shotDir = exp; Log(L"screenshots folder: %ls (saved path)", g_shotDir.c_str()); return; }
+    if (!ShotsIsStock(raw, exp) && DirExists(exp)) { g_shotDir = exp; Log(L"screenshots folder: %ls (custom path kept)", g_shotDir.c_str()); return; }
+    g_shotDir = best.path;
+    if ((set || !raw.empty()) && !exp.empty() && !DirExists(exp)) Log(L"screenshots folder: saved path missing (%ls). Using %ls (%ls)", exp.c_str(), g_shotDir.c_str(), best.why.c_str());
+    else Log(L"screenshots folder: %ls (%ls)", g_shotDir.c_str(), best.why.c_str()); }
+static bool ShotsNeedAsk() {
+    std::wstring raw = TrimW(IniGet(g_ini, L"tarkov", L"screenshots", L"")); std::wstring exp = Expand(raw);
+    bool set = IniGet(g_ini, L"tarkov", L"screenshots_set", L"") == L"1";
+    if (set && DirExists(exp)) return false;
+    if (!ShotsIsStock(raw, exp) && DirExists(exp)) return false;   // explicit custom path that exists: do not overwrite it
+    return true; }
+static int CALLBACK BrowseStartCb(HWND hwnd, UINT msg, LPARAM, LPARAM data) { if (msg == BFFM_INITIALIZED && data) SendMessageW(hwnd, BFFM_SETSELECTIONW, TRUE, data); return 0; }
+static std::wstring PickShotFolder(HWND owner, const std::wstring& start) {
+    std::wstring begin = start; while (!begin.empty() && !DirExists(begin)) { size_t s = begin.find_last_of(L"\\/"); if (s == std::wstring::npos || s < 3) break; begin.resize(s); }
+    HRESULT co = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); bool uninit = (co == S_OK); std::wstring result;
+    IFileOpenDialog* dlg = nullptr;
+    if (SUCCEEDED(CoCreateInstance(kCLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, kIID_FileOpenDialog, (void**)&dlg)) && dlg) {
+        DWORD opt = 0; dlg->GetOptions(&opt); dlg->SetOptions(opt | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST | FOS_NOCHANGEDIR);
+        dlg->SetTitle(L"Escape from Tarkov Screenshots folder");
+        IShellItem* folder = nullptr;
+        if (!begin.empty() && SUCCEEDED(SHCreateItemFromParsingName(begin.c_str(), nullptr, kIID_ShellItem, (void**)&folder)) && folder) { dlg->SetFolder(folder); folder->Release(); }
+        if (SUCCEEDED(dlg->Show(owner))) { IShellItem* item = nullptr; if (SUCCEEDED(dlg->GetResult(&item)) && item) { PWSTR path = nullptr; if (SUCCEEDED(item->GetDisplayName(SIGDN_FILESYSPATH, &path)) && path) { result = path; CoTaskMemFree(path); } item->Release(); } }
+        dlg->Release();
+    } else {
+        wchar_t buf[MAX_PATH] = {}; BROWSEINFOW bi = {}; bi.hwndOwner = owner; bi.lpszTitle = L"Select the Escape from Tarkov Screenshots folder";
+        bi.ulFlags = BIF_RETURNONLYFSDIRS | BIF_NEWDIALOGSTYLE | BIF_EDITBOX; bi.lpfn = BrowseStartCb; bi.lParam = (LPARAM)begin.c_str();
+        PIDLIST_ABSOLUTE pidl = SHBrowseForFolderW(&bi); if (pidl) { if (SHGetPathFromIDListW(pidl, buf)) result = buf; CoTaskMemFree(pidl); } }
+    if (uninit) CoUninitialize(); return result; }
+static int g_ssChoice = 0; static bool g_ssDone = false; static std::wstring g_ssCustom, g_ssOd, g_ssLocal;
+static LRESULT CALLBACK ShotsDlgProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    switch (msg) {
+    case WM_COMMAND: {
+        int id = LOWORD(w);
+        if (id == 101) { g_ssChoice = 1; DestroyWindow(h); return 0; }
+        if (id == 102) { g_ssChoice = 2; DestroyWindow(h); return 0; }
+        if (id == 103) { std::wstring start = DirExists(g_ssOd) ? g_ssOd : DirExists(g_ssLocal) ? g_ssLocal : KnownDocuments(); std::wstring p = PickShotFolder(h, start);
+            if (!p.empty()) { g_ssCustom = p; g_ssChoice = 3; DestroyWindow(h); } return 0; }
+        if (id == IDCANCEL) { DestroyWindow(h); return 0; } break; }
+    case WM_CTLCOLOREDIT: { HDC dc = (HDC)w; SetBkColor(dc, GetSysColor(COLOR_BTNFACE)); SetTextColor(dc, GetSysColor(COLOR_WINDOWTEXT)); return (LRESULT)GetSysColorBrush(COLOR_BTNFACE); }
+    case WM_CLOSE: DestroyWindow(h); return 0;
+    case WM_DESTROY: g_ssDone = true; return 0; }
+    return DefWindowProcW(h, msg, w, l); }
+static void ShotsCommit(const std::wstring& path, const wchar_t* mode) {
+    g_shotDir = path; IniSet(L"tarkov", L"screenshots", path); IniSet(L"tarkov", L"screenshots_mode", mode); IniSet(L"tarkov", L"screenshots_set", L"1");
+    Log(L"screenshots folder set (%ls): %ls", mode, path.c_str()); }
+static int ShotsDefaultButton(const std::wstring& od, const std::wstring& local) {
+    int op = CountPng(od), lp = CountPng(local);
+    if (op > 0) return 101; if (lp > 0) return 102;
+    if (op >= 0 && lp < 0) return 101; if (lp >= 0 && op < 0) return 102;
+    if (PathInOneDrive(od) || !EnvVar(L"OneDrive").empty() || !EnvVar(L"OneDriveConsumer").empty()) return 101;
+    return 102; }
+static void ShotsSetupDialog(bool force) {
+    if (!force && !ShotsNeedAsk()) return;
+    ShotCand od = OneDriveShotsCand(); g_ssOd = od.path; g_ssLocal = LocalShotsPath(); g_ssChoice = 0; g_ssCustom.clear(); g_ssDone = false;
+    static bool reg = false; HINSTANCE hi = GetModuleHandleW(nullptr);
+    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = ShotsDlgProc; wc.hInstance = hi; wc.lpszClassName = L"MMQShotsDlg"; wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); RegisterClassW(&wc); reg = true; }
+    int def = ShotsDefaultButton(g_ssOd, g_ssLocal);
+    const int W = 680, H = 520; RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
+    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_TOPMOST, L"MMQShotsDlg", L"Mini Map Quest - Tarkov screenshots", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+        (wa.left + wa.right - W) / 2, (wa.top + wa.bottom - H) / 2, W, H, g_hwnd, nullptr, hi, nullptr); if (!h) return;
+    HFONT f = (HFONT)GetStockObject(DEFAULT_GUI_FONT); NONCLIENTMETRICSW ncm = {sizeof ncm}; if (SystemParametersInfoW(SPI_GETNONCLIENTMETRICS, sizeof ncm, &ncm, 0)) f = CreateFontIndirectW(&ncm.lfMessageFont);
+    auto C = [&](const wchar_t* cls, const wchar_t* t, DWORD st, int x, int y, int w, int hh, int id) { HWND c = CreateWindowExW(0, cls, t, WS_CHILD | WS_VISIBLE | st, x, y, w, hh, h, (HMENU)(INT_PTR)id, hi, nullptr); SendMessageW(c, WM_SETFONT, (WPARAM)f, TRUE); return c; };
+    auto note = [&](const std::wstring& t, int x, int y, int w, int hh, int id) { return C(L"EDIT", t.c_str(), ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, x, y, w, hh, id); };
+    note(L"Where does Escape from Tarkov save screenshots?\r\n\r\nMini Map Quest reads your position from those file names. It does not press the screenshot key. On Windows 10 and 11, OneDrive often moves Documents, so the real folder is under OneDrive\\Documents instead of an empty Documents folder.", 16, 12, 640, 96, 10);
+    C(L"BUTTON", L"Default \u2014 OneDrive enabled", WS_TABSTOP | (def == 101 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), 16, 116, 640, 30, 101);
+    note(g_ssOd, 28, 150, 620, 34, 11);
+    note(od.why + L".  " + ShotStatus(g_ssOd), 28, 184, 620, 34, 12);
+    C(L"BUTTON", L"Default \u2014 no OneDrive", WS_TABSTOP | (def == 102 ? BS_DEFPUSHBUTTON : BS_PUSHBUTTON), 16, 226, 640, 30, 102);
+    note(g_ssLocal, 28, 260, 620, 34, 13);
+    note(ShotStatus(g_ssLocal), 28, 294, 620, 32, 14);
+    C(L"BUTTON", L"Browse\u2026", WS_TABSTOP | BS_PUSHBUTTON, 16, 336, 160, 30, 103);
+    note(L"Pick any folder. You can change this later from the tray icon: Set Tarkov Screenshots folder.", 188, 336, 460, 40, 15);
+    if (g_hwnd) EnableWindow(g_hwnd, FALSE);
+    ShowWindow(h, SW_SHOW); SetForegroundWindow(h);
+    MSG m; while (!g_ssDone && GetMessageW(&m, nullptr, 0, 0) > 0) { if (IsDialogMessageW(h, &m)) continue; TranslateMessage(&m); DispatchMessageW(&m); }
+    if (g_hwnd) { EnableWindow(g_hwnd, TRUE); SetForegroundWindow(g_hwnd); }
+    if (f != GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(f);
+    if (g_ssChoice == 1) ShotsCommit(g_ssOd, L"onedrive");
+    else if (g_ssChoice == 2) ShotsCommit(g_ssLocal, L"local");
+    else if (g_ssChoice == 3 && !g_ssCustom.empty()) ShotsCommit(g_ssCustom, L"custom");
+    else Log(L"screenshots setup: closed without a choice (using %ls for this run)", g_shotDir.c_str()); }
 static void WriteDefaultIni() {
     if (GetFileAttributesW(g_ini.c_str()) != INVALID_FILE_ATTRIBUTES) return;
     FILE* f = _wfopen(g_ini.c_str(), L"w, ccs=UTF-16LE"); if (!f) return;
     fwprintf(f, L"; Mini Map Quest settings. Exit the overlay (tray icon > Exit) before editing, then start it again.\n"
                 L"; No global hotkeys: everything is on the buttons along the bottom of the window.\n"
-                L"[tarkov]\n; EFT screenshots folder (Insert key in game)\nscreenshots=%%USERPROFILE%%\\Documents\\Escape from Tarkov\\Screenshots\n"
+                L"[tarkov]\n; EFT screenshots folder. The first run asks (OneDrive Documents, local Documents, or Browse). Tray > Set Tarkov Screenshots folder changes it.\nscreenshots=%%USERPROFILE%%\\Documents\\Escape from Tarkov\\Screenshots\n"
                 L"; EFT Logs folder: auto = find from the registry / Steam / BSG paths\nlogs=auto\n; auto | customs | woods | factory | interchange | reserve | shoreline | lighthouse | streets-of-tarkov | ground-zero | the-lab | the-labyrinth | terminal  (Map button)\nmap=auto\n"
                 L"[overlay]\n; window width in px; height follows the map aspect up to max_height\nwidth=760\nmax_height=900\n"
                 L"; screen position (virtual desktop px; saved when you drag the title strip). -1,-1 = top-right of the primary monitor\nx=-1\ny=-1\nopacity=0.9\n; 1 = OBS mode (default): plain windows OBS Window Capture can record. Opacity above is ignored while OBS mode is on; it applies only if obs_mode=0.\nobs_mode=1\n"
@@ -2293,7 +2470,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); g_dir = exe; g_dir = g_dir.substr(0, g_dir.find_last_of(L'\\'));
-    g_ini = g_dir + L"\\MiniMapQuest.ini"; g_log = g_dir + L"\\MiniMapQuest.log";
+    ApplyWritableRoot();
     typedef BOOL(WINAPI * SDAC)(HANDLE); if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) f((HANDLE)-4);
     GdiplusStartupInput gsi; ULONG_PTR gtok; GdiplusStartup(&gtok, &gsi, nullptr);
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
@@ -2313,7 +2490,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
       if (mode == L"off") { g_markerMode = 2; g_trackOn = tr != L"0"; }
       else if (mode == L"pins" || (mode.empty() && tr == L"0")) { g_markerMode = 1; g_trackOn = false; }
       else { g_markerMode = 0; g_trackOn = true; } }
-    g_shotDir = Expand(IniGet(g_ini, L"tarkov", L"screenshots", L"%USERPROFILE%\\Documents\\Escape from Tarkov\\Screenshots"));
+    ShotsResolveMemory();
 
     if (argc >= 5 && wcscmp(argv[1], L"--overview-full") == 0) return RenderOverviewFull(argv[2], argv[3], argv[4], argc >= 6 ? std::wstring(argv[5]) : std::wstring());   // background renderer for backups
     if (argc >= 3 && wcscmp(argv[1], L"--clearshots-selftest") == 0) { int r = ClearShotsSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.5
@@ -2419,8 +2596,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argExit) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; }   // --exit with nothing running: nothing to do
     OssPrivacyFirstRun();   // v0.7.0: first-run privacy notice + choice to switch multiplayer off
     { bool forceData = argc >= 2 && wcscmp(argv[1], L"--download-data") == 0; if (OssEnsureData(forceData)) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; } }   // v0.7.0: map data is downloaded on first run
+    ShotsSetupDialog(false); OneDriveNoticeOnce();
     { WIN32_FILE_ATTRIBUTE_DATA fa; if (GetFileAttributesExW(g_log.c_str(), GetFileExInfoStandard, &fa) && (((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow) > 4ull * 1024 * 1024) {   // v0.5.9: log over 4 MB is moved (not deleted) to the logs folder
-        std::wstring ld = g_dir + L"\\logs"; CreateDirectoryW(ld.c_str(), nullptr); SYSTEMTIME st; GetLocalTime(&st); wchar_t nm[64]; swprintf(nm, 64, L"\\MiniMapQuest_%04d%02d%02d_%02d%02d%02d.log", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
+        std::wstring ld = g_save + L"\\logs"; CreateDirectoryW(ld.c_str(), nullptr); SYSTEMTIME st; GetLocalTime(&st); wchar_t nm[64]; swprintf(nm, 64, L"\\MiniMapQuest_%04d%02d%02d_%02d%02d%02d.log", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         if (MoveFileW(g_log.c_str(), (ld + nm).c_str())) Log(L"log rotated: previous log moved to logs%ls", nm); } }
     Log(L"---- start Mini Map Quest " MMQ_VER L" (%ls)  screenshots=%ls  markers=%d", exe, g_shotDir.c_str(), g_markerMode);   // v0.5.6: draft map switch + no mouse hook while Tarkov is closed
     CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // shell dialogs

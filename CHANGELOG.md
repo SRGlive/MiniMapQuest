@@ -1,6 +1,9 @@
 # Changelog
 
 ## 0.7.0 - first open-source release (unreleased draft)
+- Tarkov Screenshots folder: the first run asks with three choices (OneDrive Documents, local Documents, or Browse). The choice is saved (`[tarkov] screenshots`, `screenshots_mode`, `screenshots_set`) and is asked again only if that folder is missing. Tray > Set Tarkov Screenshots folder changes it later. A saved custom folder that exists is left alone.
+- If Mini Map Quest itself is inside a OneDrive folder, settings, pins, team data and the log are stored under the local MiniMapQuest folder (a one-time notice). Maps and quest data still load from the program folder.
+- Toolbar menus (Map Control, Multiplayer, Loot, POI, Spawns, Markers, Map, and the rest) open just above the bottom bar, lined up with their button, instead of at the top of the window.
 - Open-source (MIT). Source, build scripts and CI are public; releases are built by GitHub Actions and signed through SignPath Foundation.
 - Map data is no longer bundled: on first run MMQ asks, then downloads the community map-data pack (about 320 MB) over HTTPS, verifies its SHA-256 and unpacks it next to the exe (`--download-data` repeats it).
 - First-run privacy notice with a switch to turn multiplayer off for good; Multiplayer menu > "Allow multiplayer (uses the network)".
