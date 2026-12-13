@@ -1,6 +1,6 @@
 // ---------------------------------------------------------------- state
 static HWND g_hwnd; static NOTIFYICONDATAW g_nid; static UINT WM_TASKBAR = 0;
-static bool g_visible = true, g_collapsed = false, g_shots = true; static int g_layers = 0;   // layers bitmask
+static bool g_visible = true, g_collapsed = false; static int g_markerMode = 0; static int g_layers = 0;   // g_markerMode: 0 tracks, 1 pins, 2 off
 static int g_zoom = 1; static double g_cu = -1, g_cv = -1;   // zoom level (ZOOMS) and view centre (map image px)
 static std::wstring g_mMsg; static ULONGLONG g_mMsgUntil = 0;
 static float g_mkScale = 1.f; static bool g_slimPins = false;   // mini HUD: smaller loot/POI markers, slim pins
@@ -41,6 +41,16 @@ static std::wstring FloorShort(const MapDef* m, int fi) {
     if (fi < 0 || !m || fi >= (int)m->floors.size()) return L"G"; const std::wstring& id = m->floors[fi].id;
     if (id == L"underground") return L"UG"; if (id == L"bunkers") return L"BNK"; if (id == L"tunnels") return L"TUN"; if (id == L"technical") return L"TECH"; if (id == L"garage") return L"GAR";
     if (id.size() >= 3 && iswdigit(id[0])) return id.substr(0, 1) + L"F"; return id; }
+
+// Short floor code for marker tags. Ground (and any floor that is not above ground) is G.
+// A numbered plan is 1F, 2F, 3F... Underground, basement, bunker, tunnel, technical and garage plans are U.
+static std::wstring FloorCode(const MapDef* m, int fi) {
+    if (!m || fi < 0 || fi >= (int)m->floors.size()) return L"G";
+    const auto& F = m->floors[fi]; const std::wstring& id = F.id;
+    if (id == L"underground" || id == L"bunkers" || id == L"tunnels" || id == L"technical" || id == L"garage" || id == L"basement" || F.level < 0) return L"U";
+    if (F.level <= 0) return L"G";
+    if (!id.empty() && iswdigit(id[0])) { std::wstring c = std::wstring(1, id[0]) + L"F"; return c == L"1F" && F.level <= 0 ? L"G" : c; }
+    wchar_t b[8]; swprintf(b, 8, L"%dF", F.level); return b; }
 static bool OffFloor(const MapDef* m, double x, double y, double z) { return m && !m->floors.empty() && FloorAt(*m, x, y, z) != CurFloor(m); }
 static void Present(bool fast); static void PresentMini(); static int FloorSelfTest(const std::wstring& outdir);
 static void SetFloor(MapDef* m, int fi, const wchar_t* why) {
@@ -68,7 +78,7 @@ static void SavePins() {
 // ---- manual Track layer: screenshots taken while Track is ON form a route (pins\<map>.track.txt), separate from pins
 static float g_ovLw = 1.f;   // route line scale (full-map overview draws it thicker)
 struct TPt { double x, y, z, fx, fz; int seg; std::wstring when; double gh = -1; };
-static std::vector<TPt> g_trk; static bool g_trackOn = false, g_trkNewSeg = true, g_clearTrack = false;
+static std::vector<TPt> g_trk; static bool g_trackOn = true, g_trkNewSeg = true, g_clearTrack = false;   // tracks until the ini says otherwise
 static std::wstring TrackFile(const std::wstring& k) { return g_dir + L"\\pins\\" + k + L".track.txt"; }
 static void SaveTrack() {
     if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_dir + L"\\pins").c_str(), nullptr);
@@ -81,33 +91,18 @@ static void LoadTrack(const std::wstring& k) {
     while (p < w.size()) { size_t e = w.find(L'\n', p); if (e == std::wstring::npos) e = w.size(); std::wstring ln = w.substr(p, e - p); p = e + 1;
         TPt q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%d %lf %lf %lf %lf %lf %63ls %lf", &q.seg, &q.x, &q.y, &q.z, &q.fx, &q.fz, t, &q.gh) >= 6) { q.when = t; g_trk.push_back(q); } }
 }
-// v0.5.3: persisted gunfight marks (position + aim of each screenshot taken while the clustered-screenshot heuristic said "fight")
-struct GfMark { double x, y, z, fx, fz; std::wstring when; };
-static std::vector<GfMark> g_gf;
-static std::wstring GunfightFile(const std::wstring& k) { return g_dir + L"\\pins\\" + k + L".gunfight.txt"; }
-static void SaveGunfights() {
-    if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_dir + L"\\pins").c_str(), nullptr);
-    FILE* f = _wfopen(GunfightFile(g_pinsMap).c_str(), L"w, ccs=UTF-8"); if (!f) return;
-    for (auto& p : g_gf) fwprintf(f, L"%.3f %.3f %.3f %.5f %.5f %ls\n", p.x, p.y, p.z, p.fx, p.fz, p.when.c_str()); fclose(f);
-}
-static void LoadGunfights(const std::wstring& k) {
-    g_gf.clear(); if (k.empty()) return; std::string s; if (!ReadAll(GunfightFile(k), s)) return;
-    std::wstring w = Utf8(s); size_t p = (!w.empty() && w[0] == 0xFEFF) ? 1 : 0;
-    while (p < w.size()) { size_t e = w.find(L'\n', p); if (e == std::wstring::npos) e = w.size(); std::wstring ln = w.substr(p, e - p); p = e + 1;
-        GfMark q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%lf %lf %lf %lf %lf %63ls", &q.x, &q.y, &q.z, &q.fx, &q.fz, t) >= 5) { q.when = t; g_gf.push_back(q); } }
-}
 // ---- pin backups: before any clear, copy pins\<map>.txt (+ .track.txt when the track is cleared) to pin_backups\<Map>_YYYY-MM-DD_HHMM_<day|night|unknown>\
 // The copied files keep the live format, so restoring = copying them back into pins\.
 static std::wstring DayNight(const std::vector<double>& hours) {   // EFT night ~22:00-05:00 in-game; majority vote over known hours
     int d = 0, n = 0; for (double h : hours) { if (h < 0) continue; if (h >= 5.0 && h < 22.0) d++; else n++; } return d + n == 0 ? L"unknown" : d >= n ? L"day" : L"night"; }
 static bool StartOverview(const std::wstring& dir, const std::wstring& k, const std::wstring& caption);
-static bool ParseShot(const std::wstring& name, double& x, double& y, double& z, double q[4]);
+static bool ParseScreenshot(const std::wstring& name, double& x, double& y, double& z, double q[4]);
 // copy the EFT screenshots that created these pins / track points (matched by the position in the file name) into dir\screenshots
 static int CopyRaidShots(const std::wstring& dir, const std::vector<Pin>& pins, const std::vector<TPt>& trk) {
     if (g_shotDir.empty() || (pins.empty() && trk.empty())) return 0; int n = 0; std::wstring sd = dir + L"\\screenshots";
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_shotDir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return 0;
     auto near3 = [](double a, double b) { return fabs(a - b) < 0.006; };
-    do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; double x, y, z, q[4]; if (!ParseShot(fd.cFileName, x, y, z, q)) continue;
+    do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; double x, y, z, q[4]; if (!ParseScreenshot(fd.cFileName, x, y, z, q)) continue;
         bool hit = false; for (auto& p : pins) if (near3(p.x, x) && near3(p.y, y) && near3(p.z, z)) { hit = true; break; }
         if (!hit) for (auto& t : trk) if (near3(t.x, x) && near3(t.y, y) && near3(t.z, z)) { hit = true; break; }
         if (!hit) continue; if (!n) CreateDirectoryW(sd.c_str(), nullptr);
@@ -127,7 +122,6 @@ static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pi
         FILE* f = _wfopen((dir + L"\\" + k + L".txt").c_str(), L"w, ccs=UTF-8"); if (f) { fwprintf(f, L"raid=%ls\n", raid.c_str());
             for (auto& p : pins) fwprintf(f, L"%.3f %.3f %.3f %.5f %.5f %ls %.2f\n", p.x, p.y, p.z, p.fx, p.fz, p.when.c_str(), p.gh); fclose(f); } else ok = false; }
     if (withTrack && !g_trk.empty()) ok = CopyFileW(TrackFile(k).c_str(), (dir + L"\\" + k + L".track.txt").c_str(), FALSE) && ok;
-    if (withTrack && !g_gf.empty()) CopyFileW(GunfightFile(k).c_str(), (dir + L"\\" + k + L".gunfight.txt").c_str(), FALSE);   // v0.5.3
     double h0 = 99, h1 = -1; for (double h : hrs) if (h >= 0) { h0 = std::min(h0, h); h1 = std::max(h1, h); }
     if (FILE* f = _wfopen((dir + L"\\info.txt").c_str(), L"w, ccs=UTF-8")) {
         fwprintf(f, L"map=%ls\ndate=%04d-%02d-%02d\nstart=%ls\nend=%ls\npins=%d\ntrack_points=%d\nraid_id=%ls\ndaynight=%ls\n", M.c_str(), st.wYear, st.wMonth, st.wDay,
@@ -145,7 +139,7 @@ static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pi
 }
 static void LoadPins(const std::wstring& k) {
     if (k != g_pinsMap || g_trk.empty()) LoadTrack(k); else g_trkNewSeg = true;   // map change / new raid -> next track point starts a new segment
-    g_pins.clear(); g_pinsMap = k; LoadGunfights(k); if (k.empty()) return; std::string s; if (!ReadAll(PinsFile(k), s)) return;
+    g_pins.clear(); g_pinsMap = k; if (k.empty()) return; std::string s; if (!ReadAll(PinsFile(k), s)) return;
     std::wstring w = Utf8(s); std::wstring fileRaid; size_t p = 0;
     while (p < w.size()) { size_t e = w.find(L'\n', p); if (e == std::wstring::npos) e = w.size(); std::wstring ln = w.substr(p, e - p); p = e + 1;
         if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
@@ -154,7 +148,6 @@ static void LoadPins(const std::wstring& k) {
     // pins belong to a raid: if the logs show a different raid on this map now, start fresh
     if (g_clearOnRaid && g_manual == L"auto" && g_logMap == k && !g_raid.empty() && fileRaid != g_raid && (!g_pins.empty() || !g_trk.empty())) {
         bool t = !g_trk.empty(); BackupPins(k, g_pins, t, fileRaid, L"new raid auto-clear"); g_pins.clear(); SavePins();
-        if (t) { g_trk.clear(); g_trkNewSeg = true; SaveTrack(); Log(L"track cleared for the new raid"); }
-        if (!g_gf.empty()) { g_gf.clear(); SaveGunfights(); } }
+        if (t) { g_trk.clear(); g_trkNewSeg = true; SaveTrack(); Log(L"track cleared for the new raid"); } }
 }
 

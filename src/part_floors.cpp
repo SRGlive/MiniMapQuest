@@ -37,6 +37,14 @@ static int FloorSelfTest(const std::wstring& outdir) {
         FloorStep(m, 1); CHECK(CurFloor(m) == -1, L"bunkers + up = ground"); } }
     { std::set<UINT> seen; bool dup = false; for (int i = 0; i < NHK; i++) { if (i == 12) continue; if (!seen.insert(HKDEF[i]).second) dup = true; }   // 12 = Ctrl+Num/ (same vk as Num/, other modifier)
       CHECK(!dup && HKDEF[10] == VK_NUMPAD9 && HKDEF[11] == VK_NUMPAD3, L"hotkeys: floor_up = Num9 (0x69), floor_down = Num3 (0x63), no clash with the other numpad keys; Num7 / Num1 unused"); }
+    { bool alt = false, shift = false, pagePlain = false, dupL = false;
+      for (int i = 0; i < NHK; i++) { if (LKDEFMOD[i] & MOD_ALT) alt = true; if (LKDEFMOD[i] & MOD_SHIFT) shift = true; if ((LKDEF[i] == VK_PRIOR || LKDEF[i] == VK_NEXT) && LKDEFMOD[i] == 0) pagePlain = true;
+        for (int j = i + 1; j < NHK; j++) if (LKDEF[i] == LKDEF[j] && LKDEFMOD[i] == LKDEFMOD[j]) dupL = true; }
+      CHECK(!alt && !shift && !pagePlain && !dupL, L"laptop keys: no Alt, no Shift, no plain Page Up/Down, no two actions on one combo");
+      CHECK(LKDEF[2] == VK_UP && LKDEFMOD[2] == 0 && LKDEF[3] == VK_DOWN && LKDEF[4] == VK_LEFT && LKDEF[5] == VK_RIGHT && LKDEF[0] == VK_UP && LKDEFMOD[0] == MOD_CONTROL && LKDEF[1] == VK_DOWN && LKDEFMOD[1] == MOD_CONTROL, L"laptop: arrows pan, Ctrl+Up / Ctrl+Down zoom");
+      CHECK(LKDEF[10] == VK_HOME && LKDEFMOD[10] == 0 && LKDEF[11] == VK_END && LKDEFMOD[11] == 0 && LKDEF[6] == VK_RIGHT && LKDEFMOD[6] == MOD_CONTROL && LKDEF[7] == VK_LEFT && LKDEFMOD[7] == MOD_CONTROL, L"laptop: Home / End floors, Ctrl+Right info, Ctrl+Left recenter");
+      CHECK(LKDEF[9] == VK_HOME && LKDEFMOD[9] == MOD_CONTROL && LKDEF[8] == VK_END && LKDEFMOD[8] == MOD_CONTROL && LKDEF[12] == VK_NEXT && LKDEFMOD[12] == MOD_CONTROL, L"laptop: Ctrl+Home mini, Ctrl+End in-game, Ctrl+Page Down cycle");
+      CHECK(HkPanFrac(false) < 0.15 && HkPanFrac(true) < 0.05 && HkZoomGap() > 180 && HkFloorGap() > 220 && HkPanMin() >= 100, L"laptop timing is gentler than the numpad (smaller pan, slower zoom and floor)"); }
     // 4. renders: every floor of every map at 1x, plus close-ups; the overlay must change the picture
     g_layers = 0; g_poi = 3; g_W = 900; g_H = 0; g_collapsed = false; g_menu = 0; g_card.on = false; g_qvMap.clear();
     for (auto& mm : g_maps) { MapDef* m = &mm; if (m->floors.empty() || !m->img) continue; g_manual = m->key; g_pins.clear(); g_pinsMap = m->key; g_trk.clear(); g_zoom = 1; g_cu = g_cv = -1;
@@ -55,11 +63,11 @@ static int FloorSelfTest(const std::wstring& outdir) {
         Bitmap b(900, H, PixelFormat32bppPARGB); Render(b, 900, H, m, pins); Color c0 = px(b, pins[0]), c1 = px(b, pins[1]); SavePng(b, outdir + L"\\floor_interchange_2nd_pins.png");
         wchar_t t[200]; swprintf(t, 200, L"interchange 2nd floor: latest pin (y=30) solid red %d,%d,%d; ground pin (y=20) faded %d,%d,%d (floor_interchange_2nd_pins.png)", c1.GetR(), c1.GetG(), c1.GetB(), c0.GetR(), c0.GetG(), c0.GetB());
         CHECK(CurFloor(m) >= 0 && m->floors[CurFloor(m)].id == L"2nd" && c1.GetR() > 200 && c1.GetG() < 90 && c0.GetR() < 200, t); g_pins.clear(); g_floorSel.clear(); } }
-    // 6. screenshot auto-floor through the real ScanShots path (shots folder in the test dir, pins never written)
+    // 6. screenshot auto-floor through the real ScanScreenshots path (shots folder in the test dir, pins never written)
     { MapDef* m = FindMap(L"the-lab"); std::wstring sd = outdir + L"\\shots"; CreateDirectoryW(sd.c_str(), nullptr);
       WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((sd + L"\\*.png").c_str(), &fd); if (h != INVALID_HANDLE_VALUE) { do DeleteFileW((sd + L"\\" + fd.cFileName).c_str()); while (FindNextFileW(h, &fd)); FindClose(h); }
-      g_shotDir = sd; g_shots = true; g_trackOn = false; g_manual = L"the-lab"; g_pinsMap.clear(); g_pins.clear(); g_seen.clear(); g_floorSel.clear(); ScanShots(true);
-      auto shot = [&](const wchar_t* n) { FILE* f = _wfopen((sd + L"\\" + n).c_str(), L"wb"); if (f) fclose(f); ScanShots(false); };
+      g_shotDir = sd; g_markerMode = 1; g_trackOn = false; g_manual = L"the-lab"; g_pinsMap.clear(); g_pins.clear(); g_seen.clear(); g_floorSel.clear(); ScanScreenshots(true);
+      auto shot = [&](const wchar_t* n) { FILE* f = _wfopen((sd + L"\\" + n).c_str(), L"wb"); if (f) fclose(f); ScanScreenshots(false); };
       shot(L"2026-10-04[12-10]_-200.0, 5.1, -350.0_0, 0, 0, 1_12.00 (0).png");
       CHECK(m && g_pins.size() == 1 && CurFloor(m) >= 0 && m->floors[CurFloor(m)].id == L"2nd", L"screenshot y=5.1 on Lab -> " + FloorName(m, CurFloor(m)) + L" (pins in memory: " + std::to_wstring(g_pins.size()) + L")");
       shot(L"2026-10-04[12-11]_-200.0, -3.0, -350.0_0, 0, 0, 1_12.00 (0).png");

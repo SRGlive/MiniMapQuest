@@ -9,5 +9,5 @@ EXTRA=""
 [ -n "$DATA_PATH" ] && EXTRA="-DMMQ_OSS_DATA_PATH=L\"/$DATA_PATH\""
 cat part1.cpp part_state.cpp part_log.cpp part_oss.cpp part_quest.cpp part_stubs.cpp part_rest.cpp part_net.cpp part_edit.cpp part_team.cpp part_recap.cpp part_win.cpp part_help.cpp part_qview.cpp part_floors.cpp > MiniMapQuest.cpp
 ${PREFIX}windres MiniMapQuest.rc -O coff -o MiniMapQuest_res.o
-${PREFIX}g++ -std=c++17 -O2 -Wall -Wno-unused -municode -mwindows -static -s -Wl,--no-insert-timestamp $EXTRA MiniMapQuest.cpp MiniMapQuest_res.o -o MiniMapQuest.exe -lgdiplus -lcomctl32 -lshlwapi -lole32 -lwinmm -luxtheme -luuid -lwinhttp -lbcrypt
+${PREFIX}g++ -std=c++17 -O2 -Wall -Wno-unused -municode -mwindows -static -s -Wl,--no-insert-timestamp $EXTRA MiniMapQuest.cpp MiniMapQuest_res.o -o MiniMapQuest.exe -lgdiplus -lcomctl32 -lshlwapi -lole32 -luxtheme -luuid -lwinhttp -lbcrypt
 ls -la MiniMapQuest.exe && sha256sum MiniMapQuest.exe

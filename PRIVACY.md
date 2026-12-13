@@ -14,9 +14,7 @@ Nothing in it is uploaded. Delete the folder to remove everything (see "Uninstal
 ## What MMQ reads on your PC
 - The *Escape from Tarkov* log files (to know which map you are on) and the **file names** of your screenshots (the game writes your
   in-game position into them). It does not read the images.
-- Whether `EscapeFromTarkov.exe` is running and where its window is (process list + window list; no handle to the game process is opened) and,
-  for optional gunfight tagging, the peak level of that program's audio session through the Windows audio-meter interface. Nothing is recorded,
-  played or changed; `[gunfight_meter] enabled=0` turns it off.
+- Whether `EscapeFromTarkov.exe` is running and where its window is (process list + window list; no handle to the game process is opened).
 - It does not read or write game memory, inject code, hook the game or send input to it.
 
 ## Network use (the only two cases)

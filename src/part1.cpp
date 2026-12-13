@@ -2,7 +2,7 @@
 // It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
 // Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
 #define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
-#define MMQ_OSS 1      // open-source build: no low-level mouse hook, no PowerShell add-on, first-run privacy choice, map-data download
+#define MMQ_OSS 1      // open-source build: no PowerShell add-on, first-run privacy choice, map-data download
 #define MMQ_VER L"0.7.0"   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
 #ifndef UNICODE
 #define UNICODE
@@ -16,16 +16,8 @@
 #include <commdlg.h>
 #include <objidl.h>
 #include <gdiplus.h>
-#include <mmdeviceapi.h>
-#include <audiopolicy.h>
-#include <endpointvolume.h>
 #include <winhttp.h>   // v0.6.1 multiplayer: secure WebSocket (TLS by Windows)
 #include <bcrypt.h>    // v0.6.1 multiplayer: SHA-256, PBKDF2, AES-256-GCM
-// v0.5.5: this mingw endpointvolume.h only forward-declares IAudioMeterInformation; standard SDK layout (read-only meter)
-MIDL_INTERFACE("C02216F6-8C67-4B5B-9D00-D008E73E0064") IAudioMeterInformation : public IUnknown {
-public: virtual HRESULT STDMETHODCALLTYPE GetPeakValue(float* pfPeak) = 0; virtual HRESULT STDMETHODCALLTYPE GetMeteringChannelCount(UINT* pnChannelCount) = 0;
-    virtual HRESULT STDMETHODCALLTYPE GetChannelsPeakValues(UINT32 u32ChannelCount, float* afPeakValues) = 0; virtual HRESULT STDMETHODCALLTYPE QueryHardwareSupport(DWORD* pdwHardwareSupportMask) = 0; };
-__CRT_UUID_DECL(IAudioMeterInformation, 0xC02216F6, 0x8C67, 0x4B5B, 0x9D, 0x00, 0xD0, 0x08, 0xE7, 0x3E, 0x00, 0x64)
 #include <string>
 #include <vector>
 #include <set>
@@ -232,7 +224,7 @@ static MapDef* FindMap(const std::wstring& k) { for (auto& m : g_maps) if (m.key
 
 // ---------------------------------------------------------------- screenshots
 struct Pin { double x, y, z, fx, fz; std::wstring when; double gh = -1; };   // gh = in-game hour from the screenshot name (-1 unknown)
-static bool ParseShot(const std::wstring& name, double& x, double& y, double& z, double q[4]) {
+static bool ParseScreenshot(const std::wstring& name, double& x, double& y, double& z, double q[4]) {
     // 2026-10-02[10-41]_-362.63, -32.91, 35.88_-0.00370, 0.98522, 0.02967, 0.16867_9.90 (0).png
     size_t a = name.find(L"]_"); if (a == std::wstring::npos) return false;
     std::wstring rest = name.substr(a + 2); size_t b = rest.find(L'_'); if (b == std::wstring::npos) return false;

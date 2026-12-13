@@ -280,129 +280,9 @@ static void LoadLayerStyles() {
     for (int i = 0; i < LY_COUNT; i++) { std::wstring k = LYKEY[i]; LyStyle& L = g_ly[i]; L = LyStyle(); L.on = LYDEFON[i];
         std::wstring on = IniGet(g_ini, L"layer_styles", (k + L"_on").c_str(), L""), sz = IniGet(g_ini, L"layer_styles", (k + L"_size").c_str(), L""), co = Lower(IniGet(g_ini, L"layer_styles", (k + L"_color").c_str(), L""));
         bool missing = on.empty() || sz.empty() || co.empty();
-        if (!on.empty()) L.on = _wtoi(on.c_str()) != 0; if (!sz.empty()) L.size = (float)std::clamp(_wtof(sz.c_str()), 0.25, 4.0);
+        if (!on.empty()) L.on = _wtoi(on.c_str()) != 0; if (!sz.empty()) L.size = (float)std::clamp(_wtof(sz.c_str()), 0.25, 4.0); else if (i == LY_PINS) L.size = 0.65f;
         if (!co.empty() && co != L"default") { std::wstring h = co[0] == L'#' ? co.substr(1) : co; unsigned v = 0; if (h.size() == 6 && swscanf(h.c_str(), L"%x", &v) == 1) { L.hasCol = true; L.col = Color(255, (BYTE)(v >> 16), (BYTE)(v >> 8), (BYTE)v); } }
         if (missing) SaveLayerStyle(i); } }   // write the defaults once so they can be edited in the ini
-// v0.5.2: Track sub-toggles (nested under the Track row in Layers) + gunfight heuristic from recent Insert screenshots
-static bool g_trackDirTicks = true, g_gunAim = true, g_gunHist = true;   // v0.5.3: g_gunHist = draw persisted gunfight marks
-static void LoadSubToggles() { std::wstring a = IniGet(g_ini, L"layer_styles", L"track_dir_ticks", L""), b = IniGet(g_ini, L"layer_styles", L"gunfight_aim", L"");
-    if (!a.empty()) g_trackDirTicks = _wtoi(a.c_str()) != 0; else IniSet(L"layer_styles", L"track_dir_ticks", L"1");
-    if (!b.empty()) g_gunAim = _wtoi(b.c_str()) != 0; else IniSet(L"layer_styles", L"gunfight_aim", L"1");
-    std::wstring c = IniGet(g_ini, L"layer_styles", L"gunfight_history", L""); if (!c.empty()) g_gunHist = _wtoi(c.c_str()) != 0; else IniSet(L"layer_styles", L"gunfight_history", L"1"); }
-struct ShotRec { ULONGLONG t; double x, z; };
-static std::vector<ShotRec> g_shotRing;   // last few screenshot positions (GetTickCount64), newest last
-static const ULONGLONG GF_WINDOW = 60000; static const double GF_CLUSTER = 35.0;
-static void ShotRingAdd(double x, double z) { g_shotRing.push_back({GetTickCount64(), x, z}); if (g_shotRing.size() > 16) g_shotRing.erase(g_shotRing.begin()); }
-// v0.5.3: ADS+fire evidence from a low-level mouse hook in THIS process only (WH_MOUSE_LL; observes, never injects or blocks input,
-// never touches the game process). Fire event = LMB down while RMB is held, or LMB within 1.5 s after RMB down. Callback only stores ticks.
-static HHOOK g_mouseHook = nullptr; static bool g_hookFailed = false;
-static volatile LONG g_rmbHeld = 0; static volatile LONG64 g_rmbTick = 0; static volatile LONG64 g_fireRing[8] = {0}; static volatile LONG g_fireIdx = 0;
-static LRESULT CALLBACK MouseLLProc(int code, WPARAM wp, LPARAM lp) {
-    if (code == HC_ACTION) { LONG64 t = (LONG64)GetTickCount64();
-        if (wp == WM_RBUTTONDOWN) { InterlockedExchange64(&g_rmbTick, t); InterlockedExchange(&g_rmbHeld, 1); }
-        else if (wp == WM_RBUTTONUP) InterlockedExchange(&g_rmbHeld, 0);
-        else if (wp == WM_LBUTTONDOWN && (g_rmbHeld || (g_rmbTick && t - g_rmbTick <= 1500))) { LONG i = InterlockedIncrement(&g_fireIdx); InterlockedExchange64(&g_fireRing[i & 7], t); } }
-    return CallNextHookEx(nullptr, code, wp, lp); }
-static void MouseHookInstall() {
-#ifdef MMQ_OSS
-    g_hookFailed = true; return;   // open-source build: no global input hook of any kind (screenshots + audio meter only)
-#endif
-    g_mouseHook = SetWindowsHookExW(WH_MOUSE_LL, MouseLLProc, GetModuleHandleW(nullptr), 0);
-    if (!g_mouseHook) { g_hookFailed = true; Log(L"WARNING: mouse hook (WH_MOUSE_LL) install failed (err %lu) - gunfight falls back to clustered screenshots only", GetLastError()); }
-    else Log(L"mouse hook installed (ADS+fire detection for gunfight)"); }
-static void MouseHookRemove() { if (g_mouseHook) { UnhookWindowsHookEx(g_mouseHook); g_mouseHook = nullptr; Log(L"mouse hook removed"); } }
-static bool MouseRecentFire() { if (g_hookFailed) return true; ULONGLONG now = GetTickCount64();
-    for (int i = 0; i < 8; i++) { LONG64 t = g_fireRing[i]; if (t && now - (ULONGLONG)t <= GF_WINDOW) return true; } return false; }
-// ================================================================ v0.5.5 gunfire detection: Tarkov audio SESSION peak meter + LMB + raid view
-// BattlEye-safe by design: reads only the Windows per-session peak meter (IAudioMeterInformation::GetPeakValue) of the
-// EscapeFromTarkov.exe audio session - no capture/loopback client, no device/mixer/volume changes, no game memory, no injection,
-// no SendInput. LMB state = GetAsyncKeyState (read only). Raid view = foreground window belongs to Tarkov AND cursor hidden.
-struct GfAudioCfg { bool enabled = true; double peakMin = 0.45, deltaMin = 0.25; int windowMs = 85, burstMs = 3000, tagMs = 750, holdMs = 10000, spacingMs = 55; std::wstring proc = L"EscapeFromTarkov.exe"; };
-static GfAudioCfg g_gfa;
-static std::vector<IAudioMeterInformation*> g_meters; static DWORD g_meterPid = 0; static bool g_meterBound = false; static std::wstring g_meterState;
-static ULONGLONG g_meterNextBind = 0; static double g_peakBase = 0, g_peakNow = 0; static bool g_lmbWas = false; static ULONGLONG g_armUntil = 0, g_lastAudioShotTick = 0, g_lastConfirm = 0;
-static std::vector<ULONGLONG> g_audioShots; static int g_gfTagged = 0, g_burstN = 0; static ULONGLONG g_burstStart = 0; static bool g_comOk = false;
-static void GfAudioLoad() {
-    auto def = [](const wchar_t* k, const wchar_t* v) { if (IniGet(g_ini, L"gunfight_meter", k, L"").empty()) IniSet(L"gunfight_meter", k, v); };
-    def(L"enabled", L"1"); def(L"peak_min", L"0.45"); def(L"delta_min", L"0.25"); def(L"window_ms", L"85"); def(L"burst_ms", L"3000"); def(L"tag_screenshot_ms", L"750");
-    def(L"fight_hold_ms", L"10000"); def(L"auto_spacing_ms", L"55"); def(L"process", L"EscapeFromTarkov.exe");
-    g_gfa.enabled = IniD(L"gunfight_meter", L"enabled", 1) != 0; g_gfa.peakMin = IniD(L"gunfight_meter", L"peak_min", 0.45); g_gfa.deltaMin = IniD(L"gunfight_meter", L"delta_min", 0.25);
-    g_gfa.windowMs = (int)IniD(L"gunfight_meter", L"window_ms", 85); g_gfa.burstMs = (int)IniD(L"gunfight_meter", L"burst_ms", 3000); g_gfa.tagMs = (int)IniD(L"gunfight_meter", L"tag_screenshot_ms", 750);
-    g_gfa.holdMs = (int)IniD(L"gunfight_meter", L"fight_hold_ms", 10000); g_gfa.spacingMs = (int)IniD(L"gunfight_meter", L"auto_spacing_ms", 55); g_gfa.proc = IniGet(g_ini, L"gunfight_meter", L"process", L"EscapeFromTarkov.exe");
-    Log(L"gunfight_meter: enabled=%d peak_min=%.2f delta_min=%.2f window_ms=%d burst_ms=%d tag_screenshot_ms=%d fight_hold_ms=%d process=%ls", (int)g_gfa.enabled, g_gfa.peakMin, g_gfa.deltaMin, g_gfa.windowMs, g_gfa.burstMs, g_gfa.tagMs, g_gfa.holdMs, g_gfa.proc.c_str()); }
-static DWORD FindProcPid(const std::wstring& name) { HANDLE s = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0); if (s == INVALID_HANDLE_VALUE) return 0;
-    PROCESSENTRY32W pe = {}; pe.dwSize = sizeof(pe); DWORD pid = 0; std::wstring ln = Lower(name);
-    if (Process32FirstW(s, &pe)) do { if (Lower(pe.szExeFile) == ln) { pid = pe.th32ProcessID; break; } } while (Process32NextW(s, &pe));
-    CloseHandle(s); return pid; }
-static void MeterRelease() { for (auto* m : g_meters) m->Release(); g_meters.clear(); g_meterBound = false; }
-static void MeterState(const std::wstring& st) { if (st != g_meterState) { g_meterState = st; Log(L"gunfight meter: %ls", st.c_str()); } }
-static void MeterBind() {   // default render endpoint -> session manager -> sessions of the Tarkov PID -> peak meters (read only)
-    MeterRelease(); DWORD pid = FindProcPid(g_gfa.proc); g_meterPid = pid;
-    if (!pid) { MeterState(L"bind FAILED - " + g_gfa.proc + L" not running (fallback: ADS+fire mouse evidence)"); return; }
-    IMMDeviceEnumerator* en = nullptr; IMMDevice* dev = nullptr; IAudioSessionManager2* mgr = nullptr; IAudioSessionEnumerator* se = nullptr; wchar_t err[160] = L"";
-    HRESULT hr = CoCreateInstance(__uuidof(MMDeviceEnumerator), nullptr, CLSCTX_ALL, __uuidof(IMMDeviceEnumerator), (void**)&en);
-    if (FAILED(hr)) swprintf(err, 160, L"MMDeviceEnumerator 0x%08lX", (unsigned long)hr);
-    else if (FAILED(hr = en->GetDefaultAudioEndpoint(eRender, eConsole, &dev))) swprintf(err, 160, L"default render 0x%08lX", (unsigned long)hr);
-    else if (FAILED(hr = dev->Activate(__uuidof(IAudioSessionManager2), CLSCTX_ALL, nullptr, (void**)&mgr))) swprintf(err, 160, L"session manager 0x%08lX", (unsigned long)hr);
-    else if (FAILED(hr = mgr->GetSessionEnumerator(&se))) swprintf(err, 160, L"session enumerator 0x%08lX", (unsigned long)hr);
-    else { int n = 0; se->GetCount(&n);
-        for (int i = 0; i < n; i++) { IAudioSessionControl* sc = nullptr; if (FAILED(se->GetSession(i, &sc)) || !sc) continue; IAudioSessionControl2* s2 = nullptr;
-            if (SUCCEEDED(sc->QueryInterface(__uuidof(IAudioSessionControl2), (void**)&s2)) && s2) { DWORD sp = 0;
-                if (SUCCEEDED(s2->GetProcessId(&sp)) && sp == pid) { IAudioMeterInformation* mi = nullptr; if (SUCCEEDED(sc->QueryInterface(__uuidof(IAudioMeterInformation), (void**)&mi)) && mi) g_meters.push_back(mi); }
-                s2->Release(); }
-            sc->Release(); }
-        if (g_meters.empty()) swprintf(err, 160, L"no audio session for pid %lu on default render device (%d sessions)", pid, n); }
-    if (se) se->Release(); if (mgr) mgr->Release(); if (dev) dev->Release(); if (en) en->Release();
-    if (!g_meters.empty()) { g_meterBound = true; wchar_t b[160]; swprintf(b, 160, L"bound OK - %ls pid %lu, %d session meter(s)", g_gfa.proc.c_str(), pid, (int)g_meters.size()); MeterState(b); }
-    else MeterState(std::wstring(L"bind FAILED - ") + err + L" (fallback: ADS+fire mouse evidence)"); }
-static bool MeterPeak(double& pk) { pk = 0; bool ok = false; for (auto* m : g_meters) { float v = 0; if (SUCCEEDED(m->GetPeakValue(&v))) { ok = true; pk = std::max(pk, (double)v); } } return ok; }
-static bool IsInActiveRaidView() { HWND fg = GetForegroundWindow(); if (!fg || !g_meterPid) return false; DWORD p = 0; GetWindowThreadProcessId(fg, &p); if (p != g_meterPid) return false;
-    CURSORINFO ci = {}; ci.cbSize = sizeof(ci); if (!GetCursorInfo(&ci)) return false; return !(ci.flags & CURSOR_SHOWING); }   // inventory / stash / menus show the cursor
-static bool RecentAudioFire() { return g_lastAudioShotTick && GetTickCount64() - g_lastAudioShotTick <= (ULONGLONG)g_gfa.holdMs; }
-static bool AudioPrimary() { return g_gfa.enabled && g_meterBound; }
-static void MouseHookSync() {   // v0.5.6: no WH_MOUSE_LL while meter is primary OR Tarkov is not running (idle = no global mouse hook)
-    bool want = !AudioPrimary() && g_meterPid != 0; if (want && !g_mouseHook && !g_hookFailed) MouseHookInstall(); else if (!want && g_mouseHook) MouseHookRemove(); }
-static void MeterTick() {   // ~12 ms timer
-    MouseHookSync();
-    if (!g_gfa.enabled || !g_comOk) return; ULONGLONG now = GetTickCount64();
-    if (!g_meterBound || g_meterPid == 0) { if (now >= g_meterNextBind) { MeterBind(); g_meterNextBind = now + (g_meterPid ? 3000u : 10000u); } if (!g_meterBound) return; }
-    double pk; if (!MeterPeak(pk)) { MeterState(L"session lost - rebinding"); MeterRelease(); g_meterNextBind = now + 500; return; }
-    static ULONGLONG chk = 0; if (now - chk > 3000) { chk = now; DWORD pid = FindProcPid(g_gfa.proc); if (pid != g_meterPid) { MeterState(L"Tarkov pid changed - rebinding"); MeterRelease(); g_meterPid = 0; g_meterNextBind = now; return; } }
-    g_peakNow = pk; bool lmb = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0, raid = IsInActiveRaidView();
-    if (!lmb) { g_peakBase = 0.90 * g_peakBase + 0.10 * pk; g_armUntil = 0; }
-    else if (!g_lmbWas) g_armUntil = now + g_gfa.windowMs;   // press edge: arm
-    else if (g_lastConfirm && now - g_lastConfirm >= (ULONGLONG)g_gfa.spacingMs && now - g_lastConfirm <= 400) g_armUntil = now + g_gfa.windowMs;   // full-auto hold: keep re-arming while shots keep coming
-    g_lmbWas = lmb;
-    if (lmb && raid && now <= g_armUntil && pk >= g_gfa.peakMin && pk - g_peakBase >= g_gfa.deltaMin && (!g_lastConfirm || now - g_lastConfirm >= (ULONGLONG)g_gfa.spacingMs)) {
-        g_lastConfirm = now; g_lastAudioShotTick = now; g_armUntil = 0; g_audioShots.push_back(now); if (g_audioShots.size() > 64) g_audioShots.erase(g_audioShots.begin());
-        if (!g_burstStart || now - g_burstStart > (ULONGLONG)g_gfa.burstMs) { if (g_burstN) Log(L"gunfire burst: %d shot(s)", g_burstN); g_burstStart = now; g_burstN = 0; }
-        g_burstN++; if (g_burstN == 1) Log(L"gunfire confirmed (peak %.2f base %.2f)", pk, g_peakBase); } }
-static bool RecentFire() { if (AudioPrimary()) return RecentAudioFire(); return MouseRecentFire(); }
-static bool GunfightActive() {
-    if (AudioPrimary()) return RecentAudioFire();   // v0.5.5: audio-confirmed shots in raid view start the live cone on their own
-    // fallback (meter not bound): v0.5.3 clustered screenshots AND recent ADS+fire mouse event
-    ULONGLONG now = GetTickCount64(); std::vector<const ShotRec*> r; for (auto& s : g_shotRing) if (now - s.t <= GF_WINDOW) r.push_back(&s);
-    if (r.size() < 3) return false; double md = 0;
-    for (size_t i = 0; i < r.size(); i++) for (size_t j = i + 1; j < r.size(); j++) md = std::max(md, hypot(r[i]->x - r[j]->x, r[i]->z - r[j]->z));
-    return md <= GF_CLUSTER && MouseRecentFire(); }
-static void GfTagShot() { ULONGLONG now = GetTickCount64();   // called for every new positioned screenshot
-    if (g_lastAudioShotTick && (now - g_lastAudioShotTick <= (ULONGLONG)g_gfa.tagMs || RecentAudioFire())) { g_gfTagged++; Log(L"screenshot tagged as gunfire (%llu ms after last audio shot)", (unsigned long long)(now - g_lastAudioShotTick)); } }
-static void DrawGunAim(Graphics& g, float x, float y, float dx, float dy, float k) {   // muzzle / flashlight cone: semi-transparent warm wedge + thin centre ray, no arrowhead
-    float L = 34.f * k, half = 0.33f; float c = cosf(half), sn = sinf(half);
-    float ax = dx * c - dy * sn, ay = dx * sn + dy * c, bx = dx * c + dy * sn, by = -dx * sn + dy * c;
-    GraphicsPath gp; gp.AddLine(x, y, x + ax * L, y + ay * L); gp.AddArc(x - L, y - L, 2 * L, 2 * L, atan2f(ay, ax) * 57.29578f, half * 2 * 57.29578f * -1.f); gp.CloseFigure();
-    SolidBrush fb(Color(110, 255, 90, 40)); g.FillPath(&fb, &gp); Pen ol(Color(220, 150, 40, 15), 1.4f * std::max(0.7f, k)); ol.SetLineJoin(LineJoinRound); g.DrawPath(&ol, &gp);
-    Pen ray(Color(220, 255, 140, 60), 1.f * std::max(0.7f, k)); g.DrawLine(&ray, x, y, x + dx * L * 1.05f, y + dy * L * 1.05f); (void)bx; (void)by; }
-static void DrawGunAimFaint(Graphics& g, float x, float y, float dx, float dy, float k) {   // v0.5.3 history marker: fainter, smaller cone
-    float L = 34.f * k, half = 0.33f; float c = cosf(half), sn = sinf(half); float ax = dx * c - dy * sn, ay = dx * sn + dy * c;
-    GraphicsPath gp; gp.AddLine(x, y, x + ax * L, y + ay * L); gp.AddArc(x - L, y - L, 2 * L, 2 * L, atan2f(ay, ax) * 57.29578f, half * 2 * 57.29578f * -1.f); gp.CloseFigure();
-    SolidBrush fb(Color(55, 255, 120, 60)); g.FillPath(&fb, &gp); Pen ol(Color(130, 150, 60, 25), 1.f); g.DrawPath(&ol, &gp);
-    SolidBrush dot(Color(170, 200, 70, 30)); g.FillEllipse(&dot, x - 2.f, y - 2.f, 4.f, 4.f); }
-// v0.5.3: when a fight ends, freeze ONE marker = newest track/pin pose (same pose the live cone used)
-static void GfFreeze() { if (g_pinsMap.empty()) return; if (AudioPrimary() && g_gfTagged == 0) { Log(L"gunfight marker skipped (no screenshot during audio fight)"); return; } g_gfTagged = 0; GfMark mk;
-    if (g_trackOn && !g_trk.empty()) { auto& t = g_trk.back(); mk = {t.x, t.y, t.z, t.fx, t.fz, t.when}; } else if (!g_pins.empty()) { auto& t = g_pins.back(); mk = {t.x, t.y, t.z, t.fx, t.fz, t.when}; } else return;
-    if (!g_gf.empty()) { auto& l = g_gf.back(); if (hypot(l.x - mk.x, l.z - mk.z) < 3 && l.fx * mk.fx + l.fz * mk.fz > 0.98) return; }
-    g_gf.push_back(mk); SaveGunfights(); Log(L"gunfight marker %d saved on %ls: x=%.1f z=%.1f aim (%.3f,%.3f)", (int)g_gf.size(), g_pinsMap.c_str(), mk.x, mk.z, mk.fx, mk.fz); }
 static void ScaledIcon(float k, const std::function<void()>& fn) { float s = g_mkScale; g_mkScale = s * k; fn(); g_mkScale = s; }
 // ---- party members (stub, layer off by default): pins\party.txt, one "name,x,z" per line in game coordinates (same as pin x / z), '#' = comment. Re-read when the file changes.
 struct PartyM { std::wstring name; double x, z; };
@@ -417,10 +297,10 @@ static void PartyLoad() {
         pm.x = _wtof(l.substr(a + 1, b - a - 1).c_str()); pm.z = _wtof(l.substr(b + 1).c_str()); if (g_party.size() < 32) g_party.push_back(pm); }
     fclose(f); }
 // v0.6.6 window placement + Multiplayer button (part_win.cpp)
-static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void MpButtonMenu(); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
+static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
 // v0.6.1 multiplayer (part_net.cpp)
 static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim); static std::wstring MpHeadSuffix();
-static void MpOnShot(const std::wstring& map, double x, double y, double z, double fx, double fz); static void MpTrayAppend(HMENU m); static bool MpTrayCmd(int id);
+static void MpOnShot(const std::wstring& map, double x, double y, double z, double fx, double fz); static void MpOnNewRaid(); static void MpTrayAppend(HMENU m); static bool MpTrayCmd(int id);
 static void MpOnAppMsg(UINT msg); static void MpRenderDemo(MapDef* m); static int NetSelfTest(const std::wstring& dir, bool online); static void MpOnTimer(); static void MpStartup(); static void MpShutdown(); static bool MpJoined(); static void MpOnMapChange();
 static void DrawParty(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim) {
     MpDraw(g, m, mx, my, sc, u0, v0, W, H, slim);   // v0.6.1 friends (Layers > Friends)
@@ -558,8 +438,16 @@ static void DrawSpawnIcon(Graphics& g, int c, float x, float y, Color col) {
 
 // ---- buttons (bottom strip; in collapsed mode the single strip holds title + Show + Shots)
 enum { B_NONE = 0, B_HIDE, B_ALL, B_L0, B_L4 = B_L0 + 4, B_ZOOM, B_MAP, B_CLEAR, B_SHOTS, B_SHOW, B_T1, B_T2, B_T3, B_EXITS, B_BTR, B_SPAWNS, B_DOORS, B_LOOT, B_POI,
-       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */ };
-static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 0 none, 1 loot, 2 POI, 3 Clear options (right-click Clear), 4 Track options (right-click Track), 5 Spawns, 6 Map picker
+       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143 };
+static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
+enum { B_MP_CREATE = 1200, B_MP_JOIN, B_MP_LEAVE, B_MP_COPY, B_MP_ROUTES, B_MP_SENDPOS, B_MP_ALLOW, B_MP_TARGET, B_MP_HIST, B_MP_EXPORT, B_MP_EXPORTALL, B_MP_IMPORT, B_MP_CLEAR, B_MP_FRIEND0 = 1220 };   // multiplayer panel rows (tray command ids stay in part_net.cpp)
+static Color MpAccent() { return Color(255, 232, 64, 74); }   // red highlight for the Multiplayer button and its panel border
+static const int NHK = 13;
+static int g_scheme = 0;   // [controls] scheme: 0 numpad (default), 1 laptop arrow keys, 2 custom. Only the selected scheme is registered.
+static int g_hkCapture = -1;   // custom scheme: hotkey index waiting for a key, or -1
+static bool g_numpad = true;   // [numpad] on. Legacy off switch for the numpad scheme; Laptop and Custom ignore it.
+static bool g_ig = false;   // v0.4.2 In-game map: the large map window snapped topmost onto the Tarkov monitor
+static bool g_syncZoom = false;   // v0.5.8 [mini] sync_zoom: mini HUD and map window share one zoom (off by default)
 static bool g_full = false; static int g_fsX = 0, g_fsY = 0, g_fsW = 0, g_fsH = 0;   // full screen + the normal geometry to restore
 struct Card { bool on = false; int layer = 0; double x = 0, z = 0; std::wstring text; RectF r, xr; }; static Card g_card;
 struct Tip { bool on = false; std::wstring text; double wx = 0, wz = 0; }; static Tip g_tip, g_mTip;
@@ -610,8 +498,8 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
         v.push_back({id, RectF(x, y, w, bh), lab, tip, col, lit, layer}); x += w + gap; };
     if (g_collapsed) {
         y = 2.f; x = (float)W - 6.f; // right-aligned
-        std::wstring sl = g_shots ? L"Shots ON" : L"Shots OFF"; float ws = TextW(sl, fs, true) + 2 * pad, wsh = TextW(L"Show map", fs, true) + 2 * pad;
-        v.push_back({B_SHOTS, RectF(x - ws, y, ws, bh), sl, L"React to new EFT screenshots (Insert): drop a pin and open the map", Color(255, 90, 210, 120), g_shots, -1});
+        std::wstring sl = g_markerMode == 2 ? L"Off" : g_trackOn ? L"Track" : L"Pins"; float ws = TextW(sl, fs, true) + 2 * pad, wsh = TextW(L"Show map", fs, true) + 2 * pad;
+        v.push_back({B_TRACK, RectF(x - ws, y, ws, bh), sl, L"Screenshot markers. Click to cycle Tracks, Pins, Off while the map is collapsed.", g_markerMode == 1 ? Color(255, 255, 176, 70) : Color(255, 90, 230, 255), g_markerMode != 2, -1});
         v.push_back({B_SHOW, RectF(x - ws - gap - wsh, y, wsh, bh), L"Show map", L"Expand the map window", Color(255, 230, 230, 230), true, -1});
         for (auto& b : v) b.r.X -= 26.f + gap;
         v.push_back({B_EXIT, RectF(x - 26.f, y, 26.f, bh), L"\u2715", L"Exit Mini Map Quest", Color(255, 255, 90, 90), false, -1});
@@ -627,13 +515,15 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
           SPCOL[first >= 0 ? first : SP_PMC], g_menu == 5 || son > 0, 500 + (first >= 0 ? first : SP_PMC), 14.f); }
     { int lon = 0; for (int i = 0; i < LY_COUNT; i++) if (g_ly[i].on) lon++;
       add(B_LAYERS, L"Lyr \u25B4", L"Layers: every map element type on/off, size and colour (saved in the ini, [layer_styles]). " + std::to_wstring(lon) + L"/" + std::to_wstring((int)LY_COUNT) + L" on", Color(255, 200, 230, 160), g_menu == 7); }
-    { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }   // v0.6.6: same menu as Tray > Multiplayer
+    { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }   // v0.7.0: in-window panel (g_menu 9); tray keeps the system menu
+    add(B_MAPCTRL, L"Map Control \u25B4", L"Keyboard scheme and map toggles. Numpad (default), Laptop arrow keys, or Custom. Also mini HUD, in-game map and sync zoom. One scheme is active at a time.", Color(255, 150, 200, 230), g_menu == 10 || g_scheme != 0);
     add(B_ZOOM, L"Zoom " + std::to_wstring(g_zoom) + L"x", L"Cycle zoom 1x up to this map's maximum (2..25x, centred on the newest pin). Mouse wheel zooms at the cursor; drag the map to pan.", Color(255, 120, 190, 255), g_zoom > 1);
     std::wstring ml = g_manual == L"auto" ? L"Map: Auto (" + (FindMap(g_logMap) ? FindMap(g_logMap)->title : (g_logMap.empty() ? std::wstring(L"?") : g_logMap)) + L")" : L"Map: " + FindMap(g_manual)->title;
     add(B_MAP, ml + L" \u25B4", L"Pick the map: Auto (from the EFT logs) or any map. Right-click: OBS mode", Color(255, 230, 200, 120), g_menu == 6 || g_manual != L"auto");
     add(B_CLEAR, L"Clear pins", g_clearShots ? L"Remove this map's pins AND send the images in the EFT Screenshots folder to the Recycle Bin. Right-click for options." : L"Remove the pins on this map. Right-click for options (also clear screenshots folder).", Color(255, 255, 120, 100), g_menu == 3);
-    add(B_SHOTS, g_shots ? L"Shots ON" : L"Shots OFF", L"React to new EFT screenshots (Insert): drop a pin, zoom to it, open the map", Color(255, 90, 210, 120), g_shots);
-    add(B_TRACK, g_trackOn ? L"Track ON" : L"Track", g_trackOn ? L"Track ON: your screenshots (Insert) extend a route line instead of dropping pins. Right-click: clear / save track" : L"Track: when ON, your screenshots draw a route instead of pins (manual - nothing is sent to the game). Right-click: clear / save", Color(255, 90, 230, 255), g_trackOn);
+    add(B_TRACK, g_markerMode == 2 ? L"Markers: Off \u25B4" : g_trackOn ? L"Markers: Track \u25B4" : L"Markers: Pins \u25B4",
+        L"Screenshot tracking. Tracks (default) extends your route, Pins drops a pin, Off pauses capture. Clear track and Save track are in this menu.",
+        g_markerMode == 2 ? Color(255, 170, 174, 180) : g_trackOn ? Color(255, 90, 230, 255) : Color(255, 255, 176, 70), g_menu == 4 || g_markerMode != 2);
     if (g_trackOn || !g_trk.empty()) add(B_TCLRBTN, L"Clear track " + std::to_wstring(g_trk.size()), L"Clear the track route on this map (a backup is saved in pin_backups first). Pins are kept." + std::wstring(g_trackOn ? L"" : L" The track is hidden while Track is OFF."), Color(255, 255, 140, 110), false);
     add(B_QUESTS, L"Quests", L"Open the quest manager (PvE / PvP / PvP Seasonal). Same as the tray menu. If it is already open, bring it to the front.", Color(255, 180, 160, 255), g_qHwnd != nullptr);
     add(B_MINI, L"Mini", L"Mini-map: show a small always-on-top HUD next to this window (press Mini again to close it)", Color(255, 120, 220, 255), g_mini);
@@ -654,7 +544,7 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
         w = std::max(w, TextW(L"Loot by floor", fs, true) + 2 * pad);
         float fy = (float)HEAD + 36.f, fx = (float)W - 10.f - w;
         for (int k = (int)st.size() - 1; k >= 0; k--) { int fi = st[k];
-            v.push_back({B_FLOOR0 + 1 + fi, RectF(fx, fy, w, bh), FloorName(m, fi), L"Floor: " + FloorName(m, fi) + (fi < 0 ? L" (plain map)" : L" (tarkov.dev floor plan over the dimmed ground)") + L".  Numpad 9 / 3 = floor up / down whenever the map or mini HUD is shown. New screenshots pick the floor from your height.",
+            v.push_back({B_FLOOR0 + 1 + fi, RectF(fx, fy, w, bh), FloorName(m, fi), L"Floor: " + FloorName(m, fi) + (fi < 0 ? L" (plain map)" : L" (tarkov.dev floor plan over the dimmed ground)") + L".  Numpad 9 / 3, or Home / End in the Laptop scheme. New screenshots pick the floor from your height.",
                 Color(255, 150, 235, 170), fi == cur, -1}); fy += bh + 3; }
         fy += 5; v.push_back({B_LOOTBYFLOOR, RectF(fx, fy, w, bh), L"Loot by floor", L"When ON, only loot and locked doors on the selected floor are shown. Loot uses height/own-data floor; doors use FloorAt (borrowed nearby loot height, F1–F4 labels, or unique plan coverage). When OFF, all loot/doors shown (off-floor loot faded). Maps without floors hide this.",
             Color(255, 255, 196, 0), g_lootByFloor, -1}); }
@@ -663,9 +553,10 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
 static void DrawButtons(Graphics& g, const std::vector<Btn>& bs) {
     FontFamily ff(L"Segoe UI"); Font f(&ff, 12.f, FontStyleBold, UnitPixel);
     for (auto& b : bs) {
-        bool hov = b.id == g_hover; Color bg = b.lit ? Color(255, (BYTE)(b.col.GetR() * 0.30), (BYTE)(b.col.GetG() * 0.30), (BYTE)(b.col.GetB() * 0.30)) : Color(255, 36, 38, 42);
+        bool mpIdle = b.id == B_MPLAY && !b.lit;   // not in a room and panel closed: still a red border so the button is not a plain grey chip
+        bool hov = b.id == g_hover; Color bg = b.lit ? Color(255, (BYTE)(b.col.GetR() * 0.30), (BYTE)(b.col.GetG() * 0.30), (BYTE)(b.col.GetB() * 0.30)) : (mpIdle ? Color(255, 52, 30, 34) : Color(255, 36, 38, 42));
         if (hov) bg = Color(255, std::min(255, bg.GetR() + 30), std::min(255, bg.GetG() + 30), std::min(255, bg.GetB() + 30));
-        SolidBrush br(bg); g.FillRectangle(&br, b.r); Pen bp(b.lit ? b.col : Color(255, 80, 82, 88), b.lit ? 1.6f : 1.f); g.DrawRectangle(&bp, b.r);
+        SolidBrush br(bg); g.FillRectangle(&br, b.r); Pen bp(b.lit ? b.col : (mpIdle ? MpAccent() : Color(255, 80, 82, 88)), (b.lit || mpIdle) ? 1.6f : 1.f); g.DrawRectangle(&bp, b.r);
         float tx = b.r.X + 6; if (b.layer >= 500) { DrawSpawnIcon(g, b.layer - 500, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; }
         else if (b.layer >= 100) { DrawPoiIcon(g, b.layer - 100, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += b.layer == 100 + P_BTR ? 16 : 14; }
         else if (b.layer >= 0) { DrawMarker(g, b.layer, b.r.X + 11, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; }
@@ -673,12 +564,18 @@ static void DrawButtons(Graphics& g, const std::vector<Btn>& bs) {
             if (!g_full) g.DrawRectangle(&ip, cx - 5.5f, cy - 5.f, 11.f, 10.f);
             else { g.DrawRectangle(&ip, cx - 5.5f, cy - 2.5f, 8.f, 7.5f); g.DrawLine(&ip, cx - 3.f, cy - 5.f, cx + 5.5f, cy - 5.f); g.DrawLine(&ip, cx + 5.5f, cy - 5.f, cx + 5.5f, cy + 2.5f); }
             continue; }
-        SolidBrush tb(b.lit ? b.col : Color(255, 170, 170, 170)); g.DrawString(b.label.c_str(), -1, &f, PointF(tx, b.r.Y + 3), &tb);
+        SolidBrush tb(b.lit ? b.col : (b.id == B_MPLAY ? Color(255, 245, 170, 175) : Color(255, 170, 170, 170))); g.DrawString(b.label.c_str(), -1, &f, PointF(tx, b.r.Y + 3), &tb);
     }
 }
 
 // ---- popup menus (drawn inside the overlay window, so they never take focus from the game)
 static int g_spRows = SP_COUNT;   // rows in the Spawns popup (types + nested names)
+static int g_mpHelpY = 0;   // multiplayer panel: helper-line offset from the panel top (before scroll)
+static void MpFillMenu(std::vector<Btn>& v, RectF& panel, float anchorX, float top, int W); static bool MpPopupCmd(int id);
+static std::wstring VkName(UINT vk, UINT mod);
+static UINT ActiveVk(int i);
+static UINT ActiveMod(int i);
+static const wchar_t* HKSHORT[NHK] = {L"Zoom in", L"Zoom out", L"Pan up", L"Pan down", L"Pan left", L"Pan right", L"Nearby loot", L"Recenter", L"In-game map", L"Mini HUD", L"Floor up", L"Floor down", L"Cycle views"};
 static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
     auto bs = Buttons(W, H, m); RectF anchor; for (auto& b : bs) if (b.id == (g_menu == 1 ? B_LOOT : g_menu == 5 ? B_SPAWNS : B_POI)) anchor = b.r;
@@ -686,13 +583,9 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     const float rh = 21.f;
     if (g_menu == 7) {   // v0.5.0 Layers panel: one row per element type: [x] name   - size +   colour swatch (click = next colour, last = default)
         for (auto& b : bs) if (b.id == B_LAYERS) anchor = b.r;
-        float pw = 420, ph = 30 + (LY_COUNT + 3) * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = std::max(4.f, top - ph - 4); panel = RectF(px, py, pw, ph);
+        float pw = 420, ph = 30 + LY_COUNT * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = std::max(4.f, top - ph - 4); panel = RectF(px, py, pw, ph);
         v.push_back({B_LYRESET, RectF(px + pw - 120, py + 5, 114, 20), L"Reset defaults", L"", Color(255, 230, 230, 230), false, -1});
-        for (int i = 0; i < LY_COUNT; i++) { float y = py + 30 + (i + (i > LY_TRACK ? 3 : 0)) * rh;
-            if (i == LY_TRACK) {   // v0.5.2: nested sub-rows under Track (on/off only)
-                v.push_back({B_LYSUB0, RectF(px + 30, y + rh, 208, rh - 1), L"\u21B3 Direction ticks", L"", LyCol(LY_TRACK, LYDEFCOL[LY_TRACK]), g_trackDirTicks, -7});
-                v.push_back({B_LYSUB0 + 1, RectF(px + 30, y + 2 * rh, 208, rh - 1), L"\u21B3 Gunfight aim (during fights)", L"", Color(255, 255, 90, 40), g_gunAim, -7});
-                v.push_back({B_LYSUB0 + 2, RectF(px + 30, y + 3 * rh, 208, rh - 1), L"\u21B3 Gunfight history", L"", Color(255, 200, 120, 80), g_gunHist, -7}); }
+        for (int i = 0; i < LY_COUNT; i++) { float y = py + 30 + i * rh;
             v.push_back({B_LY0 + 4 * i, RectF(px + 6, y, 232, rh - 1), LYTITLE[i], L"", LyCol(i, LYDEFCOL[i]), g_ly[i].on, -7});
             v.push_back({B_LY0 + 4 * i + 1, RectF(px + 244, y + 1, 22, rh - 3), L"\u2212", L"", Color(255, 230, 230, 230), false, -8});
             v.push_back({B_LY0 + 4 * i + 2, RectF(px + 312, y + 1, 22, rh - 3), L"+", L"", Color(255, 230, 230, 230), false, -8});
@@ -708,9 +601,27 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 4) {
         for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
-        float pw = 260, ph = 30 + 2 * rh + 12, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
-        v.push_back({B_TCLEAR, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Clear track (" + std::to_wstring(g_trk.size()) + L" points)", L"", Color(255, 255, 120, 100), false, -6});
-        v.push_back({B_TSAVE, RectF(px + 6, py + 32 + rh, pw - 12, rh - 1), L"Save track (CSV + PNG to tracks folder)", L"", Color(255, 90, 230, 255), false, -6});
+        float pw = 300, ph = 30 + 5 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_MK_TRACK, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Tracks (default)", L"", Color(255, 90, 230, 255), g_markerMode == 0, -5});
+        v.push_back({B_MK_PINS, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Pins", L"", Color(255, 255, 176, 70), g_markerMode == 1, -5});
+        v.push_back({B_MK_OFF, RectF(px + 6, py + 30 + 2 * rh, pw - 12, rh - 1), L"Off (pause capture)", L"", Color(255, 180, 180, 186), g_markerMode == 2, -5});
+        v.push_back({B_TCLEAR, RectF(px + 6, py + 30 + 3 * rh, pw - 12, rh - 1), L"Clear track (" + std::to_wstring(g_trk.size()) + L" points)", L"", Color(255, 255, 120, 100), false, -6});
+        v.push_back({B_TSAVE, RectF(px + 6, py + 32 + 4 * rh, pw - 12, rh - 1), L"Save track (CSV + PNG to tracks folder)", L"", Color(255, 90, 230, 255), false, -6});
+        return v; }
+    if (g_menu == 10) {   // Map Control: one scheme (numpad / laptop / custom), that scheme's bindings, map-feature toggles
+        for (auto& b : bs) if (b.id == B_MAPCTRL) anchor = b.r;
+        const int rows = 3 + 1 + NHK + 1 + 3; float pw = 440, ph = 30 + rows * rh + 72, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
+        v.push_back({B_CKRESET, RectF(px + pw - 158, py + 5, 150, 20), L"Reset custom keys", L"", Color(255, 230, 230, 230), false, -1});
+        float y = py + 30;
+        std::wstring labs[3] = {(g_scheme == 0 && !g_numpad) ? L"Numpad (default) - off, click to turn on" : L"Numpad (default)", L"Laptop (arrow keys, gentler)", L"Custom (remap any binding)"};
+        for (int s = 0; s < 3; s++) { v.push_back({B_SCH0 + s, RectF(px + 6, y, pw - 16, rh - 1), labs[s], L"", Color(255, 150, 200, 230), g_scheme == s, -5}); y += rh; }
+        v.push_back({B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), L"Bindings - only the selected scheme is active", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
+        for (int i = 0; i < NHK; i++) { std::wstring key = VkName(ActiveVk(i), ActiveMod(i));
+            v.push_back({g_scheme == 2 ? B_CK0 + i : B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), HKSHORT[i], key, Color(255, 140, 220, 255), g_hkCapture == i, -11}); y += rh; }
+        v.push_back({B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), L"Map features", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
+        v.push_back({B_FEAT_MINI, RectF(px + 6, y, pw - 16, rh - 1), L"Mini HUD", L"", Color(255, 120, 220, 255), g_mini, -5}); y += rh;
+        v.push_back({B_FEAT_IG, RectF(px + 6, y, pw - 16, rh - 1), L"In-game map", L"", Color(255, 230, 200, 120), g_ig, -5}); y += rh;
+        v.push_back({B_FEAT_SYNC, RectF(px + 6, y, pw - 16, rh - 1), L"Sync zoom (mini HUD and map window)", L"", Color(255, 180, 210, 255), g_syncZoom, -5});
         return v; }
     if (g_menu == 5) {   // Spawns: one checkbox per type (icon + colour = legend), All / None; v0.5.9: each boss / other AI name nested below its type
         auto bn = SpNameList(m, SP_BOSS), on = SpNameList(m, SP_OTHER); g_spRows = SP_COUNT + (int)bn.size() + (int)on.size();
@@ -736,6 +647,9 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"None (no extract selected)", L"", Color(255, 220, 220, 225), sel == nullptr, -5});
         for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (2 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"", PCOL[ex[i]->kind], ex[i] == sel, 100 + ex[i]->kind});
         return v; }
+    if (g_menu == 9) {   // v0.7.0: Multiplayer panel, drawn in the map window (same open / close rules as Spawns)
+        for (auto& b : bs) if (b.id == B_MPLAY) anchor = b.r;
+        MpFillMenu(v, panel, anchor.X, top, W); return v; }
     if (g_menu == 1) {
         int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0; float cw = 200.f, pw = 2 * cw + 12, ph = 30 + (rows + 1 + flRow) * rh + 8;
         float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = top - ph - 4; panel = RectF(px, py, pw, ph);
@@ -784,7 +698,7 @@ static void DrawMenuScrollHint(Graphics& g, const RectF& p) {   // small up / do
 static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
     RectF p; auto items = MenuItems(W, H, m, p); if (items.empty()) return; GraphicsState mst = g.Save(); g.SetClip(p); struct MenuRestore { Graphics& g; GraphicsState s; ~MenuRestore() { g.Restore(s); } } mres{g, mst};
     const float sy = (float)g_menuScroll;
-    SolidBrush bg(Color(248, 22, 24, 28)); g.FillRectangle(&bg, p); Pen bp(Color(255, 120, 120, 128), 1.f); g.DrawRectangle(&bp, p);
+    SolidBrush bg(Color(248, 22, 24, 28)); g.FillRectangle(&bg, p); Pen bp(g_menu == 9 ? MpAccent() : Color(255, 120, 120, 128), 1.f); g.DrawRectangle(&bp, p);
     FontFamily ff(L"Segoe UI"); Font fb(&ff, 12.f, FontStyleBold, UnitPixel), fr(&ff, 12.f, FontStyleRegular, UnitPixel);
     SolidBrush hb(Color(255, 235, 235, 235));
     if (g_menu == 7) { g.DrawString(L"Layers (on / size / colour)", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
@@ -800,14 +714,38 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
             if (b.layer == -9) { SolidBrush sw(b.col); g.FillRectangle(&sw, b.r.X + 2, b.r.Y + 3, 14.f, b.r.Height - 6); Pen pp(Color(255, 0, 0, 0), 1.f); g.DrawRectangle(&pp, b.r.X + 2, b.r.Y + 3, 14.f, b.r.Height - 6);
                 Font fs(&ff, 10.f, FontStyleRegular, UnitPixel); SolidBrush tb(Color(255, 200, 200, 205)); g.DrawString(b.label.c_str(), -1, &fs, PointF(b.r.X + 20, b.r.Y + 2), &tb); } }
         Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146));
-        { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR)); g.DrawString(L"Colour: click to cycle (after the last colour it goes back to default). Saved in MiniMapQuest.ini [layer_styles]. The loot / POI / spawn menus still pick which types are shown.", -1, &fs, RectF(p.X + 8, p.Y + 30 + (LY_COUNT + 3) * 21.f + 2 - sy, p.Width - 16, 30), nullptr, &gb); g.Restore(fs0); }
+        { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR)); g.DrawString(L"Colour: click to cycle (after the last colour it goes back to default). Saved in MiniMapQuest.ini [layer_styles]. The loot / POI / spawn menus still pick which types are shown.", -1, &fs, RectF(p.X + 8, p.Y + 30 + LY_COUNT * 21.f + 2 - sy, p.Width - 16, 30), nullptr, &gb); g.Restore(fs0); }
         DrawMenuScrollHint(g, p); return; }
-    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 4 ? L"Track (route from your screenshots)" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
+    if (g_menu == 10) {
+        g.DrawString(L"Map Control", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
+        auto tick = [&](const Btn& b) { float cx = b.r.X + 3, cy = b.r.Y + 4; Pen cp(Color(255, 170, 170, 176), 1.2f); g.DrawRectangle(&cp, cx, cy, 12.f, 12.f);
+            if (b.lit) { Pen ck(Color(255, 120, 230, 120), 2.f); g.DrawLine(&ck, cx + 2.5f, cy + 6.f, cx + 5.f, cy + 9.f); g.DrawLine(&ck, cx + 5.f, cy + 9.f, cx + 10.f, cy + 3.f); } };
+        for (auto& b : items) {
+            bool hov = b.id == g_hover;
+            if (b.layer == -1) { SolidBrush br(hov ? Color(255, 70, 72, 78) : Color(255, 44, 46, 52)); g.FillRectangle(&br, b.r); Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r);
+                RectF tr; g.MeasureString(b.label.c_str(), -1, &fb, PointF(0, 0), &tr); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + (b.r.Width - tr.Width) / 2, b.r.Y + (b.r.Height - tr.Height) / 2), &hb); continue; }
+            if (b.layer == -12) { SolidBrush gold(Color(255, 255, 210, 90)); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + 2, b.r.Y + 2), &gold); continue; }
+            if (hov) { SolidBrush br(Color(255, 50, 52, 60)); g.FillRectangle(&br, b.r); }
+            if (b.layer == -5) { tick(b); SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 22, b.r.Y + 2), &tb); continue; }
+            if (b.layer == -11) { SolidBrush tb(Color(255, 230, 230, 230)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 8, b.r.Y + 2), &tb);
+                std::wstring key = b.lit ? L"press a key - Esc cancels" : (g_scheme == 2 ? b.tip + L"   click to change" : b.tip);
+                RectF tr; g.MeasureString(key.c_str(), -1, &fr, PointF(0, 0), &tr); SolidBrush kb(b.lit ? Color(255, 255, 210, 90) : Color(255, 140, 220, 255));
+                g.DrawString(key.c_str(), -1, &fr, PointF(std::max(b.r.X + 108, b.r.GetRight() - tr.Width - 4), b.r.Y + 2), &kb); } }
+        Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146));
+        { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
+            g.DrawString(L"Screenshots are not taken for you. Pressing that key from inside Mini Map Quest would send input into Tarkov, and MMQ never does that. Press your screenshot key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside the app.", -1, &fs, RectF(p.X + 8, p.Y + 30 + (3 + 1 + NHK + 1 + 3) * 21.f + 6 - sy, p.Width - 20, 64), nullptr, &gb); g.Restore(fs0); }
+        DrawMenuScrollHint(g, p); return; }
+    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 4 ? L"Markers" : g_menu == 9 ? L"Multiplayer" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
     for (auto& b : items) {
         bool hov = b.id == g_hover;
         if (b.id == B_MALL || b.id == B_MNONE || b.id == B_SPALL || b.id == B_SPNONE) { SolidBrush br(hov ? Color(255, 70, 72, 78) : Color(255, 44, 46, 52)); g.FillRectangle(&br, b.r); Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r);
             RectF tr; g.MeasureString(b.label.c_str(), -1, &fb, PointF(0, 0), &tr); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + (b.r.Width - tr.Width) / 2, b.r.Y + 3), &hb); continue; }
-        if (hov) { SolidBrush br(Color(255, 50, 52, 60)); g.FillRectangle(&br, b.r); }
+        if (hov && b.layer != -4) { SolidBrush br(g_menu == 9 ? Color(255, 72, 34, 40) : Color(255, 50, 52, 60)); g.FillRectangle(&br, b.r); }
+        if (b.layer == -4) { SolidBrush tb(Color(255, 150, 150, 156)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 8, b.r.Y + 2), &tb); continue; }   // muted status / disabled row
+        if (b.layer == -10) {   // flat dark action button (Create / Join / Copy / Leave)
+            SolidBrush br(hov ? Color(255, 84, 38, 44) : Color(255, 40, 42, 48)); g.FillRectangle(&br, b.r); Pen pp(MpAccent(), 1.f); g.DrawRectangle(&pp, b.r);
+            SolidBrush tb(Color(255, 240, 240, 240)); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + 8, b.r.Y + 2), &tb); continue; }
+        if (b.layer == -11) { SolidBrush tb(b.col); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 8, b.r.Y + 2), &tb); continue; }   // clickable list row (friend, team command)
         if (b.layer == -6) { Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r); SolidBrush tb(b.col); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + 8, b.r.Y + 2), &tb); continue; }
         if (b.layer == -5) { float cx = b.r.X + 3, cy = b.r.Y + 4; Pen cp(Color(255, 170, 170, 176), 1.2f); g.DrawRectangle(&cp, cx, cy, 12.f, 12.f);
             if (b.lit) { Pen ck(Color(255, 120, 230, 120), 2.f); g.DrawLine(&ck, cx + 2.5f, cy + 6.f, cx + 5.f, cy + 9.f); g.DrawLine(&ck, cx + 5.f, cy + 9.f, cx + 10.f, cy + 3.f); }
@@ -824,6 +762,9 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
     if (g_menu == 5) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146)); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
         g.DrawString(L"Hover a spawn to see all its types. A point with several types shows the first ticked one: Boss > Other AI > Sniper > PMC > Player Scav > AI Scav.", -1, &fs,
             RectF(p.X + 8, p.Y + 30 + g_spRows * 21.f + 3 - sy, p.Width - 16, 44), nullptr, &gb); }
+    if (g_menu == 9) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146)); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
+        g.DrawString(L"Nothing is sent until you join a room. Checkboxes stay ticked while this panel is open. Create, join and leave are the same commands as Tray > Multiplayer.", -1, &fs,
+            RectF(p.X + 8, p.Y + (float)g_mpHelpY - sy, p.Width - 16, 34), nullptr, &gb); }
     DrawMenuScrollHint(g, p);
 }
 // ---- info card for Keys / Valuables / Caches
@@ -972,7 +913,7 @@ static bool HoverFind(MapDef* m, const std::vector<Pin>& pins, double u0, double
     { std::wstring nt; double nx, nz; if (MapEditHoverNote(m, mx, my, u0, v0, sc, x, y, nt, nx, nz)) { txt = nt; wx = nx; wz = nz; return true; } }
     if (LyOn(LY_PINS)) for (size_t i = 0; i < pins.size(); i++) { double d = D(pins[i].x, pins[i].z); if (d < best) { best = d; bi = (int)i; } }
     if (bi >= 0) { const Pin& p = pins[bi]; txt = L"Pin " + std::to_wstring(bi + 1) + (bi + 1 == (int)pins.size() ? L" (latest)" : L"") + (p.when.empty() || p.when == L"t" ? L"" : L"  " + p.when); wx = p.x; wz = p.z; return true; }
-    if (g_trackOn && m->key == g_pinsMap && LyOn(LY_TRACK)) { best = 7.5 * 7.5; bi = -1; for (size_t i = 0; i < g_trk.size(); i++) { double d = D(g_trk[i].x, g_trk[i].z); if (d <= best) { best = d; bi = (int)i; } }
+    if (m->key == g_pinsMap && LyOn(LY_TRACK)) { best = 7.5 * 7.5; bi = -1; for (size_t i = 0; i < g_trk.size(); i++) { double d = D(g_trk[i].x, g_trk[i].z); if (d <= best) { best = d; bi = (int)i; } }
         if (bi >= 0) { txt = L"Track " + std::to_wstring(bi + 1) + L"/" + std::to_wstring(g_trk.size()) + (g_trk[bi].when.empty() ? L"" : L"  " + g_trk[bi].when); wx = g_trk[bi].x; wz = g_trk[bi].z; return true; } }
     best = 8.5 * 8.5; const LPoint* bl = nullptr;
     for (auto& p : m->pts) { if (!((g_layers >> p.layer) & 1) || !LyOn(LY_LOOT)) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; double d = D(p.x, p.z); if (d < best || (bl && d == best && p.layer == L_KEY)) { best = d; bl = &p; } }
@@ -998,6 +939,19 @@ static void DrawTip(Graphics& g, const std::wstring& s, float ax, float ay, floa
 }
 static int g_floorPass = 0;   // 0 = draw everything, 1 = only items on other floors (faded layer), 2 = only items on the shown floor
 static bool PassOk(bool off) { return g_floorPass == 0 || (g_floorPass == 1) == off; }
+
+// Floor codes along a route: the head (current point) always, plus each vertex where the floor changes,
+// dropped when it would sit on top of a code already drawn.
+static void DrawTraceFloorMarks(Graphics& g, MapDef* m, const std::vector<TPt>& tr, bool slim, bool tagHead,
+    const std::function<void(double, double, float&, float&)>& toScreen) {
+    if (!m || m->floors.empty() || tr.empty()) return;
+    std::vector<int> fl(tr.size()); for (size_t i = 0; i < tr.size(); i++) fl[i] = FloorAt(*m, tr[i].x, tr[i].y, tr[i].z);
+    float minD = slim ? 16.f : 28.f; std::vector<std::pair<float, float>> placed;
+    auto crowded = [&](float x, float y) { for (auto& q : placed) if (hypotf(x - q.first, y - q.second) < minD) return true; return false; };
+    auto put = [&](size_t i, bool force) { float x, y; toScreen(tr[i].x, tr[i].z, x, y); if (!force && crowded(x, y)) return;
+        Text(g, FloorCode(m, fl[i]), x + (slim ? 3.f : 5.f), y - (slim ? 9.f : 12.f), slim ? 8.f : 10.f, Color(255, 220, 245, 225), true); placed.push_back({x, y}); };
+    if (tagHead) put(tr.size() - 1, true);
+    for (size_t i = 1; i < tr.size(); i++) if (fl[i] != fl[i - 1] && !(tagHead && i + 1 == tr.size())) put(i, false); }
 static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, float mx, float my, double sc, double u0, double v0, int W, int H) {
     auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
     int fi = CurFloor(m); auto POK = [&](double x, double y, double z) { return PassOk(OffFloor(m, x, y, z)); };
@@ -1007,35 +961,20 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
         for (auto& p : m->pts) { if (p.layer != li) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != fi) continue; if (!PassOk(m->ptsY && fi >= 0 && p.fl != fi)) continue; double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); if (x < -20 || y < -20 || x > W + 20 || y > H + 20) continue; DrawMarker(g, li, x, y, lc);
             if ((li == L_KEY || li == L_SAFE) && !p.text.empty() && (g_zoom > 1 || (g_layers & ~(1 << li)) == 0)) Text(g, p.text, x + 8 * g_mkScale, y - 8 * g_mkScale, (mkS0 < 1 ? 9.f : 10.5f) * lootK, lc); } }
     g_mkScale = mkS0;
-    if (g_trackOn && g_pinsMap == m->key && !g_trk.empty() && LyOn(LY_TRACK)) {   // track: thin route per segment, older points fainter (Track OFF hides it; the data is kept)
-        size_t n = g_trk.size(); float lw = (g_slimPins ? 1.2f : 2.f * g_ovLw) * LySz(LY_TRACK), dr = (g_slimPins ? 1.5f : 2.6f * g_ovLw) * LySz(LY_TRACK); Color tc = LyCol(LY_TRACK, Color(255, 90, 230, 255));
+    if (g_pinsMap == m->key && !g_trk.empty() && LyOn(LY_TRACK)) {   // route on the main map and the mini HUD; mini uses a thinner stroke
+        size_t n = g_trk.size(); float lw = (g_slimPins ? 1.15f : 2.f * g_ovLw) * LySz(LY_TRACK), dr = (g_slimPins ? 1.35f : 2.6f * g_ovLw) * LySz(LY_TRACK); Color tc = LyCol(LY_TRACK, Color(255, 90, 230, 255));
         auto P = [&](const TPt& p, float& x, float& y) { double u, v; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); };
         auto A = [&](size_t i) { return (BYTE)(n <= 1 ? 255 : 70 + 185.0 * i / (n - 1)); };
         for (size_t i = 1; i < n; i++) { if (g_trk[i].seg != g_trk[i - 1].seg || !POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) continue; float x0, y0, x1, y1; P(g_trk[i - 1], x0, y0); P(g_trk[i], x1, y1);
-            Pen ol(Color((BYTE)(A(i) * 0.7), 0, 0, 0), lw + 1.6f); Pen ln(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB()), lw); ol.SetStartCap(LineCapRound); ol.SetEndCap(LineCapRound); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
+            Pen ol(Color((BYTE)(A(i) * 0.7), 0, 0, 0), lw + (g_slimPins ? 0.55f : 1.6f)); Pen ln(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB()), lw); ol.SetStartCap(LineCapRound); ol.SetEndCap(LineCapRound); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
             g.DrawLine(&ol, x0, y0, x1, y1); g.DrawLine(&ln, x0, y0, x1, y1); }
-        if (g_trackDirTicks) {   // v0.5.2 direction ticks: small chevrons along the travel direction, every ~55 px of route
-            float sp = g_slimPins ? 40.f : 55.f, tl = (g_slimPins ? 4.f : 6.f) * std::max(0.7f, LySz(LY_TRACK)), acc = sp * 0.5f;
-            for (size_t i = 1; i < n; i++) { if (g_trk[i].seg != g_trk[i - 1].seg || !POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) { acc = sp * 0.5f; continue; } float x0, y0, x1, y1; P(g_trk[i - 1], x0, y0); P(g_trk[i], x1, y1);
-                float dx = x1 - x0, dy = y1 - y0, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) continue; dx /= l; dy /= l; float px = -dy, py = dx;
-                Pen tk(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB()), std::max(1.f, lw * 0.8f)); tk.SetStartCap(LineCapRound); tk.SetEndCap(LineCapRound);
-                for (float d = sp - acc; d < l; d += sp) { float cx = x0 + dx * d, cy = y0 + dy * d;
-                    g.DrawLine(&tk, cx - dx * tl + px * tl * 0.7f, cy - dy * tl + py * tl * 0.7f, cx, cy); g.DrawLine(&tk, cx - dx * tl - px * tl * 0.7f, cy - dy * tl - py * tl * 0.7f, cx, cy); }
-                acc = fmodf(acc + l, sp); } }
         for (size_t i = 0; i < n; i++) { if (!POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) continue; float x, y; P(g_trk[i], x, y); bool last = i + 1 == n; float r = last ? dr * 1.6f : dr;
             SolidBrush b(Color(A(i), tc.GetR(), tc.GetG(), tc.GetB())); Pen o(Color(A(i), last ? 255 : 0, last ? 255 : 0, last ? 255 : 0), last ? 1.3f : 0.8f);
-            g.FillEllipse(&b, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&o, x - r, y - r, 2 * r, 2 * r); } }
+            g.FillEllipse(&b, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&o, x - r, y - r, 2 * r, 2 * r); }
+        { auto WS = [&](double wx, double wz, float& sx, float& sy) { double u, v; ToImg(*m, wx, wz, u, v); S(u, v, sx, sy); }; DrawTraceFloorMarks(g, m, g_trk, g_slimPins, true, WS); } }
     const Pin* fp = nullptr; for (auto it = pins.rbegin(); it != pins.rend(); ++it) { fp = &*it; break; }   // v0.5.0 facing arrow: newest pin
     auto Facing = [&](float k) { if (!fp || !LyOn(LY_FACING) || (fabs(fp->fx) < 1e-9 && fabs(fp->fz) < 1e-9) || !POK(fp->x, fp->y, fp->z)) return; double u, v, u2, v2; float x, y, x2, y2;
         ToImg(*m, fp->x, fp->z, u, v); ToImg(*m, fp->x + fp->fx * 10, fp->z + fp->fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) return; DrawFacing(g, x, y, dx / l, dy / l, k); };
-    auto GunAim = [&](float k) { if (!g_gunAim || g_pinsMap != m->key || !GunfightActive()) return; double px, py, pz, fx, fz;   // v0.5.2: only while the screenshot heuristic says a fight is on
-        if (g_trackOn && !g_trk.empty()) { auto& t = g_trk.back(); px = t.x; py = t.y; pz = t.z; fx = t.fx; fz = t.fz; } else if (!pins.empty()) { auto& t = pins.back(); px = t.x; py = t.y; pz = t.z; fx = t.fx; fz = t.fz; } else return;
-        if ((fabs(fx) < 1e-9 && fabs(fz) < 1e-9) || !POK(px, py, pz)) return; double u, v, u2, v2; float x, y, x2, y2;
-        ToImg(*m, px, pz, u, v); ToImg(*m, px + fx * 10, pz + fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) return; DrawGunAim(g, x, y, dx / l, dy / l, k); };
-    auto GunHist = [&](float k) { if (!g_gunHist || g_pinsMap != m->key) return;   // v0.5.3: faint smaller cones where past fights happened
-        for (auto& t : g_gf) { if ((fabs(t.fx) < 1e-9 && fabs(t.fz) < 1e-9) || !POK(t.x, t.y, t.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
-            ToImg(*m, t.x, t.z, u, v); ToImg(*m, t.x + t.fx * 10, t.z + t.fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) continue;
-            GraphicsContainer gc = g.BeginContainer(); DrawGunAimFaint(g, x, y, dx / l, dy / l, k * 0.6f); g.EndContainer(gc); } };
     if (g_slimPins) {   // mini HUD: small dots + thin heading ticks, older pins smaller and fainter, scaled to HUD size
         float k0 = std::clamp(std::min(W, H) / 260.f, 0.8f, 1.7f), k = k0 * LySz(LY_PINS); size_t n = LyOn(LY_PINS) ? pins.size() : 0;
         for (size_t i = 0; i < n; i++) { const Pin& p = pins[i]; bool last = i + 1 == n; if (!POK(p.x, p.y, p.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
@@ -1047,8 +986,9 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
             Pen ol(Color((BYTE)(a * 0.8), 0, 0, 0), last ? 2.6f : 2.0f); Pen ln(c, last ? 1.6f : 1.1f); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
             float ex = x + dx * (r + L), ey = y + dy * (r + L); g.DrawLine(&ol, x + dx * r, y + dy * r, ex, ey); g.DrawLine(&ln, x + dx * r, y + dy * r, ex, ey);
             if (last) { PointF hd[3] = {{ex + dx * 3.5f * k, ey + dy * 3.5f * k}, {ex - dy * 2.4f * k, ey + dx * 2.4f * k}, {ex + dy * 2.4f * k, ey - dx * 2.4f * k}}; SolidBrush hb(c); g.FillPolygon(&hb, hd, 3); }
-            SolidBrush cb(c); Pen w(Color(a, 255, 255, 255), 1.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r); }
-        GunHist(0.75f * k0); GunAim(0.75f * k0); Facing(0.62f * k0); DrawParty(g, m, mx, my, sc, u0, v0, W, H, true); return; }
+            SolidBrush cb(c); Pen w(Color(a, 255, 255, 255), 1.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
+            if (!m->floors.empty()) Text(g, FloorCode(m, FloorAt(*m, p.x, p.y, p.z)), x + r + 1.f, y - 8.f, 8.f, Color(255, 230, 245, 230), true); }
+        Facing(0.62f * k0); DrawParty(g, m, mx, my, sc, u0, v0, W, H, true); return; }
     for (size_t i = 0; i < (LyOn(LY_PINS) ? pins.size() : 0); i++) {
         const Pin& p = pins[i]; bool last = i + 1 == pins.size(); if (!POK(p.x, p.y, p.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
         ToImg(*m, p.x, p.z, u, v); ToImg(*m, p.x + p.fx * 10, p.z + p.fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2);
@@ -1058,9 +998,9 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
         float ex = x + dx * L, ey = y + dy * L; PointF head3[3] = {{ex + dx * 7 * pk, ey + dy * 7 * pk}, {ex - dy * 6 * pk, ey + dx * 6 * pk}, {ex + dy * 6 * pk, ey - dx * 6 * pk}};
         g.DrawLine(&ol, x, y, ex, ey); g.DrawLine(&ap, x, y, ex, ey); SolidBrush cb(c); g.FillPolygon(&cb, head3, 3);
         Pen w(Color(255, 255, 255, 255), 2.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
-        Text(g, std::to_wstring(i + 1), x + r + 1, y + 1, 11 * std::max(0.8f, pk), Color(255, 255, 255, 255), true);
+        std::wstring plab = std::to_wstring(i + 1); if (!m->floors.empty()) plab += L" - " + FloorCode(m, FloorAt(*m, p.x, p.y, p.z)); Text(g, plab, x + r + 1, y + 1, 11 * std::max(0.8f, pk), Color(255, 255, 255, 255), true);
     }
-    GunHist(1.f); GunAim(1.f); Facing(1.f); DrawParty(g, m, mx, my, sc, u0, v0, W, H, false);
+    Facing(1.f); DrawParty(g, m, mx, my, sc, u0, v0, W, H, false);
 }
 static void DrawMapView(Graphics& g, MapDef* m, const std::vector<Pin>& pins, float mx, float my, float mw, float mh, double sc, double u0, double v0, int W, int H) {
     double vw = mw / sc, vh = mh / sc;
@@ -1076,7 +1016,7 @@ static void DrawMapView(Graphics& g, MapDef* m, const std::vector<Pin>& pins, fl
     // pins / track / loot on another floor than the one shown are drawn faded (through a layer); maps without floor data = one plain pass as before
     bool anyOff = false;
     if (!m->floors.empty()) { for (auto& p : pins) if (OffFloor(m, p.x, p.y, p.z)) { anyOff = true; break; }
-        if (!anyOff && g_trackOn && g_pinsMap == m->key) for (auto& t : g_trk) if (OffFloor(m, t.x, t.y, t.z)) { anyOff = true; break; }
+        if (!anyOff && g_pinsMap == m->key && LyOn(LY_TRACK)) for (auto& t : g_trk) if (OffFloor(m, t.x, t.y, t.z)) { anyOff = true; break; }
         if (!anyOff && !g_lootByFloor && m->ptsY && fi >= 0 && g_layers) for (auto& p : m->pts) if (((g_layers >> p.layer) & 1) && p.fl != fi) { anyOff = true; break; } }
     if (!anyOff) { g_floorPass = 0; DrawItems(g, m, pins, mx, my, sc, u0, v0, W, H); if (LyOn(LY_NOTES)) ScaledIcon(LySz(LY_NOTES), [&] { MapEditDrawNotes(g, m, mx, my, sc, u0, v0); }); return; }
     { int lw = (int)ceil(mw), lh = (int)ceil(mh); Bitmap lb(lw, lh, PixelFormat32bppPARGB);
@@ -1168,7 +1108,7 @@ static int MiniTotalH() { return g_mH + (g_mInfoOn ? MINFO_H : 0); }
 // after the last one the next press hides it. The list follows the latest pin / view centre live (recomputed every frame, index kept).
 static bool g_exiting = false; static bool g_numFull = false;   // full-screen map opened with Num* from the mini HUD (numpad keys stay active there)
 static bool g_numWin = false;   // windowed map reached with Num* (3rd step of the cycle): numpad keys stay active
-static bool g_ig = false;   // v0.4.2 In-game map (Num/): the large map window snapped topmost onto the Tarkov monitor, activated so the mouse drives the map
+// g_ig: In-game map (Num/, or Ctrl+End in the Laptop scheme). Declared with the other map-control flags.
 static void IngameLayout(); static std::wstring g_igLayoutKey; static double g_igOpacity = 0.9, g_igPct = 0.70;
 static bool InfoMain() { return !g_mini && (g_ig || g_numFull || g_numWin); }
 // v0.4.3: Num5 (nearby valuables) / Num9 / Num3 (floors) work whenever a map is on screen, not only in the Num-opened views
@@ -1318,7 +1258,6 @@ static void ObsPlace(HWND h, int X, int Y, int W, int H) {   // move/size only w
     InvalidateRect(h, nullptr, FALSE); UpdateWindow(h);
 }
 static HRGN MiniRgn(int W, int H);
-static bool g_syncZoom = false;   // v0.5.8 [mini] sync_zoom: mini HUD and map window share one zoom (off by default)
 static void ZoomSync() { static int lz = -1, lm = -1; if (!g_syncZoom) { lz = g_zoom; lm = g_mZoom; return; } MapDef* m = FindMap(CurMap());
     if (lz >= 0 && g_zoom != lz) g_mZoom = ClampZoom(g_zoom, m); else if (lm >= 0 && g_mZoom != lm) { g_zoom = ClampZoom(g_mZoom, m); if (g_hwnd) SetTimer(g_hwnd, 23, 30, nullptr); }
     lz = g_zoom; lm = g_mZoom; }
@@ -1352,8 +1291,8 @@ static int MiniZone(int x, int y) {   // 1 = uniform (centre-anchored) resize, e
         return d * cx > cx - 8 ? 1 : 0; }
     int z = 0; if (x < 8) z |= 1; if (x >= W - 8) z |= 2; if (y < 8) z |= 4; if (y >= H - 8) z |= 8; return z;
 }
-enum { IDM_SHAPE0 = 500, IDM_ZOOM0 = 510, IDM_OP0 = 530, IDM_RESTORE = 550, IDM_OBS = 560, IDM_NUMPAD = 561, IDM_SYNCZOOM = 562 };
-static bool g_numpad; static void SetNumpad(bool on);
+enum { IDM_SHAPE0 = 500, IDM_ZOOM0 = 510, IDM_OP0 = 530, IDM_RESTORE = 550, IDM_OBS = 560, IDM_NUMPAD = 561, IDM_SYNCZOOM = 562, IDM_SCHEME_LAP = 563, IDM_SCHEME_CUS = 564 };
+static void SetNumpad(bool on); static void SetScheme(int s);
 static void SetMini(bool on);
 static void SetObs(bool on);
 static HRGN MiniRgn(int W, int H) {   // window shape for OBS mode (+ the resize grip corner)
@@ -1371,18 +1310,18 @@ static const int IDF_FLOOR0 = 170;
 static void AddFloorMenu(HMENU menu, MapDef* m) {
     if (!m || m->floors.empty()) return; HMENU fm = CreatePopupMenu(); auto st = FloorStack(m); int cur = CurFloor(m);
     for (int k = (int)st.size() - 1; k >= 0; k--) AppendMenuW(fm, MF_STRING | (st[k] == cur ? MF_CHECKED : 0), IDF_FLOOR0 + 1 + st[k], (FloorName(m, st[k]) + (st[k] < 0 ? L"  (plain map)" : L"")).c_str());
-    AppendMenuW(fm, MF_SEPARATOR, 0, nullptr); AppendMenuW(fm, MF_STRING | MF_GRAYED, 0, L"Numpad 9 / 3 = up / down (map or mini HUD shown); screenshots pick it automatically");
+    AppendMenuW(fm, MF_SEPARATOR, 0, nullptr); AppendMenuW(fm, MF_STRING | MF_GRAYED, 0, L"Numpad 9 / 3, or Home / End in the Laptop scheme");
     AppendMenuW(menu, MF_POPUP, (UINT_PTR)fm, (L"Floor: " + FloorName(m, cur)).c_str()); }
 static bool FloorMenuCmd(int cmd) { if (cmd < IDF_FLOOR0 || cmd > IDF_FLOOR0 + 40) return false; MapDef* m = FindMap(CurMap()); SetFloor(m, cmd - IDF_FLOOR0 - 1, L"menu"); Present(false); return true; }
 static void MiniMenu() {
-    HMENU sh = CreatePopupMenu(), zm = CreatePopupMenu(), op = CreatePopupMenu(), mm = CreatePopupMenu();
+    HMENU sh = CreatePopupMenu(), zm = CreatePopupMenu(), mm = CreatePopupMenu();
     static const wchar_t* sn[4] = {L"Circle", L"Square", L"Rounded rectangle", L"Hexagon"};
     for (int i = 0; i < 4; i++) AppendMenuW(sh, MF_STRING | (g_mShape == i ? MF_CHECKED : 0), IDM_SHAPE0 + i, sn[i]);
     for (int i = 0; i <= MaxZoomIndex(FindMap(CurMap())); i++) AppendMenuW(zm, MF_STRING | (g_mZoom == ZOOMS[i] ? MF_CHECKED : 0), IDM_ZOOM0 + i, (std::to_wstring(ZOOMS[i]) + L"x").c_str());
-    static const int ops[6] = {100, 90, 80, 70, 60, 50};
-    for (int i = 0; i < 6; i++) AppendMenuW(op, MF_STRING | ((int)(g_mOpacity * 100 + 0.5) == ops[i] ? MF_CHECKED : 0), IDM_OP0 + i, (std::to_wstring(ops[i]) + L"%").c_str());
-    AppendMenuW(mm, MF_POPUP, (UINT_PTR)sh, L"Shape"); AppendMenuW(mm, MF_POPUP, (UINT_PTR)zm, L"Zoom"); AppendMenuW(mm, MF_POPUP, (UINT_PTR)op, L"Opacity"); AddFloorMenu(mm, FindMap(CurMap()));
-    AppendMenuW(mm, MF_SEPARATOR, 0, nullptr); AppendMenuW(mm, MF_STRING | (g_numpad ? MF_CHECKED : 0), IDM_NUMPAD, L"Numpad controls (+/- zoom, 8/2/4/6 pan, 5 info, 0 recenter, / full screen, * mini, 9/3 floor up/down)");
+    AppendMenuW(mm, MF_POPUP, (UINT_PTR)sh, L"Shape"); AppendMenuW(mm, MF_POPUP, (UINT_PTR)zm, L"Zoom"); AddFloorMenu(mm, FindMap(CurMap()));
+    AppendMenuW(mm, MF_SEPARATOR, 0, nullptr); AppendMenuW(mm, MF_STRING | (g_scheme == 0 ? MF_CHECKED : 0), IDM_NUMPAD, L"Numpad controls");
+    AppendMenuW(mm, MF_STRING | (g_scheme == 1 ? MF_CHECKED : 0), IDM_SCHEME_LAP, L"Laptop controls (arrow keys)");
+    AppendMenuW(mm, MF_STRING | (g_scheme == 2 ? MF_CHECKED : 0), IDM_SCHEME_CUS, L"Custom controls");
     AppendMenuW(mm, MF_STRING | (g_obs ? MF_CHECKED : 0), IDM_OBS, L"OBS mode (capturable windows, no opacity)");
     AppendMenuW(mm, MF_STRING | (g_syncZoom ? MF_CHECKED : 0), IDM_SYNCZOOM, L"Sync zoom with the map window");
     if (QuestViewActive()) { AppendMenuW(mm, MF_SEPARATOR, 0, nullptr); AppendMenuW(mm, MF_STRING, 151, L"Clear quest highlight"); }
@@ -1392,12 +1331,13 @@ static void MiniMenu() {
     g_mInMenu = false; KillTimer(g_hwnd, 5); DestroyMenu(mm);
     if (cmd >= IDM_SHAPE0 && cmd < IDM_SHAPE0 + 4) { g_mShape = cmd - IDM_SHAPE0; if (MiniSquare()) g_mH = g_mW = std::max(g_mW, g_mH); }
     else if (cmd >= IDM_ZOOM0 && cmd < IDM_ZOOM0 + NZOOM) g_mZoom = ZOOMS[cmd - IDM_ZOOM0];
-    else if (cmd >= IDM_OP0 && cmd < IDM_OP0 + 6) g_mOpacity = ops[cmd - IDM_OP0] / 100.0;
     else if (cmd == IDM_RESTORE) { SetMini(false); return; }
     else if (cmd == 151) { QuestViewEnd(L"mini HUD menu", true); return; }
     else if (cmd == IDM_OBS) { SetObs(!g_obs); return; }
     else if (cmd == IDM_SYNCZOOM) { SetSyncZoom(!g_syncZoom); Present(false); return; }
-    else if (cmd == IDM_NUMPAD) { SetNumpad(!g_numpad); return; }
+    else if (cmd == IDM_NUMPAD) { SetScheme(0); return; }
+    else if (cmd == IDM_SCHEME_LAP) { SetScheme(1); return; }
+    else if (cmd == IDM_SCHEME_CUS) { SetScheme(2); return; }
     else if (FloorMenuCmd(cmd)) return;
     if (cmd) { SaveMini(); PresentMini(); }
 }
@@ -1457,7 +1397,9 @@ static void EnsureMiniWnd() {
     g_miniHwnd = CreateWindowExW((g_obs ? 0 : WS_EX_LAYERED | WS_EX_TOOLWINDOW) | WS_EX_TOPMOST | WS_EX_NOACTIVATE, wc.lpszClassName, L"Mini Map Quest Mini", WS_POPUP, 0, 0, 10, 10, nullptr, nullptr, hi, nullptr);
     g_obsMiniRgnKey = -1;
 }
+static void UpdateHotkeys();
 static void Present(bool fast = false) {
+    if (g_hkCapture >= 0 && g_menu != 10) { g_hkCapture = -1; UpdateHotkeys(); }   // menu closed mid-capture: register the scheme's keys again
     ZoomSync();
     if (g_mini && g_miniHwnd && !fast) PresentMini();   // mini HUD and main window coexist
     if (!g_hwnd || IsIconic(g_hwnd)) return; WinUpdateTitle(); if (g_ig && g_igLayoutKey != CurMap()) IngameLayout();   // in-game map: re-centre / re-fit when the map (aspect) changes
@@ -1476,7 +1418,7 @@ static void Present(bool fast = false) {
 // ---------------------------------------------------------------- actions
 static void SaveState() {
     IniSet(L"layers", L"mask", std::to_wstring(g_layers)); IniSet(L"poi", L"mask", std::to_wstring(g_poi & 127)); IniSet(L"poi", L"spawns", std::to_wstring((g_poi >> SP_SHIFT) & ((1 << SP_COUNT) - 1))); IniSet(L"overlay", L"zoom", std::to_wstring(QuestViewActive() ? g_qvSavedZoom : g_zoom));
-    IniSet(L"overlay", L"collapsed", g_collapsed ? L"1" : L"0"); IniSet(L"pins", L"shots", g_shots ? L"1" : L"0"); IniSet(L"tarkov", L"map", g_manual); IniSet(L"overlay", L"stick_bottom", g_bottom ? L"1" : L"0");
+    IniSet(L"overlay", L"collapsed", g_collapsed ? L"1" : L"0"); IniSet(L"tarkov", L"map", g_manual); IniSet(L"overlay", L"stick_bottom", g_bottom ? L"1" : L"0");
 }
 static void ApplyZ() {
     if (g_ig) { SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); return; }   // in-game map: above the borderless game
@@ -1488,19 +1430,39 @@ static int ZoomIndex(int z);
 #ifndef MOD_NOREPEAT
 #define MOD_NOREPEAT 0x4000
 #endif
-static std::wstring g_hkIniWarn; static bool g_hkReg = false; static const int NHK = 13; static bool g_hkOk[NHK] = {}; static UINT g_hkVk[NHK], g_hkMod[NHK]; static ULONGLONG g_hkLast[NHK];
+static std::wstring g_hkIniWarn; static bool g_hkReg = false; static bool g_hkOk[NHK] = {}; static UINT g_hkVk[NHK], g_hkMod[NHK], g_ckVk[NHK], g_ckMod[NHK], g_regVk[NHK], g_regMod[NHK]; static ULONGLONG g_hkLast[NHK];
 static const wchar_t* HKNAME[NHK] = {L"zoom_in", L"zoom_out", L"pan_up", L"pan_down", L"pan_left", L"pan_right", L"info", L"recenter", L"ingame", L"mini", L"floor_up", L"floor_down", L"cycle"};
 static const UINT HKDEF[NHK] = {VK_ADD, VK_SUBTRACT, VK_NUMPAD8, VK_NUMPAD2, VK_NUMPAD4, VK_NUMPAD6, VK_NUMPAD5, VK_NUMPAD0, VK_DIVIDE, VK_MULTIPLY, VK_NUMPAD9, VK_NUMPAD3, VK_DIVIDE};
 // v0.4.2: Num/ = In-game map on the Tarkov monitor, Ctrl+Num/ = mini/full/windowed cycle (was Num/), Num* = mini HUD on/off, Num9 / Num3 = floor up / down (Num7 / Num1 stay free)
 static const UINT HKDEFMOD[NHK] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, MOD_CONTROL};
+// Laptop layout for keyboards without a numpad. Plain Page Up / Page Down stay with Tarkov (scope zeroing).
+// Alt (hold breath / lean) and Shift (sprint) are not used. Ctrl is only combined with an arrow, Home, End or Page Down.
+//   Ctrl+Up / Ctrl+Down  zoom in / out     Up / Down / Left / Right  pan
+//   Ctrl+Right  nearby loot                Ctrl+Left  recenter
+//   Home / End  floor up / down            Ctrl+Home  mini HUD       Ctrl+End  in-game map
+//   Ctrl+Page Down  cycle mini / full screen / windowed
+// Only the selected scheme is registered: choosing Laptop turns the numpad keys off until you switch back.
+static const UINT LKDEF[NHK] = {VK_UP, VK_DOWN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGHT, VK_RIGHT, VK_LEFT, VK_END, VK_HOME, VK_HOME, VK_END, VK_NEXT};
+static const UINT LKDEFMOD[NHK] = {MOD_CONTROL, MOD_CONTROL, 0, 0, 0, 0, MOD_CONTROL, MOD_CONTROL, MOD_CONTROL, MOD_CONTROL, 0, 0, MOD_CONTROL};
+static UINT ActiveVk(int i) { return g_scheme == 1 ? LKDEF[i] : g_scheme == 2 ? g_ckVk[i] : g_hkVk[i]; }
+static UINT ActiveMod(int i) { return g_scheme == 1 ? LKDEFMOD[i] : g_scheme == 2 ? g_ckMod[i] : g_hkMod[i]; }
+static bool SchemeKeysOn() { return g_scheme != 0 || g_numpad; }   // [numpad] on=0 disables only the numpad scheme
+// Laptop scheme only: smaller pan steps, and a slower repeat, so arrow keys are not twitchy.
+// Numpad / custom keep the original timing (pan 0.15 then 0.05, zoom 180 ms, floor 220 ms).
+static bool HkGentle() { return g_scheme == 1; }
+static int HkZoomGap() { return HkGentle() ? 260 : 180; }
+static double HkPanFrac(bool rep) { return HkGentle() ? (rep ? 0.04 : 0.10) : (rep ? 0.05 : 0.15); }
+static unsigned HkPanMin() { return HkGentle() ? 120u : 0u; }
+static unsigned HkFloorGap() { return HkGentle() ? 300u : 220u; }
 static bool HkAlways(int i) { return i == 8 || i == 9 || i == 12; }
-static bool HkMapKey(int i) { return i == 6 || i == 10 || i == 11; }   // v0.4.3: Num5 info, Num9 / Num3 floors: active whenever a map view is on screen ([numpad] map_keys_always=1)
+static bool HkMapKey(int i) { return i == 6 || i == 10 || i == 11; }   // info, floor up / down: active whenever a map view is on screen ([numpad] map_keys_always=1)
 static bool g_mapKeysAlways = true, g_hkRegMap = false;
 static bool MainShown() { return g_hwnd && g_visible && IsWindowVisible(g_hwnd) && !IsIconic(g_hwnd); }
-static bool WantPanKeys() { return g_numpad && ((g_panKeysAlways && (MainShown() || MiniShown())) || g_ig || (g_mini && g_miniHwnd && IsWindowVisible(g_miniHwnd)) || (g_numFull && g_full) || (g_numWin && !g_mini)); }
-static bool WantMapKeys() { return WantPanKeys() || (g_numpad && g_mapKeysAlways && (MainShown() || MiniShown())); }   // Num/, Num*, Ctrl+Num/: registered whenever numpad controls are on (they open the views)
-static UINT HkRegMod(int i) { return g_hkMod[i] | (i == 8 || i == 12 ? MOD_NOREPEAT : 0); }   // a held Num/ does not toggle back and forth
-static std::wstring HkStr(int i) { wchar_t t[48]; swprintf(t, 48, L"%ls%ls%ls0x%02X", (g_hkMod[i] & MOD_CONTROL) ? L"ctrl+" : L"", (g_hkMod[i] & MOD_SHIFT) ? L"shift+" : L"", (g_hkMod[i] & MOD_ALT) ? L"alt+" : L"", g_hkVk[i]); return t; }
+static bool WantPanKeys() { return SchemeKeysOn() && ((g_panKeysAlways && (MainShown() || MiniShown())) || g_ig || (g_mini && g_miniHwnd && IsWindowVisible(g_miniHwnd)) || (g_numFull && g_full) || (g_numWin && !g_mini)); }
+static bool WantMapKeys() { return WantPanKeys() || (SchemeKeysOn() && g_mapKeysAlways && (MainShown() || MiniShown())); }   // in-game / mini / cycle: registered whenever the scheme is on
+static UINT HkRegMod(int i) { return ActiveMod(i) | (i == 8 || i == 12 ? MOD_NOREPEAT : 0); }   // a held in-game or cycle key does not toggle back and forth
+static std::wstring HkStrAt(UINT mod, UINT vk) { wchar_t t[48]; swprintf(t, 48, L"%ls%ls%ls0x%02X", (mod & MOD_CONTROL) ? L"ctrl+" : L"", (mod & MOD_SHIFT) ? L"shift+" : L"", (mod & MOD_ALT) ? L"alt+" : L"", vk); return t; }
+static std::wstring HkStr(int i) { return ActiveVk(i) ? HkStrAt(ActiveMod(i), ActiveVk(i)) : L"0"; }
 static UINT ParseHk(std::wstring v, UINT& mod) {   // "0x6F", "ctrl+0x6F", "shift+alt+0x6B"
     mod = 0; v = Lower(v); for (;;) { if (v.rfind(L"ctrl+", 0) == 0) { mod |= MOD_CONTROL; v = v.substr(5); } else if (v.rfind(L"shift+", 0) == 0) { mod |= MOD_SHIFT; v = v.substr(6); } else if (v.rfind(L"alt+", 0) == 0) { mod |= MOD_ALT; v = v.substr(4); } else break; }
     return (UINT)wcstoul(v.c_str(), nullptr, 0); }
@@ -1514,8 +1476,17 @@ static void LoadHotkeys() { g_numpad = IniD(L"numpad", L"on", 1) != 0; g_mapKeys
     for (int i = 0; i < NHK; i++) { std::wstring v = IniGet(g_ini, L"numpad", HKNAME[i], L""); if (v.empty()) { g_hkVk[i] = HKDEF[i]; g_hkMod[i] = HKDEFMOD[i]; continue; }
         g_hkVk[i] = ParseHk(v, g_hkMod[i]); std::wstring t = Lower(v); size_t pl = t.find_last_of(L'+'); std::wstring core = pl == std::wstring::npos ? t : t.substr(pl + 1);
         if ((g_hkVk[i] == 0 && core != L"0" && core != L"0x0" && core != L"0x00") || g_hkVk[i] > 0xFE) { bad += L" " + std::wstring(HKNAME[i]) + L"=" + v; g_hkVk[i] = HKDEF[i]; g_hkMod[i] = HKDEFMOD[i]; } }
-    for (int i = 0; i < NHK; i++) for (int j = i + 1; j < NHK; j++) if (g_hkVk[i] && g_hkVk[i] == g_hkVk[j] && g_hkMod[i] == g_hkMod[j] && !(i == 8 && j == 12) && !(HKDEF[i] == HKDEF[j] && HKDEFMOD[i] == HKDEFMOD[j])) bad += L" " + std::wstring(HKNAME[i]) + L"+" + HKNAME[j] + L" share " + HkStr(i);
-    if (!bad.empty()) { Log(L"numpad ini check:%ls", bad.c_str()); g_hkIniWarn = L"Check [numpad] in the ini:" + bad; } }
+    for (int i = 0; i < NHK; i++) for (int j = i + 1; j < NHK; j++) if (g_hkVk[i] && g_hkVk[i] == g_hkVk[j] && g_hkMod[i] == g_hkMod[j] && !(i == 8 && j == 12) && !(HKDEF[i] == HKDEF[j] && HKDEFMOD[i] == HKDEFMOD[j])) bad += L" " + std::wstring(HKNAME[i]) + L"+" + HKNAME[j] + L" share " + HkStrAt(g_hkMod[i], g_hkVk[i]);
+    if (!bad.empty()) { Log(L"numpad ini check:%ls", bad.c_str()); g_hkIniWarn = L"Check [numpad] in the ini:" + bad; }
+    std::wstring sc = Lower(IniGet(g_ini, L"controls", L"scheme", L"")); if (sc.empty()) { sc = L"numpad"; IniSet(L"controls", L"scheme", sc); }
+    g_scheme = (sc == L"laptop" || sc == L"arrow" || sc == L"arrows") ? 1 : sc == L"custom" ? 2 : 0;
+    std::wstring cbad;   // [custom] is independent of [numpad]. Empty values start as the numpad defaults until the user remaps them.
+    for (int i = 0; i < NHK; i++) { std::wstring v = IniGet(g_ini, L"custom", HKNAME[i], L""); if (v.empty()) { g_ckVk[i] = HKDEF[i]; g_ckMod[i] = HKDEFMOD[i]; continue; }
+        g_ckVk[i] = ParseHk(v, g_ckMod[i]); std::wstring t = Lower(v); size_t pl = t.find_last_of(L'+'); std::wstring core = pl == std::wstring::npos ? t : t.substr(pl + 1);
+        if ((g_ckVk[i] == 0 && core != L"0" && core != L"0x0" && core != L"0x00") || g_ckVk[i] > 0xFE) { cbad += L" " + std::wstring(HKNAME[i]) + L"=" + v; g_ckVk[i] = HKDEF[i]; g_ckMod[i] = HKDEFMOD[i]; } }
+    for (int i = 0; i < NHK; i++) for (int j = i + 1; j < NHK; j++) if (g_ckVk[i] && g_ckVk[i] == g_ckVk[j] && g_ckMod[i] == g_ckMod[j]) cbad += L" " + std::wstring(HKNAME[i]) + L"+" + HKNAME[j];
+    if (g_scheme == 2 && !cbad.empty()) { Log(L"custom ini check:%ls", cbad.c_str()); if (g_hkIniWarn.empty()) g_hkIniWarn = L"Check [custom] in the ini:" + cbad; }
+    Log(L"map control scheme: %ls", g_scheme == 1 ? L"laptop" : g_scheme == 2 ? L"custom" : L"numpad"); }
 // v0.5.9: readable key names for the help screen (Num/ instead of 0x6F)
 static std::wstring VkName(UINT vk, UINT mod) {
     std::wstring s; if (mod & MOD_CONTROL) s += L"Ctrl+"; if (mod & MOD_SHIFT) s += L"Shift+"; if (mod & MOD_ALT) s += L"Alt+";
@@ -1535,7 +1506,7 @@ static void DrawHelp(Graphics& g, int W, int H) {
     float ys[2] = {y, y}; int col = 0;
     auto X = [&]() { return two && col == 1 ? x1 : x0; };
     auto head = [&](const wchar_t* t) { g.DrawString(t, -1, &sf, PointF(X(), ys[col] + 4), &gold); ys[col] += 21; };
-    auto row = [&](const std::wstring& k, const std::wstring& d) { float kx = X(), kw = 92; RectF kr(kx, ys[col], kw, 16), dr(kx + kw + 4, ys[col], colW - kw - 6, 40);
+    auto row = [&](const std::wstring& k, const std::wstring& d) { float kx = X(), kw = 128; RectF kr(kx, ys[col], kw, 16), dr(kx + kw + 4, ys[col], colW - kw - 6, 40);
         StringFormat sfm; sfm.SetTrimming(StringTrimmingEllipsisCharacter); g.DrawString(k.c_str(), -1, &bf, kr, &sfm, &keyc);
         RectF bb; g.MeasureString(d.c_str(), -1, &bf, RectF(0, 0, dr.Width, 400), &bb); dr.Height = std::min(bb.Height + 1, 32.f); g.DrawString(d.c_str(), -1, &bf, dr, &sfm, &wt); ys[col] += std::max(16.f, dr.Height) + 1; };
     head(L"Mouse (map window)");
@@ -1545,37 +1516,55 @@ static void DrawHelp(Graphics& g, int W, int H) {
     head(L"Toolbar buttons");
     row(L"Loot / POI", L"Loot types, POI labels, Extract selector (pick one exit; 'only selected' hides the rest)");
     row(L"Spawns", L"Spawn types; under Bosses / Other each name has its own tick"); row(L"Lyr", L"Layers: every element on/off, size, colour");
-    row(L"Track", L"Track line on / off; right-click the button to clear or save CSV + PNG"); row(L"Map", L"Pick a map or Auto (from the EFT logs)"); row(L"Quests", L"Quest manager (PvE / PvP / Seasonal)");
+    row(L"Markers", L"Tracks (default), Pins, or Off. Tracks and Pins both read screenshot positions. Off pauses capture. Clear and Save are in the menu."); row(L"Map", L"Pick a map or Auto (from the EFT logs)"); row(L"Quests", L"Quest manager (PvE / PvP / Seasonal)");
+    row(L"Map Control", L"Bottom bar, next to Multiplayer. One popup: Numpad, Laptop arrow keys, or Custom, plus mini HUD, in-game map and sync zoom.");
     if (two) col = 1;
-    head(L"Hotkeys (MiniMapQuest.ini [numpad])");
-    for (int i = 0; i < NHK; i++) row(VkName(g_hkVk[i], g_hkMod[i]), HKDESC[i]);
+    { const wchar_t* sn = g_scheme == 1 ? L"Laptop" : g_scheme == 2 ? L"Custom" : L"Numpad"; std::wstring ht = std::wstring(L"Hotkeys (active: ") + sn + L")"; head(ht.c_str()); }
+    for (int i = 0; i < NHK; i++) row(VkName(ActiveVk(i), ActiveMod(i)), HKDESC[i]);
     row(L"F1", L"This help (map window focused)");
+    if (g_scheme != 1) {
+        head(L"Laptop layout (arrow keys)");
+        row(VkName(LKDEF[2], LKDEFMOD[2]) + L" " + VkName(LKDEF[3], 0) + L" " + VkName(LKDEF[4], 0) + L" " + VkName(LKDEF[5], 0), L"Pan up / down / left / right");
+        row(VkName(LKDEF[0], LKDEFMOD[0]) + L" / " + VkName(LKDEF[1], LKDEFMOD[1]), L"Zoom in / out. Gentler: 260 ms between steps (numpad 180)");
+        row(VkName(LKDEF[10], 0) + L" / " + VkName(LKDEF[11], 0), L"Floor up / down (300 ms; numpad 220)");
+        row(VkName(LKDEF[6], LKDEFMOD[6]), L"Nearby loot info (Ctrl+Right: next spot)");
+        row(VkName(LKDEF[7], LKDEFMOD[7]), L"Recenter on newest pin");
+        row(VkName(LKDEF[9], LKDEFMOD[9]), L"Mini HUD on / off");
+        row(VkName(LKDEF[8], LKDEFMOD[8]), L"In-game map on the Tarkov monitor");
+        row(VkName(LKDEF[12], LKDEFMOD[12]), L"Cycle mini HUD / full screen / windowed");
+        row(L"Timing", L"Laptop pan is 10% of the view, then 4% while held, at least 120 ms apart (numpad 15% / 5%, every repeat).");
+        row(L"Which keys", L"Only the selected scheme is active. Laptop turns the numpad keys off until you switch back. Page Up / Page Down alone stay with Tarkov.");
+    } else row(L"Timing", L"Laptop pan is 10% of the view, then 4%, at least 120 ms apart. Zoom 260 ms, floors 300 ms. Numpad is off until you switch back.");
     head(L"Good to know");
-    row(L"Tray icon", L"Right-click: Show map, mini HUD, OBS mode, Sync zoom, folders, log, Exit");
+    row(L"Screenshots", L"Not taken for you. MMQ never sends keys into Tarkov. Press your screenshot key, or use keyboard or mouse software (iCUE, G HUB, and similar) outside MMQ.");
+    row(L"Tray icon", L"Right-click: Show map, mini HUD, OBS mode, Sync zoom, Map control scheme, folders, log, Exit");
     row(L"Friends", L"Tray > Multiplayer: create or join a room with a code. Right-click the map: Ping here");
     row(L"Options", L"Tray > Options (advanced): optional raid recap add-on (off by default) and Clear screenshots...");
     row(L"Team layer", L"In a room: right-click > Add new items to: Team layer; right-click a team item to edit / delete; Recent team changes restores; Tray > Multiplayer: export / import");
     row(L"Window hidden?", L"Tray > Show map lifts it above other windows; Tray > Reset window position centres it on the primary monitor");
-    row(L"?", L"The ? button (bottom right) or tray > Getting started / Help opens the step-by-step help window"); row(L"Multiplayer", L"The Multiplayer button (next to Lyr) opens the same menu as Tray > Multiplayer; the dot shows you are in a room");
-    row(L"OBS", L"Tray > OBS mode: capturable windows, no transparency (use Window Capture)");
+    row(L"?", L"The ? button (bottom right) or tray > Getting started / Help opens the step-by-step help window"); row(L"Multiplayer", L"The Multiplayer button (next to Lyr) opens the multiplayer panel (same commands as Tray > Multiplayer). It stays open until you click the button again or click outside; the dot shows you are in a room");
+    row(L"OBS", L"On by default: plain windows OBS Window Capture can see. Turn it off in the tray only if you want ini opacity.");
     row(L"Guide", L"docs\\MiniMapQuest_Guide.pdf next to the exe (setup, features, troubleshooting)");
     if (std::max(ys[0], ys[1]) > H - 4) { SolidBrush wb(Color(255, 255, 160, 60)); g.DrawString(L"(window too small to show everything - make it larger or use the guide)", -1, &bf, PointF(x0, (REAL)H - 18), &wb); }
     (void)grey; }
 static void UpdateHotkeys() {
+    if (g_hkCapture >= 0) return;   // capture owns the keyboard until Esc or a key
     { static bool warned = false; if (!warned && !g_hkIniWarn.empty() && g_hwnd) { warned = true; Notice(g_hkIniWarn); } }   // v0.5.9
     bool want = WantPanKeys(), wantMap = WantMapKeys();
     std::wstring fail, ok, rel; bool any = false;
-    for (int i = 0; i < NHK; i++) { if (!g_hkVk[i]) continue; bool w = HkAlways(i) ? g_numpad : HkMapKey(i) ? wantMap : want;   // Num* / Num/ / Ctrl+Num/ work whenever numpad controls are on, so the views can always be opened
-        if (w == g_hkOk[i]) continue; any = true;
-        if (w) { if (RegisterHotKey(g_hwnd, 0x5100 + i, HkRegMod(i), g_hkVk[i])) { g_hkOk[i] = true; ok += L" " + std::wstring(HKNAME[i]) + L"=" + HkStr(i); }
-            else { wchar_t t[64]; swprintf(t, 64, L"(%ls, err %lu)", HkStr(i).c_str(), GetLastError()); fail += L" " + std::wstring(HKNAME[i]) + t; } }
-        else { UnregisterHotKey(g_hwnd, 0x5100 + i); g_hkOk[i] = false; rel += L" "; rel += HKNAME[i]; } }
+    for (int i = 0; i < NHK; i++) { UINT vk = ActiveVk(i); UINT rmod = HkRegMod(i); bool w = vk && (HkAlways(i) ? SchemeKeysOn() : HkMapKey(i) ? wantMap : want);
+        bool same = g_hkOk[i] && g_regVk[i] == vk && g_regMod[i] == rmod; if (w == g_hkOk[i] && (!w || same)) continue; any = true;
+        if (g_hkOk[i]) { UnregisterHotKey(g_hwnd, 0x5100 + i); g_hkOk[i] = false; rel += L" "; rel += HKNAME[i]; }
+        if (w) { if (RegisterHotKey(g_hwnd, 0x5100 + i, rmod, vk)) { g_hkOk[i] = true; g_regVk[i] = vk; g_regMod[i] = rmod; ok += L" " + std::wstring(HKNAME[i]) + L"=" + HkStr(i); }
+            else { wchar_t t[64]; swprintf(t, 64, L"(%ls, err %lu)", HkStr(i).c_str(), GetLastError()); fail += L" " + std::wstring(HKNAME[i]) + t; } } }
     g_hkReg = want; g_hkRegMap = wantMap;
-    if (any || !fail.empty()) Log(L"numpad hotkeys%ls%ls%ls%ls%ls", ok.empty() ? L"" : L" registered:", ok.c_str(), rel.empty() ? L"" : L"  released:", rel.c_str(), fail.empty() ? L"" : (std::wstring(L"  FAILED (key already taken by another app):") + fail).c_str());
-    if (!fail.empty()) { g_mMsg = L"Numpad key taken by another app:" + fail; g_mMsgUntil = GetTickCount64() + 8000; Notice(g_mMsg); SetTimer(g_hwnd, 10, 8100, nullptr); }
+    const wchar_t* sn = g_scheme == 1 ? L"laptop" : g_scheme == 2 ? L"custom" : L"numpad";
+    if (any || !fail.empty()) Log(L"%ls hotkeys%ls%ls%ls%ls%ls", sn, ok.empty() ? L"" : L" registered:", ok.c_str(), rel.empty() ? L"" : L"  released:", rel.c_str(), fail.empty() ? L"" : (std::wstring(L"  FAILED (key already taken by another app):") + fail).c_str());
+    if (!fail.empty()) { g_mMsg = std::wstring(sn) + L" key taken by another app:" + fail; g_mMsgUntil = GetTickCount64() + 8000; Notice(g_mMsg); SetTimer(g_hwnd, 10, 8100, nullptr); }
 }
 static void RetryHotkeys() {   // a key another app held may be free later (checked every few seconds)
-    for (int i = 0; i < NHK; i++) if (g_hkVk[i] && !g_hkOk[i] && (HkAlways(i) ? g_numpad : HkMapKey(i) ? g_hkRegMap : g_hkReg) && RegisterHotKey(g_hwnd, 0x5100 + i, HkRegMod(i), g_hkVk[i])) { g_hkOk[i] = true; Log(L"numpad hotkey %ls registered on retry", HKNAME[i]); }
+    if (g_hkCapture >= 0) return;
+    for (int i = 0; i < NHK; i++) { UINT vk = ActiveVk(i); if (vk && !g_hkOk[i] && (HkAlways(i) ? SchemeKeysOn() : HkMapKey(i) ? g_hkRegMap : g_hkReg) && RegisterHotKey(g_hwnd, 0x5100 + i, HkRegMod(i), vk)) { g_hkOk[i] = true; g_regVk[i] = vk; g_regMod[i] = HkRegMod(i); Log(L"hotkey %ls registered on retry", HKNAME[i]); } }
 }
 static void SetFull(bool on, const POINT* mon = nullptr);
 static void CenterOnLatest(MapDef* m);
@@ -1605,37 +1594,50 @@ static void NumFullToggle() {   // Ctrl+Num/ (was Num/ up to 0.4.1): mini HUD <-
     UpdateHotkeys();
 }
 static void OnHotkey(int i) {
-    { static ULONGLONG lastLog[NHK]; ULONGLONG t = GetTickCount64(); if (i >= 0 && i < NHK && t - lastLog[i] > 400) Log(L"numpad key %ls (%ls)  mini=%d full=%d numFull=%d ingame=%d mini zoom=%dx", HKNAME[i], HkStr(i).c_str(), (int)g_mini, (int)g_full, (int)g_numFull, (int)g_ig, g_mZoom); if (i >= 0 && i < NHK) lastLog[i] = t; }
-    if (i == 8) { IngameToggle(); return; }   // Num/: In-game map on the Tarkov monitor on / off
-    if (i == 12) { if (g_ig) IngameSet(false, L"Ctrl+Num/"); NumFullToggle(); return; }   // Ctrl+Num/: mini -> full screen -> windowed -> mini
+    { static ULONGLONG lastLog[NHK]; ULONGLONG t = GetTickCount64(); if (i >= 0 && i < NHK && t - lastLog[i] > 400) Log(L"map key %ls (%ls)  mini=%d full=%d numFull=%d ingame=%d mini zoom=%dx", HKNAME[i], HkStr(i).c_str(), (int)g_mini, (int)g_full, (int)g_numFull, (int)g_ig, g_mZoom); if (i >= 0 && i < NHK) lastLog[i] = t; }
+    if (i == 8) { IngameToggle(); return; }   // in-game map on the Tarkov monitor on / off
+    if (i == 12) { if (g_ig) IngameSet(false, L"cycle"); NumFullToggle(); return; }   // cycle: mini -> full screen -> windowed -> mini
     if (i == 10 || i == 11) { MapDef* fm = FindMap(CurMap()); if (!fm || fm->floors.empty()) { Notice(L"No floor plans for " + (fm ? fm->title : CurMap()) + L" (tarkov.dev has none for this map)"); Present(); g_mMsg = L"No floors on this map"; g_mMsgUntil = GetTickCount64() + 1500; SetTimer(g_hwnd, 10, 1550, nullptr); if (g_mini) PresentMini(); return; }
-        { static ULONGLONG lastF = 0; ULONGLONG nf = GetTickCount64(); if (nf - lastF < 220) return; lastF = nf; }   // a held key does not race through the floors
-        FloorStep(fm, i == 10 ? 1 : -1); SetTimer(g_hwnd, 10, 1550, nullptr); Present(); return; }   // Num9 / Num3: floor up / down (Present also redraws the mini HUD)
+        { static ULONGLONG lastF = 0; ULONGLONG nf = GetTickCount64(); if (nf - lastF < HkFloorGap()) return; lastF = nf; }   // a held key does not race through the floors (laptop: 300 ms, numpad: 220 ms)
+        FloorStep(fm, i == 10 ? 1 : -1); SetTimer(g_hwnd, 10, 1550, nullptr); Present(); return; }   // floor up / down (Present also redraws the mini HUD)
     if (i == 9) { if (g_ig) IngameSet(false, L"Num*"); SetMini(!g_mini); return; }   // Num*: mini HUD on/off only (like the Mini button); the main window is left exactly as it is
     if (i == 6 && !InfoMain() && !g_mini) {   // v0.4.3: Num5 on the normal map window / full screen: nearby Valuable / Key / Cache ring + strip (cycle, then hide)
         ULONGLONG now = GetTickCount64(); bool rep = now - g_hkLast[6] < 150u; g_hkLast[6] = now; if (rep) return;
         Num5Press();
         Log(L"Num5 nearby valuables %ls (%d nearby)", g_mInfoOn ? L"on" : L"off", (int)g_mInfoC.size()); Present(); return; }
     if ((InfoMain() || (!g_mini && g_panKeysAlways)) && i >= 0 && i <= 7) {   // the same keys drive the full-screen map (v0.5.0: and the normal map window, pan_keys_always=1)
-        ULONGLONG now = GetTickCount64(); bool rep = now - g_hkLast[i] < (i == 6 ? 150u : 450u); g_hkLast[i] = now; MapDef* m = FindMap(CurMap());
-        if (i <= 1) { if (now - g_hkZoomT < 180) return; g_hkZoomT = now; int k = std::clamp(ZoomIndex(g_zoom) + (i == 0 ? 1 : -1), 0, MaxZoomIndex(m)); if (ZOOMS[k] == g_zoom) return; g_zoom = ZOOMS[k]; g_mZoomUntil = now + 1200; SetTimer(g_hwnd, 10, 1250, nullptr); SaveState(); }
-        else if (i <= 5 && m && m->img && g_vSc > 0) { double f = rep ? 0.05 : 0.15; if (g_cu < 0) { g_cu = g_vU0 + g_vMw / g_vSc / 2; g_cv = g_vV0 + g_vMh / g_vSc / 2; }
+        ULONGLONG now = GetTickCount64(); if (HkPanMin() && i >= 2 && i <= 5 && g_hkLast[i] && now - g_hkLast[i] < HkPanMin()) return;
+        bool rep = now - g_hkLast[i] < (i == 6 ? 150u : 450u); g_hkLast[i] = now; MapDef* m = FindMap(CurMap());
+        if (i <= 1) { if (now - g_hkZoomT < (ULONGLONG)HkZoomGap()) return; g_hkZoomT = now; int k = std::clamp(ZoomIndex(g_zoom) + (i == 0 ? 1 : -1), 0, MaxZoomIndex(m)); if (ZOOMS[k] == g_zoom) return; g_zoom = ZOOMS[k]; g_mZoomUntil = now + 1200; SetTimer(g_hwnd, 10, 1250, nullptr); SaveState(); }
+        else if (i <= 5 && m && m->img && g_vSc > 0) { double f = HkPanFrac(rep); if (g_cu < 0) { g_cu = g_vU0 + g_vMw / g_vSc / 2; g_cv = g_vV0 + g_vMh / g_vSc / 2; }
             g_mFollow = false; if (i == 2) g_cv -= f * g_vMh / g_vSc; if (i == 3) g_cv += f * g_vMh / g_vSc; if (i == 4) g_cu -= f * g_vMw / g_vSc; if (i == 5) g_cu += f * g_vMw / g_vSc; }
         else if (i == 6) { if (rep) return; Num5Press(); }
         else if (i == 7) { g_mFollow = true; g_mInfoOn = false; CenterOnLatest(m); }
         if (i >= 2 && i <= 5) { g_draftPan = true; SetTimer(g_hwnd, 22, 150, nullptr); } else g_draftPan = false;
         Present(); return; }
-    if (!g_mini || i < 0 || i > 7) return; ULONGLONG now = GetTickCount64(); bool rep = now - g_hkLast[i] < (i == 6 ? 150u : 450u); g_hkLast[i] = now;   // keyboard auto-repeat of a held key (Num5: only very fast repeats are ignored, normal taps always count)
-    if (i <= 1) { if (now - g_hkZoomT < 180) return; g_hkZoomT = now; MapDef* zm = FindMap(CurMap()); int k = ZoomIndex(g_mZoom); k = std::clamp(k + (i == 0 ? 1 : -1), 0, MaxZoomIndex(zm)); if (ZOOMS[k] != g_mZoom) Log(L"mini zoom %dx -> %dx", g_mZoom, ZOOMS[k]); g_mZoom = ZOOMS[k];
+    if (!g_mini || i < 0 || i > 7) return; ULONGLONG now = GetTickCount64(); if (HkPanMin() && i >= 2 && i <= 5 && g_hkLast[i] && now - g_hkLast[i] < HkPanMin()) return;
+    bool rep = now - g_hkLast[i] < (i == 6 ? 150u : 450u); g_hkLast[i] = now;   // keyboard auto-repeat of a held key (info: only very fast repeats are ignored, normal taps always count)
+    if (i <= 1) { if (now - g_hkZoomT < (ULONGLONG)HkZoomGap()) return; g_hkZoomT = now; MapDef* zm = FindMap(CurMap()); int k = ZoomIndex(g_mZoom); k = std::clamp(k + (i == 0 ? 1 : -1), 0, MaxZoomIndex(zm)); if (ZOOMS[k] != g_mZoom) Log(L"mini zoom %dx -> %dx", g_mZoom, ZOOMS[k]); g_mZoom = ZOOMS[k];
         if (g_full && g_visible && !IsIconic(g_hwnd)) { int k2 = std::clamp(ZoomIndex(g_zoom) + (i == 0 ? 1 : -1), 0, MaxZoomIndex(zm)); if (ZOOMS[k2] != g_zoom) { Log(L"full-screen map zoom %dx -> %dx", g_zoom, ZOOMS[k2]); g_zoom = ZOOMS[k2]; SaveState(); Present(); } } g_mZoomUntil = now + 1200; SetTimer(g_hwnd, 10, 1250, nullptr); SaveMini(); }
-    else if (i <= 5) MiniNudge(i - 1, rep ? 0.05 : 0.15);   // a held key repeats with smaller steps
+    else if (i <= 5) MiniNudge(i - 1, HkPanFrac(rep));   // a held key repeats with smaller steps (laptop: 0.10 then 0.04)
     else if (i == 6) { if (rep) return;   // cycle 1/n .. n/n, then hide; no timeout (a held key does not skip)
         Num5Press(); }
     else { g_mFollow = true; g_mInfoOn = false; }
     if (g_mInfoOn) { if (i >= 2 && i <= 5) PresentMini(); MiniInfoUpdate(); }   // pans: render first so the view centre is current
     PresentMini(); if (i == 6 || i == 7) Present();   // v0.4.3: the main map shows the Num5 ring too
 }
-static void SetNumpad(bool on) { g_numpad = on; IniSet(L"numpad", L"on", on ? L"1" : L"0"); UpdateHotkeys(); Notice(on ? L"Numpad controls ON (while the mini HUD is shown)" : L"Numpad controls OFF"); }
+static void SetNumpad(bool on) { g_numpad = on; IniSet(L"numpad", L"on", on ? L"1" : L"0"); if (on) g_scheme = 0; UpdateHotkeys(); Notice(on ? L"Numpad controls ON" : L"Numpad controls OFF"); }
+static void SetScheme(int s) {   // 0 numpad, 1 laptop, 2 custom. The other schemes' keys are unregistered.
+    s = std::clamp(s, 0, 2); g_scheme = s; IniSet(L"controls", L"scheme", s == 1 ? L"laptop" : s == 2 ? L"custom" : L"numpad");
+    if (s == 0) { g_numpad = true; IniSet(L"numpad", L"on", L"1"); }
+    if (g_hkCapture >= 0) g_hkCapture = -1;
+    UpdateHotkeys();
+    Notice(s == 1 ? L"Laptop arrow keys ON. Numpad keys are off until you switch back. Pan and zoom are a little slower."
+         : s == 2 ? L"Custom keys ON ([custom] in MiniMapQuest.ini). Numpad and laptop keys are off."
+         : L"Numpad controls ON");
+    if (g_hwnd) Present(); if (g_mini && g_miniHwnd) PresentMini(); }
+static void SaveCustomKey(int i) { IniSet(L"custom", HKNAME[i], g_ckVk[i] ? HkStrAt(g_ckMod[i], g_ckVk[i]) : L"0"); }
+static void ResetCustom() { for (int i = 0; i < NHK; i++) { g_ckVk[i] = HKDEF[i]; g_ckMod[i] = HKDEFMOD[i]; SaveCustomKey(i); } if (g_hkCapture >= 0) g_hkCapture = -1; UpdateHotkeys(); Notice(L"Custom keys reset to the numpad defaults"); }
 static void SetMini(bool on) {
     if (g_ig) IngameSet(false, L"mini toggle");
     if (on) g_numWin = false; g_mini = on; g_menu = 0; g_card.on = false; g_hover = 0; SaveMini();
@@ -1659,12 +1661,14 @@ static void SetObs(bool on) {
 // small right-click menu on the title strip / Map button
 static void ViewMenu(HWND h) {
     HMENU m = CreatePopupMenu(); AppendMenuW(m, MF_STRING | (g_obs ? MF_CHECKED : 0), IDM_OBS, L"OBS mode (capturable windows, no opacity)");
-    AppendMenuW(m, MF_STRING | (g_numpad ? MF_CHECKED : 0), IDM_NUMPAD, L"Numpad controls for the mini HUD");
+    AppendMenuW(m, MF_STRING | (g_scheme == 0 ? MF_CHECKED : 0), IDM_NUMPAD, L"Numpad controls");
+    AppendMenuW(m, MF_STRING | (g_scheme == 1 ? MF_CHECKED : 0), IDM_SCHEME_LAP, L"Laptop controls (arrow keys)");
+    AppendMenuW(m, MF_STRING | (g_scheme == 2 ? MF_CHECKED : 0), IDM_SCHEME_CUS, L"Custom controls");
     if (MapDef* fmm = FindMap(CurMap())) if (!fmm->floors.empty()) { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AddFloorMenu(m, fmm); }
     if (QuestViewActive()) { AppendMenuW(m, MF_SEPARATOR, 0, nullptr); AppendMenuW(m, MF_STRING, 151, L"Clear quest highlight (Esc)"); }
     POINT pt; GetCursorPos(&pt); g_mInMenu = true; SetTimer(g_hwnd, 5, 60, nullptr);
     int cmd = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, nullptr); g_mInMenu = false; KillTimer(g_hwnd, 5); DestroyMenu(m);
-    if (cmd == IDM_OBS) SetObs(!g_obs); else if (cmd == IDM_NUMPAD) SetNumpad(!g_numpad); else if (cmd == 151 /* ID_QCLEAR */) QuestViewEnd(L"title menu", true); else FloorMenuCmd(cmd);
+    if (cmd == IDM_OBS) SetObs(!g_obs); else if (cmd == IDM_NUMPAD) SetScheme(0); else if (cmd == IDM_SCHEME_LAP) SetScheme(1); else if (cmd == IDM_SCHEME_CUS) SetScheme(2); else if (cmd == 151 /* ID_QCLEAR */) QuestViewEnd(L"title menu", true); else FloorMenuCmd(cmd);
 }
 static void ExitApp() { if (g_ig) IngameSet(false, L"exit");   // exit from the In-game map: the saved window state is what gets written
     if (g_numFull) { g_exiting = true; SetFull(false); g_mini = true; }   // exiting from the Num* full-screen view: next start returns to the mini HUD
@@ -1680,11 +1684,12 @@ static void ActivateMain() {   // tray Show / second launch / tray click: restor
 static void SetCollapsed(bool c) { c = false; g_collapsed = c; g_hover = 0; if (c && g_numWin) { g_numWin = false; UpdateHotkeys(); } SaveState(); ShowWin(); }
 static void SyncPins() { std::wstring k = CurMap(); if (k != g_pinsMap) { SavePins(); LoadPins(FindMap(k) ? k : L""); g_cu = g_cv = -1; } }
 static bool RefreshDetection() {
-    bool ch = DetectFromLogs(); if (ch && QuestViewActive() && !QuestViewRetarget(g_manual == L"auto" ? g_logMap : g_manual, L"new raid / map in the EFT log")) QuestViewEnd(L"new raid / map in the EFT log", true); if (ch) g_floorSel.clear(); SyncPins();   // new raid: back to ground level
+    std::wstring prevRaid = g_raid; bool ch = DetectFromLogs(); if (ch && QuestViewActive() && !QuestViewRetarget(g_manual == L"auto" ? g_logMap : g_manual, L"new raid / map in the EFT log")) QuestViewEnd(L"new raid / map in the EFT log", true); if (ch) g_floorSel.clear(); SyncPins();   // new raid: back to ground level
     if (ch && g_clearOnRaid && g_manual == L"auto" && !g_pinsMap.empty() && g_pinsMap == g_logMap) LoadPins(g_pinsMap);
+    if (!prevRaid.empty() && g_raid != prevRaid) MpOnNewRaid();
     return ch;
 }
-static void CenterOnLatest(MapDef* m) { if (m && !g_pins.empty() && g_pinsMap == m->key) ToImg(*m, g_pins.back().x, g_pins.back().z, g_cu, g_cv); else g_cu = g_cv = -1; }
+static void CenterOnLatest(MapDef* m) { if (!m || g_pinsMap != m->key) { g_cu = g_cv = -1; return; } if (g_trackOn && !g_trk.empty()) ToImg(*m, g_trk.back().x, g_trk.back().z, g_cu, g_cv); else if (!g_pins.empty()) ToImg(*m, g_pins.back().x, g_pins.back().z, g_cu, g_cv); else g_cu = g_cv = -1; }
 static void CycleZoom() { MapDef* m = FindMap(CurMap()); int i = ZoomIndex(g_zoom); g_zoom = i + 1 > MaxZoomIndex(m) ? ZOOMS[0] : ZOOMS[i + 1]; CenterOnLatest(m); SaveState(); Present(); }
 static void WheelZoom(int x, int y, int dir) {   // keep the map point under the cursor fixed
     MapDef* m = FindMap(CurMap()); if (!m || !m->img || g_collapsed) return;
@@ -1713,7 +1718,7 @@ static int RecycleScreenshots(const std::wstring& dir) {
 }
 static void ClearPins() {
     BackupPins(g_pinsMap, g_pins, g_clearTrack, g_raid, L"Clear pins");
-    g_pins.clear(); SavePins(); if (g_clearTrack) { g_trk.clear(); SaveTrack(); g_gf.clear(); SaveGunfights(); }
+    g_pins.clear(); SavePins(); if (g_clearTrack) { g_trk.clear(); SaveTrack(); }
     if (g_clearShots) { int n = RecycleScreenshots(g_shotDir); Notice(n < 0 ? L"pins cleared - could not recycle screenshots (see log)" : L"pins cleared, " + std::to_wstring(n) + L" screenshot(s) sent to the Recycle Bin"); }
     else Notice(L"pins cleared");
     Present(); }
@@ -1725,7 +1730,7 @@ static void SetManualMap(const std::wstring& k) { g_manual = k; if (g_manual == 
     if (QuestViewActive() && !QuestViewRetarget(g_manual == L"auto" ? g_logMap : g_manual, L"map picked with the Map button")) QuestViewEnd(L"map picked with the Map button (no objectives there)", true);
     SyncPins(); SaveState(); PresentAfterMapChange(); }
 static void ToggleLayer(int i) { g_layers ^= 1 << i; SaveState(); Present(); }
-static void ScanShots(bool initial) {
+static void ScanScreenshots(bool initial) {
     if (g_shotDir.empty()) return; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_shotDir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
     std::vector<std::wstring> fresh;
     do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; std::wstring n = fd.cFileName, ln = Lower(n);
@@ -1733,8 +1738,8 @@ static void ScanShots(bool initial) {
         if (g_seen.insert(n).second && !initial) fresh.push_back(n); } while (FindNextFileW(h, &fd));
     FindClose(h); std::sort(fresh.begin(), fresh.end()); bool added = false, trackAdded = false;
     for (auto& n : fresh) {
-        if (!g_shots) { Log(L"screenshot ignored (Shots OFF): %ls", n.c_str()); continue; }
-        double x, y, z, q[4]; if (!ParseShot(n, x, y, z, q)) { Log(L"screenshot without position: %ls", n.c_str()); continue; }
+        if (g_markerMode == 2) { Log(L"screenshot ignored (markers off): %ls", n.c_str()); continue; }
+        double x, y, z, q[4]; if (!ParseScreenshot(n, x, y, z, q)) { Log(L"screenshot without position: %ls", n.c_str()); continue; }
         if (QuestViewActive()) QuestViewEnd(L"new screenshot", true);   // pins / track always go to the real map
         if (g_manual == L"auto") RefreshDetection(); else SyncPins();
         std::wstring k = CurMap(); MapDef* m = FindMap(k);
@@ -1742,7 +1747,7 @@ static void ScanShots(bool initial) {
         if (!InBounds(*m, x, z)) { wchar_t b[200]; swprintf(b, 200, L"position %.0f,%.0f is outside %ls - wrong map? (Map button)", x, z, m->title.c_str()); Notice(b); added = true; continue; }
         if (g_trackOn) {   // manual Track: route point, no pin; zooms up to the map pin zoom (centred) else gentle re-centre near the view edge
             TPt t; t.x = x; t.y = y; t.z = z; Forward(q, t.fx, t.fz); SYSTEMTIME st; GetLocalTime(&st); wchar_t tb[16]; swprintf(tb, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond); t.when = tb; t.gh = ShotHour(n);
-            t.seg = g_trk.empty() ? 1 : g_trk.back().seg + (g_trkNewSeg ? 1 : 0); g_trkNewSeg = false; g_trk.push_back(t); SaveTrack(); ShotRingAdd(x, z); GfTagShot(); MpOnShot(k, x, y, z, t.fx, t.fz);
+            t.seg = g_trk.empty() ? 1 : g_trk.back().seg + (g_trkNewSeg ? 1 : 0); g_trkNewSeg = false; g_trk.push_back(t); SaveTrack(); MpOnShot(k, x, y, z, t.fx, t.fz);
             double u, v; ToImg(*m, x, z, u, v); Log(L"track %d (seg %d) on %ls: x=%.2f z=%.2f [%ls]", (int)g_trk.size(), t.seg, k.c_str(), x, z, n.c_str());
             if (g_zoom < m->pinZoom) { g_zoom = m->pinZoom; g_cu = u; g_cv = v; SaveState(); }   // track points auto-zoom like pins (never zoom out)
             else if (g_zoom > 1 && g_vSc > 0) { double sx = g_vMx + (u - g_vU0) * g_vSc, sy = g_vMy + (v - g_vV0) * g_vSc;
@@ -1750,7 +1755,7 @@ static void ScanShots(bool initial) {
             if (!m->floors.empty()) SetFloor(m, FloorAt(*m, x, y, z), L"screenshot height");   // auto-floor from the screenshot's y
             trackAdded = true; g_mFollow = true; if (g_mInfoOn) MiniInfoUpdate(); continue; }
         Pin p; p.x = x; p.y = y; p.z = z; Forward(q, p.fx, p.fz); SYSTEMTIME st; GetLocalTime(&st); wchar_t tb[16]; swprintf(tb, 16, L"%02d:%02d:%02d", st.wHour, st.wMinute, st.wSecond); p.when = tb; p.gh = ShotHour(n);
-        g_pins.push_back(p); SavePins(); ShotRingAdd(x, z); GfTagShot(); MpOnShot(k, x, y, z, p.fx, p.fz); double u, v; ToImg(*m, x, z, u, v);
+        g_pins.push_back(p); SavePins(); MpOnShot(k, x, y, z, p.fx, p.fz); double u, v; ToImg(*m, x, z, u, v);
         if (!m->floors.empty()) SetFloor(m, FloorAt(*m, x, y, z), L"screenshot height");   // auto-floor: the floor whose height range (+ box) holds the screenshot's y
         Log(L"pin %d on %ls: x=%.2f y=%.2f z=%.2f facing (%.3f,%.3f) -> img %.1f,%.1f  [%ls]", (int)g_pins.size(), k.c_str(), x, y, z, p.fx, p.fz, u, v, n.c_str());
         if (g_zoom < m->pinZoom) g_zoom = m->pinZoom; g_zoom = ClampZoom(g_zoom, m); CenterOnLatest(m);   // auto-zoom up to the map's pin zoom (never zooms out); centre on the new pin
@@ -1761,7 +1766,7 @@ static void ScanShots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224 };
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_SHOW, L"Show map");
@@ -1776,7 +1781,9 @@ static void TrayMenu() {
     AppendMenuW(m, MF_STRING | (g_ig ? MF_CHECKED : 0), ID_INGAME, L"In-game map on the Tarkov monitor\tNum /");
     AppendMenuW(m, MF_STRING, ID_CYCLE, L"Cycle mini HUD / full screen / windowed\tCtrl+Num /");
     AddFloorMenu(m, FindMap(CurMap()));
-    AppendMenuW(m, MF_STRING | (g_shots ? MF_CHECKED : 0), ID_SHOTS, L"React to new screenshots (Shots)");
+    AppendMenuW(m, MF_STRING | (g_markerMode == 0 ? MF_CHECKED : 0), ID_MARK_TRACK, L"Markers: Tracks (default)");
+    AppendMenuW(m, MF_STRING | (g_markerMode == 1 ? MF_CHECKED : 0), ID_MARK_PINS, L"Markers: Pins");
+    AppendMenuW(m, MF_STRING | (g_markerMode == 2 ? MF_CHECKED : 0), ID_MARK_OFF, L"Markers: Off (pause)");
     AppendMenuW(m, MF_STRING, ID_CLEAR, L"Clear pins on this map");
     AppendMenuW(m, MF_STRING | (g_trk.empty() ? MF_GRAYED : 0), ID_CLEARTRACK, (L"Clear track on this map (" + std::to_wstring(g_trk.size()) + L" points, backup first)").c_str());
     { HMENU fm = CreatePopupMenu(); AppendMenuW(fm, MF_STRING | (g_fsMon.empty() ? MF_CHECKED : 0), ID_FSFOLLOW, L"Follow the mini HUD / map window");
@@ -1785,9 +1792,10 @@ static void TrayMenu() {
             AppendMenuW(fm, MF_STRING | (g_fsMon == mons[i].first ? MF_CHECKED : 0), ID_FSMON0 + (UINT)i, t); }
         AppendMenuW(m, MF_POPUP, (UINT_PTR)fm, L"Full screen monitor"); }
     AppendMenuW(m, MF_STRING | (g_obs ? MF_CHECKED : 0), ID_OBS, L"OBS mode (capturable windows, no opacity)");
-    AppendMenuW(m, MF_STRING | (g_numpad ? MF_CHECKED : 0), ID_NUMPAD, L"Numpad controls for the mini HUD");
+    AppendMenuW(m, MF_STRING | (g_scheme == 0 ? MF_CHECKED : 0), ID_NUMPAD, L"Map control: Numpad");
+    AppendMenuW(m, MF_STRING | (g_scheme == 1 ? MF_CHECKED : 0), ID_SCHEME_LAP, L"Map control: Laptop (arrow keys)");
+    AppendMenuW(m, MF_STRING | (g_scheme == 2 ? MF_CHECKED : 0), ID_SCHEME_CUS, L"Map control: Custom");
     AppendMenuW(m, MF_STRING | (g_syncZoom ? MF_CHECKED : 0), ID_SYNCZOOM, L"Sync zoom (mini HUD + map window)");
-    { std::wstring ms = L"Gunfire meter (read-only, silent): " + (g_meterState.empty() ? std::wstring(L"idle") : g_meterState); if (ms.size() > 90) ms = ms.substr(0, 88) + L".."; AppendMenuW(m, MF_STRING | MF_GRAYED, 0, ms.c_str()); }   // v0.5.9
     AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
     MapEditAppendTray(m);
     RecapTrayAppend(m);   // v0.6.5 Options (advanced): raid recap add-on, Clear screenshots...
@@ -2004,6 +2012,26 @@ static bool TrackAutoSave(const wchar_t* why) {   // v0.5.1: before a quest high
     if (g_trk.empty() || !FindMap(g_pinsMap)) return false;
     if (TrackSig() == g_trkSavedSig) { Log(L"track auto-save skipped before quest clear (%ls): unchanged since the last save", why); return false; }
     SaveTrackFiles(); Log(L"track auto-saved before quest clear (%ls): %d point(s) on %ls -> %ls", why, (int)g_trk.size(), g_pinsMap.c_str(), g_trkLastSaved.c_str()); return true; }
+static void BeginHkCapture(int i) {   // custom scheme: next key (with Ctrl/Shift/Alt) becomes this action. Esc cancels, Backspace or Delete clears.
+    if (i < 0 || i >= NHK || g_scheme != 2) return;
+    g_hkCapture = i;
+    for (int k = 0; k < NHK; k++) if (g_hkOk[k]) { UnregisterHotKey(g_hwnd, 0x5100 + k); g_hkOk[k] = false; }
+    bool via = false; ForceForeground(g_hwnd, via); SetFocus(g_hwnd); Present(); }
+static bool HkCaptureKey(UINT vk, bool sys) {
+    if (g_hkCapture < 0 || g_hkCapture >= NHK) return false;
+    if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU || vk == VK_LSHIFT || vk == VK_RSHIFT || vk == VK_LCONTROL || vk == VK_RCONTROL || vk == VK_LMENU || vk == VK_RMENU || vk == VK_LWIN || vk == VK_RWIN) return true;
+    if (vk == VK_ESCAPE) { g_hkCapture = -1; UpdateHotkeys(); Present(); return true; }
+    UINT mod = 0; if (GetKeyState(VK_CONTROL) & 0x8000) mod |= MOD_CONTROL; if (GetKeyState(VK_SHIFT) & 0x8000) mod |= MOD_SHIFT; if ((GetKeyState(VK_MENU) & 0x8000) || sys) mod |= MOD_ALT;
+    int idx = g_hkCapture; if (vk == VK_BACK || vk == VK_DELETE) { vk = 0; mod = 0; }
+    g_ckVk[idx] = vk; g_ckMod[idx] = mod; SaveCustomKey(idx); g_hkCapture = -1; UpdateHotkeys();
+    std::wstring extra; if (vk) for (int j = 0; j < NHK; j++) if (j != idx && g_ckVk[j] == vk && g_ckMod[j] == mod) extra = L" (also " + std::wstring(HKSHORT[j]) + L")";
+    Notice(vk ? L"Custom key set: " + std::wstring(HKSHORT[idx]) + L" = " + VkName(vk, mod) + extra : L"Custom key cleared: " + std::wstring(HKSHORT[idx])); Present(); return true; }
+static void SetMarkerMode(int mode) {   // 0 tracks (capture), 1 pins (capture), 2 off (pause). Writes [markers] mode and [track] on.
+    g_markerMode = mode;
+    if (mode == 0) { g_trackOn = true; g_trkNewSeg = true; IniSet(L"track", L"on", L"1"); IniSet(L"markers", L"mode", L"tracks"); Notice(L"Tracks - screenshots extend the route"); }
+    else if (mode == 1) { g_trackOn = false; IniSet(L"track", L"on", L"0"); IniSet(L"markers", L"mode", L"pins"); Notice(L"Pins - screenshots drop pins"); }
+    else { IniSet(L"markers", L"mode", L"off"); Notice(L"Markers off - screenshot capture is paused"); }
+    Present(); }
 static void OnButton(int id) {
     if (id == B_QUESTS) { QuestOpen(-1); return; }
     if (id == B_PANEL) return;
@@ -2011,16 +2039,28 @@ static void OnButton(int id) {
     if (id >= B_FLOOR0 && id < B_FLOOR0 + 41) { MapDef* fm = FindMap(CurMap()); SetFloor(fm, id - B_FLOOR0 - 1, L"floor button"); Present(); if (g_mini) PresentMini(); return; }
     if (id == B_QCLEAR) { g_menu = 0; WatchOutside(); QuestViewEnd(L"Clear quest button", true); return; }
     if (id == B_LAYERS) { g_menu = g_menu == 7 ? 0 : 7; WatchOutside(); Present(); return; }
-    if (id >= B_LYSUB0 && id <= B_LYSUB0 + 2) { bool& f = id == B_LYSUB0 ? g_trackDirTicks : id == B_LYSUB0 + 1 ? g_gunAim : g_gunHist; f = !f;
-        const wchar_t* key = id == B_LYSUB0 ? L"track_dir_ticks" : id == B_LYSUB0 + 1 ? L"gunfight_aim" : L"gunfight_history"; IniSet(L"layer_styles", key, f ? L"1" : L"0");
-        Log(L"layer %ls: %d", key, (int)f); Present(); if (g_mini) PresentMini(); return; }
-    if (id == B_LYRESET) { g_trackDirTicks = g_gunAim = g_gunHist = true; IniSet(L"layer_styles", L"gunfight_history", L"1"); IniSet(L"layer_styles", L"track_dir_ticks", L"1"); IniSet(L"layer_styles", L"gunfight_aim", L"1"); for (int i = 0; i < LY_COUNT; i++) { g_ly[i] = LyStyle(); g_ly[i].on = LYDEFON[i]; SaveLayerStyle(i); } Log(L"layers: reset to defaults"); Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_MAPCTRL) { g_menu = g_menu == 10 ? 0 : 10; WatchOutside(); Present(); return; }
+    if (id == B_TRACK) { if (g_collapsed) { SetMarkerMode((g_markerMode + 1) % 3); return; } g_menu = g_menu == 4 ? 0 : 4; WatchOutside(); Present(); return; }
+    if (id == B_MK_TRACK || id == B_MK_PINS || id == B_MK_OFF) { SetMarkerMode(id == B_MK_TRACK ? 0 : id == B_MK_PINS ? 1 : 2); return; }
+    if (id >= B_SCH0 && id < B_SCH0 + 3) { SetScheme(id - B_SCH0); Present(); return; }   // popup stays open
+    if (id == B_CKRESET) { ResetCustom(); Present(); return; }
+    if (id >= B_CK0 && id < B_CK0 + NHK) { BeginHkCapture(id - B_CK0); return; }
+    if (id == B_FEAT_MINI) { SetMini(!g_mini); g_menu = 10; WatchOutside(); Present(); return; }
+    if (id == B_FEAT_IG) { IngameSet(!g_ig, L"Map Control"); g_menu = 10; WatchOutside(); Present(); return; }
+    if (id == B_FEAT_SYNC) { SetSyncZoom(!g_syncZoom); Present(); return; }
+    if (id == B_LYRESET) { for (int i = 0; i < LY_COUNT; i++) { g_ly[i] = LyStyle(); g_ly[i].on = LYDEFON[i]; if (i == LY_PINS) g_ly[i].size = 0.65f; SaveLayerStyle(i); } Log(L"layers: reset to defaults"); Present(); if (g_mini) PresentMini(); return; }
     if (id >= B_LY0 && id < B_LY0 + 4 * LY_COUNT) { int li = (id - B_LY0) / 4, op = (id - B_LY0) % 4; LyStyle& L = g_ly[li];
         if (op == 0) L.on = !L.on; else if (op == 1) L.size = std::max(0.5f, L.size - 0.25f); else if (op == 2) L.size = std::min(3.f, L.size + 0.25f);
         else { int k = -1; if (L.hasCol) for (int c = 0; c < 9; c++) if (LYPAL[c].GetValue() == L.col.GetValue()) k = c; k++; if (k >= 9) L.hasCol = false; else { L.hasCol = true; L.col = LYPAL[k]; } }
         if (li == LY_SHARE && op == 0 && L.on && !MpJoined()) Notice(L"Friends layer on - Tray > Multiplayer to create or join a room");   // v0.6.1
         SaveLayerStyle(li); Log(L"layer %ls: on=%d size=%.2f color=%ls", LYKEY[li], (int)L.on, L.size, LyColStr(li).c_str()); Present(); if (g_mini) PresentMini(); return; }   // panel stays open
     if (id == B_LOOT || id == B_POI || id == B_SPAWNS) { int want = id == B_LOOT ? 1 : id == B_SPAWNS ? 5 : 2; g_menu = g_menu == want ? 0 : want; WatchOutside(); Present(); return; }
+    if (id == B_MPLAY) { g_menu = g_menu == 9 ? 0 : 9; WatchOutside(); Present(); return; }   // v0.7.0: in-window panel; a single click toggles, it does not track a system menu
+    if (id == B_MP_ROUTES || id == B_MP_SENDPOS || id == B_MP_ALLOW || id == B_MP_TARGET || id == B_MP_CLEAR) { MpPopupCmd(id); Present(); return; }   // checkbox: panel stays open
+    if (id == B_MP_CREATE || id == B_MP_JOIN || id == B_MP_LEAVE || id == B_MP_COPY || id == B_MP_HIST || id == B_MP_EXPORT || id == B_MP_EXPORTALL || id == B_MP_IMPORT || (id >= B_MP_FRIEND0 && id < B_MP_FRIEND0 + 20)) {
+        bool close = id != B_MP_COPY && id != B_MP_LEAVE;   // dialogs and "show friend" close the panel; copy / leave leave it up so the new state is visible
+        if (close) { g_menu = 0; WatchOutside(); Present(); }
+        MpPopupCmd(id); if (!close) Present(); return; }
     if (id >= B_MLOOT0 && id < B_MLOOT0 + L_COUNT) { ToggleLayer(id - B_MLOOT0); if (!((g_layers >> g_card.layer) & 1)) g_card.on = false; return; }   // checkbox: menu stays open
     if (id >= B_MPOI0 && id < B_MPOI0 + 8) { TogglePoi(id - B_MPOI0); return; }
     if (id >= B_MMAP0 && id <= B_MMAP0 + (int)g_maps.size()) { g_menu = 0; WatchOutside(); SetManualMap(id == B_MMAP0 ? std::wstring(L"auto") : g_maps[id - B_MMAP0 - 1].key); return; }
@@ -2038,7 +2078,7 @@ static void OnButton(int id) {
     if (id == B_LOOTBYFLOOR) { g_lootByFloor = !g_lootByFloor; IniSet(L"floors", L"loot_by_floor", g_lootByFloor ? L"1" : L"0"); Notice(g_lootByFloor ? L"Loot by floor: ON (loot + locked doors on active floor)" : L"Loot by floor: OFF (all floors)"); Present(); if (g_mini) PresentMini(); return; }
     if (id == B_MCLRTRACK) { g_clearTrack = !g_clearTrack; IniSet(L"pins", L"clear_track", g_clearTrack ? L"1" : L"0"); Present(); return; }
     if (id == B_TCLRBTN && g_trk.empty()) { Notice(L"no track points to clear"); return; }
-    if (id == B_TCLEAR || id == B_TCLRBTN) { g_menu = 0; WatchOutside(); BackupPins(g_pinsMap, {}, true, g_raid, L"Clear track"); g_trk.clear(); g_trkNewSeg = true; SaveTrack(); g_gf.clear(); SaveGunfights(); Notice(L"track cleared"); Present(); return; }
+    if (id == B_TCLEAR || id == B_TCLRBTN) { g_menu = 0; WatchOutside(); BackupPins(g_pinsMap, {}, true, g_raid, L"Clear track"); g_trk.clear(); g_trkNewSeg = true; SaveTrack(); Notice(L"track cleared"); Present(); return; }
     if (id == B_TSAVE) { g_menu = 0; WatchOutside(); SaveTrackFiles(); Present(); return; }
     if (id == B_MCLRSHOTS) { g_clearShots = !g_clearShots; IniSet(L"pins", L"clear_screenshots", g_clearShots ? L"1" : L"0"); Present(); return; }
     if (id == B_MCLRNOW) { g_menu = 0; WatchOutside(); ClearPins(); return; }
@@ -2047,16 +2087,14 @@ static void OnButton(int id) {
     if (id == B_EXIT) { ExitApp(); return; }
     if (id == B_MIN) { g_hover = 0; if (g_ig) { IngameSet(false, L"minimise button"); return; } ShowWindow(g_hwnd, SW_MINIMIZE); return; }
     if (id == B_MINI) { SetMini(!g_mini); return; }
-    if (id == B_MPLAY) { MpButtonMenu(); return; }
     if (id == B_HELP) { g_hover = 0; HelpOpen(false); return; }
     if (id == B_FULL) { if (g_ig) { IngameSet(false, L"Full button"); return; } SetFull(!g_full); return; }
-    if (id == B_TRACK) { g_trackOn = !g_trackOn; g_trkNewSeg = true; IniSet(L"track", L"on", g_trackOn ? L"1" : L"0"); Notice(g_trackOn ? L"Track ON - screenshots now extend the route (no pins)" : L"Track OFF - trail hidden (kept until you clear it), screenshots drop pins again"); Present(); return; }
     if (id == B_SHOW) SetCollapsed(false);
     else if (id >= B_T1 && id <= B_T3) TogglePoi(id - B_T1); else if (id == B_EXITS) TogglePoi(3); else if (id == B_BTR) TogglePoi(4);
     else if (id == B_DOORS) TogglePoi(6);
     else if (id == B_ZOOM) CycleZoom(); else if (id == B_CLEAR) ClearPins();
-    else if (id == B_SHOTS) { g_shots = !g_shots; SaveState(); Notice(g_shots ? L"screenshots: ON" : L"screenshots: OFF (new screenshots are ignored)"); Present(); }
 }
+
 static void RecapTrayAppend(HMENU m); static bool RecapTrayCmd(int id); static int ClearShotsSelfTest(const std::wstring& dir); static int RecapSelfTest(const std::wstring& dir); static void RcLoad(); static void RecapCatchUp();
 static bool TeamUndoKey(WPARAM w); static int TeamSelfTest(const std::wstring& dir, bool online); static int TeamE2E(const std::wstring& dir, const std::wstring& code, const std::wstring& role); static bool TrackEditClick(int sx, int sy); static bool TrackEditKey(WPARAM w); static int TrackSelfTest(const std::wstring& out);   // part_edit.cpp (v0.5.9)
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
@@ -2118,7 +2156,9 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (!g_collapsed && y >= HEAD && y < g_curH - g_foot) { g_press = true; g_panning = false; g_panStart = {x, y}; g_panCu = g_cu; g_panCv = g_cv; SetCapture(h); }
         return 0; }
     case WM_ACTIVATE: if (g_ig && LOWORD(w) != WA_INACTIVE) ClipCursor(nullptr); break;   // clicked back into the in-game map: free the cursor again
-    case WM_KEYDOWN: if (w == VK_F1) { g_helpOn = !g_helpOn; Present(); return 0; } if (w == VK_ESCAPE && g_helpOn) { g_helpOn = false; Present(); return 0; }   // v0.6.0 help overlay
+    case WM_SYSKEYDOWN: if (g_hkCapture >= 0) { if (!(l & (1 << 30)) && HkCaptureKey((UINT)w, true)) return 0; } break;
+    case WM_KEYDOWN: if (g_hkCapture >= 0) { if (!(l & (1 << 30)) && HkCaptureKey((UINT)w, false)) return 0; }
+        if (w == VK_F1) { g_helpOn = !g_helpOn; Present(); return 0; } if (w == VK_ESCAPE && g_helpOn) { g_helpOn = false; Present(); return 0; }   // v0.6.0 help overlay
         if (TeamUndoKey(w)) return 0;   // v0.6.3: Ctrl+Z undoes my last team edit when that was newer than the last track edit
         if (TrackEditKey(w)) return 0;   // v0.5.9: Esc cancels a track move, Ctrl+Z undoes a track edit
         if (w == VK_ESCAPE && g_ig) { IngameSet(false, L"Esc"); return 0; }
@@ -2149,9 +2189,10 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 Notice(L"full screen monitor: " + std::to_wstring(i + 1)); if (g_full) { bool nf = g_numFull; g_numFull = false; SetFull(false); g_numFull = nf; SetFull(true); } else Present(); } }
         else if (id == ID_QLINES) { QLinesRefresh(L""); Present(); }
         else if (id == ID_HELP) { ActivateMain(); g_helpOn = true; Present(); }
-        else if (id == ID_OBS) SetObs(!g_obs); else if (id == ID_NUMPAD) SetNumpad(!g_numpad); else if (id == ID_SYNCZOOM) { SetSyncZoom(!g_syncZoom); Present(); }
+        else if (id == ID_OBS) SetObs(!g_obs); else if (id == ID_NUMPAD) SetScheme(0); else if (id == ID_SCHEME_LAP) SetScheme(1); else if (id == ID_SCHEME_CUS) SetScheme(2); else if (id == ID_SYNCZOOM) { SetSyncZoom(!g_syncZoom); Present(); }
         else if (id == ID_MINI) SetMini(!g_mini); else if (id == ID_COLLAPSE) SetCollapsed(true);
-        else if (id == ID_CLEAR) ClearPins(); else if (id == ID_SHOTS) OnButton(B_SHOTS);
+        else if (id == ID_CLEAR) ClearPins();
+        else if (id == ID_MARK_TRACK) SetMarkerMode(0); else if (id == ID_MARK_PINS) SetMarkerMode(1); else if (id == ID_MARK_OFF) SetMarkerMode(2);
         else if (id == ID_FOLDER) ShellExecuteW(nullptr, L"open", g_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else if (id == ID_EDITMAP) { std::wstring d = OwnLootDir(); QMkDirs(d); ShellExecuteW(nullptr, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL); Log(L"opened own loot folder: %ls", d.c_str()); }
         else if (id == ID_LOG) ShellExecuteW(nullptr, L"open", g_log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -2175,12 +2216,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (w == 10) { KillTimer(h, 10); if (g_mini) PresentMini(); return 0; }
         if (w == 12) { KillTimer(h, 12); if (g_mini) PresentMini(); return 0; }
         if (w == 13) { IngameTick(); return 0; }
-        if (w == 21) { MeterTick(); return 0; }
         if (w == 23) { KillTimer(h, 23); Present(true); return 0; }   // v0.5.8 sync zoom: mini changed the shared zoom
         if (w == 22) { ULONGLONG lt = 0; for (int k = 2; k <= 5; k++) lt = std::max(lt, g_hkLast[k]);
             if (GetTickCount64() - lt < 140) return 0;   // pan burst still going: timer keeps firing
             KillTimer(h, 22); if ((g_draftPan || g_draftMap) && !g_panning) { ULONGLONG t0 = GetTickCount64(); g_draftPan = false; g_draftMap = false; Present(); Log(L"map/pan polish Present %llu ms", (unsigned long long)(GetTickCount64() - t0)); } return 0; }   // v0.5.6
-        if (w == 1) { ScanShots(false); static bool gfWas = false; bool gf = GunfightActive(); if (gf != gfWas) { gfWas = gf; Log(L"gunfight %ls", gf ? L"start" : L"end"); if (!gf) GfFreeze(); if (g_gunAim || g_gunHist) { Present(); if (g_mini) PresentMini(); } } }
+        if (w == 1) ScanScreenshots(false);
         else if (w == 5) { if (g_mInMenu && ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000)) { POINT p; GetCursorPos(&p); HWND u = WindowFromPoint(p); wchar_t cn[32] = {0}; if (u) GetClassNameW(u, cn, 32);
                 if (wcscmp(cn, L"#32768") != 0 && u != g_miniHwnd) EndMenu(); } }
         else if (w == 4) { if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) { POINT p; GetCursorPos(&p); if (WindowFromPoint(p) != h) { g_menu = 0; g_card.on = false; WatchOutside(); Present(); } } }
@@ -2198,7 +2238,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_CLOSE: ExitApp(); return 0;   // taskbar 'Close window', Alt+F4, tray Exit
     case WM_QUERYENDSESSION: SaveState(); SavePins(); return TRUE;
     case WM_SYSCOMMAND: if ((w & 0xFFF0) == SC_RESTORE) { LRESULT r = DefWindowProcW(h, msg, w, l); Present(); return r; } break;
-    case WM_DESTROY: MpShutdown(); MouseHookRemove(); MeterRelease(); g_mini = false; UpdateHotkeys(); SavePins(); Shell_NotifyIconW(NIM_DELETE, &g_nid); PostQuitMessage(0); return 0;
+    case WM_DESTROY: MpShutdown(); g_mini = false; UpdateHotkeys(); SavePins(); Shell_NotifyIconW(NIM_DELETE, &g_nid); PostQuitMessage(0); return 0;
     }
     return DefWindowProcW(h, msg, w, l);
 }
@@ -2210,11 +2250,14 @@ static void WriteDefaultIni() {
                 L"[tarkov]\n; EFT screenshots folder (Insert key in game)\nscreenshots=%%USERPROFILE%%\\Documents\\Escape from Tarkov\\Screenshots\n"
                 L"; EFT Logs folder: auto = find from the registry / Steam / BSG paths\nlogs=auto\n; auto | customs | woods | factory | interchange | reserve | shoreline | lighthouse | streets-of-tarkov | ground-zero | the-lab | the-labyrinth | terminal  (Map button)\nmap=auto\n"
                 L"[overlay]\n; window width in px; height follows the map aspect up to max_height\nwidth=760\nmax_height=900\n"
-                L"; screen position (virtual desktop px; saved when you drag the title strip). -1,-1 = top-right of the primary monitor\nx=-1\ny=-1\nopacity=0.9\n; 1 = OBS mode: plain windows that OBS Window Capture can record (opacity ignored; tray / right-click title strip)\nobs_mode=0\n"
+                L"; screen position (virtual desktop px; saved when you drag the title strip). -1,-1 = top-right of the primary monitor\nx=-1\ny=-1\nopacity=0.9\n; 1 = OBS mode (default): plain windows OBS Window Capture can record. Opacity above is ignored while OBS mode is on; it applies only if obs_mode=0.\nobs_mode=1\n"
                 L"; 0 = start collapsed to the small strip\nstart_visible=1\ncollapsed=0\n; 1, 2, 4, 6, 8, 10, 15, 20 or 25 (Zoom button / mouse wheel)\nzoom=1\n"
-                L"[pins]\n; start a fresh pin set when the EFT log shows a new raid\nclear_on_new_raid=1\n; 1 = new screenshots drop a pin, zoom to it and open the map (Shots button)\nshots=1\n; 1 = Clear pins also sends the images in the screenshots folder to the Recycle Bin (right-click Clear pins)\nclear_screenshots=0\n"
+                L"[pins]\n; start a fresh pin set when the EFT log shows a new raid\nclear_on_new_raid=1\n; 1 = Clear pins also sends the images in the screenshots folder to the Recycle Bin\nclear_screenshots=0\n"
+                L"[track]\n; 1 = screenshots extend a route (default). 0 = screenshots drop pins. [markers] mode=off pauses capture.\non=1\n"
+                L"[markers]\n; tracks (default), pins, or off\nmode=tracks\n"
                 L"[layers]\n; bitmask: 1 valuables, 2 keys, 4 jackets, 8 safes, 16 caches (tarkov.dev data)\nmask=0\n; 1 = show the name of the loot / POI / pin under the mouse (Loot menu > Hover labels)\nhover_labels=1\n"
                 L"[numpad]\n; mini HUD hotkeys, only while the HUD is shown (they are taken from the game then). on=0 turns them off; a key = 0 disables it.\n; virtual-key codes: 0x6B Num+, 0x6D Num-, 0x60..0x69 Num0..Num9 (NumLock on)\non=1\nzoom_in=0x6B\nzoom_out=0x6D\npan_up=0x68\npan_down=0x62\npan_left=0x64\npan_right=0x66\ninfo=0x65\nrecenter=0x60\n; Num/ (0x6F): In-game map - the large map window snaps (topmost, activated) onto the monitor Tarkov is on; Num/ again or Esc puts it back\ningame=0x6F\n; Ctrl+Num/: cycle mini HUD -> full-screen map -> windowed map -> mini HUD (ctrl+ / shift+ / alt+ prefixes allowed)\ncycle=ctrl+0x6F\n; Num* (0x6A): mini HUD on / off (works whenever numpad controls are on)\nmini=0x6A\n; Num9 (0x69) / Num3 (0x63): floor up / down on maps with floors (Num7 / Num1 are not used)\nfloor_up=0x69\nfloor_down=0x63\n; 1 = Num+ / Num- / Num8 / 2 / 4 / 6 zoom + pan on every map view (main window too), 0 = only mini HUD / Num-opened views (<= 0.4.3)\npan_keys_always=1\n; Num5 steps: valuables -> keys -> caches -> off (loot layer names, in order; legacy = 0.4.3 nearest-5 cycle)\ninfo_cycle=valuables,keys,caches\n; 1 = Num5 (nearby valuables) and Num9 / Num3 (floors) work whenever the map or the mini HUD is on screen (0 = only mini HUD / Num-opened views, like <= 0.4.2)\nmap_keys_always=1\n"
+                L"[controls]\n; Map Control button: numpad (default), laptop (arrow keys) or custom. Only one scheme is active.\n; Laptop: arrows pan, Ctrl+Up/Down zoom, Home/End floor, Ctrl+Left recenter, Ctrl+Right info, Ctrl+Home mini, Ctrl+End in-game, Ctrl+Page Down cycle.\n; Laptop pan and zoom are a little slower than the numpad. Custom bindings are [custom] (same names as [numpad]).\nscheme=numpad\n"
                 L"[ingame]\n; In-game map (Num/): opacity 0.2..1 (ignored in OBS mode), size_pct = percent of the game monitor height\nopacity=0.90\nsize_pct=70\n"
                 L"[floors]\n; darkness of the ground map under an upper / lower floor plan, 0..255\ndim=150\n; 1 = only show loot + locked doors on the selected floor (button under the floor list / Loot menu). Default 0 = show all (other floors faded)\nloot_by_floor=0\n"
                 L"[poi]\n; bitmask: 1 T1 labels, 2 T2, 4 T3, 8 exits+transits, 16 BTR stops, 64 locked doors (buttons)\n; spawns (Spawns menu): 1 PMC, 2 Player Scav, 4 AI Scav, 8 Sniper, 16 Boss, 32 Other AI\nmask=3\nspawns=1\n");
@@ -2231,10 +2274,10 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     CreateDirectoryW(outdir.c_str(), nullptr); FILE* f = _wfopen((outdir + L"\\menu_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
     MapDef* m = FindMap(mapKey); if (!m) m = g_maps.empty() ? nullptr : &g_maps[0]; g_manual = m ? m->key : L"auto"; g_collapsed = false; g_full = false; g_ig = false; g_mini = false;
     auto CHECK = [&](bool ok, const std::wstring& t) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", t.c_str()); };
-    static const wchar_t* MN[8] = {L"", L"loot", L"poi", L"clear", L"track", L"spawns", L"map", L"layers"};
+    static const wchar_t* MN[] = {L"", L"loot", L"poi", L"clear", L"track", L"spawns", L"map", L"layers", L"extract", L"mp", L"controls"};
     int sizes[][2] = {{1100, 400}, {1100, 300}, {760, 260}, {600, 400}, {1476, 754}, {480, 260}};
     for (auto& sz : sizes) { g_W = sz[0]; g_H = sz[1]; g_curW = g_W; g_curH = FrameHeight(m);
-        for (int mi = 1; mi <= 7; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; RectF p0; auto all = MenuItems0(g_curW, g_curH, m, p0); std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
+        for (int mi = 1; mi <= 10; mi++) { if (mi == 8) continue; g_menu = mi; g_menuLast = mi; g_menuScroll = 0; RectF p0; auto all = MenuItems0(g_curW, g_curH, m, p0); std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
             RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true, nores = true; std::wstring bad;
             for (int s = 0;; s = std::min(maxS, s + 21)) { g_menuScroll = s; auto it = MenuItems(g_curW, g_curH, m, p);
                 if (p.X < 0 || p.Y < 0 || p.GetRight() > g_curW || p.GetBottom() > g_curH) { inside = false; bad = L"panel outside"; }
@@ -2256,16 +2299,20 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     WriteDefaultIni(); LoadMaps();
     g_W = (int)IniD(L"overlay", L"width", 760); g_maxH = (int)IniD(L"overlay", L"max_height", 900); g_H = (int)IniD(L"overlay", L"height", 0); g_X = (int)IniD(L"overlay", L"x", -1); g_Y = (int)IniD(L"overlay", L"y", -1);
-    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_shots = IniD(L"pins", L"shots", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 0) != 0; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 0) != 0;
+    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 1) != 0; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 0) != 0;
     g_mini = IniD(L"mini", L"on", 0) != 0; g_mX = (int)IniD(L"mini", L"x", -1); g_mY = (int)IniD(L"mini", L"y", -1); g_mW = std::clamp((int)IniD(L"mini", L"w", 260), 120, 1200); g_mH = std::clamp((int)IniD(L"mini", L"h", 260), 120, 1200);
     { std::wstring sh = Lower(IniGet(g_ini, L"mini", L"shape", L"circle")); for (int i = 0; i < 4; i++) if (sh == MSHAPE[i]) g_mShape = i; }
     g_mZoom = ZOOMS[ZoomIndex((int)IniD(L"mini", L"zoom", 4))]; g_mOpacity = std::clamp(IniD(L"mini", L"opacity", 0.9), 0.3, 1.0);
     g_zoom = ZOOMS[ZoomIndex((int)IniD(L"overlay", L"zoom", 1))]; g_poi = ((int)IniD(L"poi", L"mask", 3) & 127) | ((((int)IniD(L"poi", L"spawns", 1)) & ((1 << SP_COUNT) - 1)) << SP_SHIFT);
     g_collapsed = false;   // no collapsed / hidden start any more
-    g_layers = (int)IniD(L"layers", L"mask", 0) & L_ALLMASK; g_hoverOn = IniD(L"layers", L"hover_labels", 1) != 0; g_trackOn = IniD(L"track", L"on", 0) != 0; g_clearTrack = IniD(L"pins", L"clear_track", 0) != 0; g_manual = Lower(IniGet(g_ini, L"tarkov", L"map", L"auto")); if (!FindMap(g_manual)) g_manual = L"auto";
-    LoadLayerStyles(); LoadSubToggles(); LoadInfoCycle(); ShareLoadCfg(); QLinesSource();   // v0.6.0: adds [share] / [quests] lines_source keys if missing
+    g_layers = (int)IniD(L"layers", L"mask", 0) & L_ALLMASK; g_hoverOn = IniD(L"layers", L"hover_labels", 1) != 0; g_trackOn = true; g_clearTrack = IniD(L"pins", L"clear_track", 0) != 0; g_manual = Lower(IniGet(g_ini, L"tarkov", L"map", L"auto")); if (!FindMap(g_manual)) g_manual = L"auto";
+    LoadLayerStyles(); LoadInfoCycle(); ShareLoadCfg(); QLinesSource();   // v0.6.0: adds [share] / [quests] lines_source keys if missing
     if (IniGet(g_ini, L"mini", L"sync_zoom", L"").empty()) IniSet(L"mini", L"sync_zoom", L"0"); g_syncZoom = IniD(L"mini", L"sync_zoom", 0) != 0;   // v0.5.8
     { std::wstring tm = Lower(IniGet(g_ini, L"mini", L"tip", L"")); if (tm.empty()) { tm = L"bar"; IniSet(L"mini", L"tip", tm); } g_mTipMode = tm == L"corner" ? 1 : tm == L"follow" ? 2 : 0; }   // v0.5.7
+    { std::wstring mode = Lower(IniGet(g_ini, L"markers", L"mode", L"")); std::wstring tr = IniGet(g_ini, L"track", L"on", L"");
+      if (mode == L"off") { g_markerMode = 2; g_trackOn = tr != L"0"; }
+      else if (mode == L"pins" || (mode.empty() && tr == L"0")) { g_markerMode = 1; g_trackOn = false; }
+      else { g_markerMode = 0; g_trackOn = true; } }
     g_shotDir = Expand(IniGet(g_ini, L"tarkov", L"screenshots", L"%USERPROFILE%\\Documents\\Escape from Tarkov\\Screenshots"));
 
     if (argc >= 5 && wcscmp(argv[1], L"--overview-full") == 0) return RenderOverviewFull(argv[2], argv[3], argv[4], argc >= 6 ? std::wstring(argv[5]) : std::wstring());   // background renderer for backups
@@ -2315,10 +2362,10 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
             if (wcsncmp(argv[first], L"ext=", 4) == 0) { g_extLoaded = true; if (m) g_extSel[m->key] = argv[first] + 4; first++; continue; }   // v0.5.8 test hooks
             if (wcscmp(argv[first], L"extonly") == 0) { g_extLoaded = true; g_extOnly = true; first++; continue; }
             if (argv[first][0] == L'h') { if (argv[first][6] == L'@') { hvSpec = argv[first] + 7; hvx = 0; } else swscanf(argv[first] + 6, L"%d,%d", &hvx, &hvy); first++; continue; }
-            if (argv[first][0] == L'm') g_menu = wcscmp(argv[first] + 5, L"loot") == 0 ? 1 : wcscmp(argv[first] + 5, L"clear") == 0 ? 3 : wcscmp(argv[first] + 5, L"spawns") == 0 ? 5 : wcscmp(argv[first] + 5, L"map") == 0 ? 6 : wcscmp(argv[first] + 5, L"layers") == 0 ? 7 : wcscmp(argv[first] + 5, L"extract") == 0 ? 8 : 2; else cardSpec = argv[first] + 5; first++; }
+            if (argv[first][0] == L'm') g_menu = wcscmp(argv[first] + 5, L"loot") == 0 ? 1 : wcscmp(argv[first] + 5, L"clear") == 0 ? 3 : wcscmp(argv[first] + 5, L"spawns") == 0 ? 5 : wcscmp(argv[first] + 5, L"map") == 0 ? 6 : wcscmp(argv[first] + 5, L"layers") == 0 ? 7 : wcscmp(argv[first] + 5, L"extract") == 0 ? 8 : wcscmp(argv[first] + 5, L"controls") == 0 ? 9 : 2; else cardSpec = argv[first] + 5; first++; }
         FILE* f = _wfopen((out + L".txt").c_str(), L"w, ccs=UTF-8"); std::vector<Pin> pins;
         if (m) for (int i = first; i < argc; i++) { double x, y, z, q[4]; std::wstring n = argv[i]; size_t s = n.find_last_of(L"\\/"); if (s != std::wstring::npos) n = n.substr(s + 1);
-            if (!ParseShot(n, x, y, z, q)) { if (f) fwprintf(f, L"unparsed: %ls\n", n.c_str()); continue; }
+            if (!ParseScreenshot(n, x, y, z, q)) { if (f) fwprintf(f, L"unparsed: %ls\n", n.c_str()); continue; }
             Pin p{x, y, z, 0, 0, L"test"}; Forward(q, p.fx, p.fz); pins.push_back(p); double u, v; ToImg(*m, x, z, u, v);
             if (f) fwprintf(f, L"%ls -> x=%.2f z=%.2f facing=(%.4f,%.4f) img=(%.1f,%.1f) inBounds=%d\n", n.c_str(), x, z, p.fx, p.fz, u, v, (int)InBounds(*m, x, z)); }
         g_manual = argv[2]; g_pins = pins; g_pinsMap = argv[2]; g_trk = trk; CenterOnLatest(m); if (m && atx < 1e8) ToImg(*m, atx, atz, g_cu, g_cv);
@@ -2375,16 +2422,16 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     { WIN32_FILE_ATTRIBUTE_DATA fa; if (GetFileAttributesExW(g_log.c_str(), GetFileExInfoStandard, &fa) && (((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow) > 4ull * 1024 * 1024) {   // v0.5.9: log over 4 MB is moved (not deleted) to the logs folder
         std::wstring ld = g_dir + L"\\logs"; CreateDirectoryW(ld.c_str(), nullptr); SYSTEMTIME st; GetLocalTime(&st); wchar_t nm[64]; swprintf(nm, 64, L"\\MiniMapQuest_%04d%02d%02d_%02d%02d%02d.log", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);
         if (MoveFileW(g_log.c_str(), (ld + nm).c_str())) Log(L"log rotated: previous log moved to logs%ls", nm); } }
-    Log(L"---- start Mini Map Quest " MMQ_VER L" (%ls)  screenshots=%ls  shots=%d", exe, g_shotDir.c_str(), (int)g_shots);   // v0.5.6: draft map switch + no mouse hook while Tarkov is closed
-    { HRESULT ch = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED); g_comOk = SUCCEEDED(ch) || ch == RPC_E_CHANGED_MODE; Log(L"COM init 0x%08lX", (unsigned long)ch); GfAudioLoad(); }   // v0.5.5
+    Log(L"---- start Mini Map Quest " MMQ_VER L" (%ls)  screenshots=%ls  markers=%d", exe, g_shotDir.c_str(), g_markerMode);   // v0.5.6: draft map switch + no mouse hook while Tarkov is closed
+    CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);   // shell dialogs
     WNDCLASSW wc = {}; wc.lpfnWndProc = WndProc; wc.hInstance = hi; wc.lpszClassName = L"MiniMapQuestWnd"; wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); RegisterClassW(&wc);
     g_hwnd = CreateWindowExW((g_obs ? 0 : WS_EX_LAYERED) | WS_EX_APPWINDOW, wc.lpszClassName, L"Mini Map Quest", WS_POPUP | WS_SYSMENU | WS_MINIMIZEBOX, 0, 0, 10, 10, nullptr, nullptr, hi, nullptr);
     { HICON big = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0), sm = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
       SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)big); SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)sm); }
     WM_TASKBAR = RegisterWindowMessageW(L"TaskbarCreated"); AddTray(); MpStartup(); RcLoad(); RecapCatchUp();   // v0.6.5: add-on settings; catch-up only when switched on. v0.6.1: rejoins only if [share] enabled=1 (you were in a room)
     g_logsDir = FindLogsDir(); Log(L"EFT logs: %ls", g_logsDir.empty() ? L"(not found)" : g_logsDir.c_str());
-    DetectFromLogs(); LoadPins(FindMap(CurMap()) ? CurMap() : L""); CenterOnLatest(FindMap(CurMap())); ScanShots(true);
-    SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr); SetTimer(g_hwnd, 21, 12, nullptr);   // v0.5.5 meter poll
+    DetectFromLogs(); LoadPins(FindMap(CurMap()) ? CurMap() : L""); CenterOnLatest(FindMap(CurMap())); ScanScreenshots(true);
+    SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr);
     WinClampMain(L"start", false, false);   // v0.6.6: the saved position may belong to a monitor layout that no longer exists
     if (IniD(L"overlay", L"fullscreen", 0) != 0 && !g_collapsed && !g_mini) { g_full = false; g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); }
     { bool wantMini = g_mini; g_mini = false; ShowWin(); if (wantMini) SetMini(true); else UpdateHotkeys(); }

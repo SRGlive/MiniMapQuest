@@ -10,18 +10,18 @@ a private room (multiplayer).
 ## What it does
 
 - Map window (resizable, always-on-top option), mini HUD, and a large in-game map on the Tarkov monitor.
-- Loot containers, loose-loot spawns, keys, extracts, transits, spawn areas, locked doors, floors (Num9 / Num3).
-- Screenshot pins: press your Tarkov screenshot key and MMQ reads your position from the screenshot **file name**
-  (the game writes it there), drops a pin with your facing, and draws your route.
+- Loot containers, loose-loot spawns, keys, extracts, transits, spawn areas, locked doors, floors (Num9 / Num3, or Home / End with the laptop arrow-key scheme). Map Control on the bottom bar switches Numpad, Laptop and Custom keys.
+- Screenshot markers: press your Tarkov screenshot key and MMQ reads your position from the screenshot **file name**
+  (the game writes it there). **Markers** on the bottom bar chooses Tracks (default, a route), Pins, or Off (pause).
+  On maps with several floors each pin is labelled `G`, `2F`, `3F`, `U`, and the route is tagged where the floor changes.
 - Quest manager (PvE / PvP / seasonal), notes and your own map spots.
 - Optional multiplayer: friends as coloured arrows with their routes, pings and a shared team layer. End-to-end encrypted,
   no account, no server of ours (public MQTT brokers are used).
-- Optional raid summary maps, OBS-friendly window mode.
+- Optional raid summary maps. OBS mode is on by default (plain windows for Window Capture).
 
 How it gets its information (nothing else): the Escape from Tarkov **log files** (to know which map you are on), the
 **file names** of your screenshots, whether `EscapeFromTarkov.exe` is running (process list and window position; no handle to the
-game process is opened), and, for optional gunfight tagging, the **peak level of the game's audio session** (nothing is recorded or played;
-`[gunfight_meter] enabled=0` turns it off). It does **not** read or write game memory, inject code, hook the game, or send keys/mouse to it.
+game process is opened). It does **not** read or write game memory, inject code, hook the game, or send keys/mouse to it.
 
 ## Install
 

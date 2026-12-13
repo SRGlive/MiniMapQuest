@@ -6,9 +6,8 @@ This guide matches the in-app help (the `?` button) with more detail. Version 0.
 Mini Map Quest (MMQ) is a Tarkov map overlay for Windows. It shows the current map with loot,
 extracts, spawns, your pins and your track, a quest manager, a small mini HUD and a large In-game
 map. It reads the EFT log files and your screenshot folder, checks whether EscapeFromTarkov.exe is
-running (process list and window position only; no handle to the game is opened) and reads the peak
-level of its audio session for optional gunfight tagging. It never injects code, reads game memory
-or sends input to the game, plays no sounds and changes no audio settings.
+running (process list and window position only; no handle to the game is opened). It never injects
+code, reads game memory or sends input to the game, plays no sounds and changes no audio settings.
 
 ## 2. Setup
 - Install: there is no installer. Unzip the release zip into a normal folder you can write to, e.g.
@@ -23,8 +22,9 @@ appears (also the ? button on the map window or tray icon > Getting started / He
 - A Windows warning on the first start of a very new release is possible: see Troubleshooting.
 - Map detection: Auto reads the EFT logs. If the map is wrong or missing, use the Map button at the
 bottom and pick it.
-- Pins: press your screenshot key in Tarkov (default Insert). MMQ reads the position from the
-screenshot name, drops a pin and draws your track.
+- Markers: press your screenshot key in Tarkov (default Insert). MMQ reads the position from the
+screenshot name. Tracks (the default) extends your route. Pins drops a pin. Off pauses capture.
+The Markers button on the bottom bar is where you choose.
 - Settings live in MiniMapQuest.ini. Exit MMQ (tray icon > Exit) before editing it by hand, then
 start it again.
 - Updating: unzip the new version over/next to the old one; keep your MiniMapQuest.ini, pins, data
@@ -43,18 +43,20 @@ F1                       Help overlay with every key (F1 or Esc closes)
 Corner grip              Drag the bottom-right corner to resize
 ```
 
-Bottom buttons: Loot, POI, Spawns, Lyr (layers), Zoom, Map, Clear pins, Shots, Track, Clear track,
-Quests, Mini. Hover a button for a tooltip. Floor buttons on the right switch floors on maps that
-have them.
+Bottom buttons: Loot, POI, Spawns, Lyr (layers), Multiplayer, Map Control, Zoom, Map, Clear pins,
+Markers, Quests, Mini. Hover a button for a tooltip. Floor buttons on the right switch floors on
+maps that have them. On those maps every pin is labelled with a short floor code (`G`, `2F`, `3F`,
+`U`) and the route is tagged where the floor changes. The same labels are on the mini HUD.
 
 ## 4. Features
 Extract selector. POI menu > Extract > pick an exit. It gets a green ring, the head line shows its
 name, distance and direction, and an arrow points to it when it is off screen. 'Only show the
 selected extract' hides the rest. Saved per map.
 
-Mini HUD. Num* (or the Mini button) shows a small always-on-top map. Right-click it for shape, size,
-opacity and 'Sync zoom'. Hovering a marker shows its description in a fixed bar at the bottom (or a
-corner on square shapes), so the text no longer jumps around. [mini] tip = bar | corner | follow.
+Mini HUD. Num* (or the Mini button) shows a small always-on-top map with the same pins and route as
+the main window, including floor codes. Right-click it for shape, zoom and Sync zoom. Opacity is
+only `[mini] opacity` in the ini, and only while OBS mode is off. Hovering a marker shows its
+description in a fixed bar at the bottom (or a corner on square shapes). [mini] tip = bar | corner | follow.
 
 Sync zoom (off by default): the mini HUD and the map window share one zoom. Tray or mini HUD menu.
 
@@ -80,31 +82,46 @@ Quest manager (Quests button or tray): PvE, PvP and PvP Seasonal tabs, objective
 map. The details pane shows the quest line; 'Lines...' lists quests by line. Until line data exists
 every quest is grouped as '(no line data)'.
 
-Gunfire meter: reads the peak level of the game's audio session only (read-only, nothing is recorded or played; switch off with [gunfight_meter] enabled=0). The tray menu shows its
-state. MMQ never plays sounds or changes audio devices or routing.
+OBS mode is on out of the box: the windows are plain so OBS Window Capture can see them. Tray >
+'OBS mode' turns it off. `[overlay] opacity` and `[mini] opacity` apply only while it is off.
+`[ingame] opacity` is the same for the in-game map.
 
-OBS mode: tray > 'OBS mode'. The windows become plain capturable windows (no transparency). See
-troubleshooting.
+## 5. Hotkeys
 
-## 5. Hotkeys (defaults, change them in [numpad])
+The **Map Control** button on the bottom bar (next to Multiplayer) opens one panel. Pick one scheme.
+Only that scheme is registered. Numpad is the default and is unchanged. Choosing Laptop turns the
+numpad keys off until you switch back. The same panel toggles the mini HUD, the in-game map and sync
+zoom (the Mini button on the bar is the same mini HUD switch).
 
 ```
-Num+ / Num-              Zoom in / out
-Num8 / 2 / 4 / 6         Pan up / down / left / right
-Num5                     Info: next spot (double-tap = next category)
-Num0                     Recenter on newest pin / Num5 off
-Num/                     In-game map on the Tarkov monitor
-Ctrl+Num/                Cycle mini HUD / full screen / windowed
-Num*                     Mini HUD on / off
-Num9 / Num3              Floor up / down
-F1                       Key overview (map window focused)
-? button                 Getting started / Help window (step-by-step, incl. multiplayer)
+Numpad (NumLock on)                      Laptop (arrow keys)
+Num+ / Num-          Zoom in / out       Ctrl+Up / Ctrl+Down
+Num8 / 2 / 4 / 6     Pan                 Up / Down / Left / Right
+Num9 / Num3          Floor up / down     Home / End
+Num5                 Nearby loot info    Ctrl+Right
+Num0                 Recenter            Ctrl+Left
+Num*                 Mini HUD            Ctrl+Home
+Num/                 In-game map         Ctrl+End
+Ctrl+Num/            Cycle views         Ctrl+Page Down
 ```
+
+Laptop timing is a little slower so the arrows are not twitchy: pan steps are 10% of the view, then
+4% while the key is held, and at least 120 ms apart (numpad is 15% / 5% on every repeat). Zoom waits
+260 ms (numpad 180). Floors wait 300 ms (numpad 220). Page Up and Page Down alone are left for
+Tarkov's scope zeroing. Alt and Shift are not used.
+
+Custom: in that panel, choose Custom, click a binding, press a key or combo (Esc cancels, Backspace
+clears). Saved under [custom] in MiniMapQuest.ini. Reset custom keys restores the numpad defaults.
+[controls] scheme=numpad|laptop|custom (default numpad).
+
+F1 (map window focused) is the key overview. The ? button opens Getting started.
 
 Values are virtual-key codes such as 0x6B, optionally with ctrl+, shift+ or alt+. A value MMQ cannot
 read falls back to its default, and two actions on one key are reported in a notice and in
-MiniMapQuest.log; the ini is not changed. NumLock must be on. Numpad keys are only taken while a map
-view is shown.
+MiniMapQuest.log; the ini is not changed. Keys are only taken while a map view is shown.
+
+MMQ does not press your screenshot key. Sending a key into Tarkov is something this app does not do.
+Press it yourself, or use your keyboard or mouse software outside MMQ.
 
 ## 6. Troubleshooting
 Windows says 'Windows protected your PC' (SmartScreen). Official releases are code-signed (free code
@@ -136,8 +153,8 @@ Wrong or no map. Map button > pick the map, or Map > Auto to follow the EFT logs
 No pins when I press Insert. Check the Shots button is ON and [tarkov] screenshots points to your
 EFT Screenshots folder.
 
-Numpad keys do nothing. NumLock on; tray > 'Numpad controls for the mini HUD' ticked; a map view
-shown; check MiniMapQuest.log for 'numpad' lines.
+Numpad or laptop keys do nothing. Map Control (or the tray) has the scheme you expect; NumLock on for
+the numpad; a map view is shown; check MiniMapQuest.log for 'hotkey' lines. Only one scheme is active.
 
 Where is the log? Tray > Open log. When it grows over 4 MB it is moved (not deleted) to the logs
 folder at start.

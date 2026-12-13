@@ -72,13 +72,8 @@ static std::wstring WinTitleText() { std::wstring t = L"Mini Map Quest " MMQ_VER
     if (g_mp.joined) { int s = g_mp.State(); if (s == 2) { int n = g_mp.Online(); t += L" - room online, " + std::to_wstring(n) + (n == 1 ? L" friend" : L" friends"); } else t += s == 1 ? L" - room connecting" : L" - room offline"; }
     return t; }
 static void WinUpdateTitle() { static std::wstring last; if (!g_hwnd) return; std::wstring t = WinTitleText(); if (t != last) { last = t; SetWindowTextW(g_hwnd, t.c_str()); } }
-// Multiplayer button: the same menu as Tray > Multiplayer, opened just above the button.
-static void MpButtonMenu() {
-    HMENU s = CreatePopupMenu(); MpBuildMenu(s); RectF br; bool f = false; for (auto& b : Buttons(g_curW, g_curH, FindMap(CurMap()))) if (b.id == B_MPLAY) { br = b.r; f = true; }
-    POINT pt; if (f) { pt = {(LONG)br.X, (LONG)br.Y}; ClientToScreen(g_hwnd, &pt); } else GetCursorPos(&pt);
-    g_menu = 0; g_hover = 0; g_mInMenu = true; SetTimer(g_hwnd, 5, 60, nullptr);   // timer 5: a click outside closes the menu (same as the title menu)
-    int cmd = TrackPopupMenu(s, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY | TPM_BOTTOMALIGN | TPM_LEFTALIGN, pt.x, pt.y, 0, g_hwnd, nullptr); g_mInMenu = false; KillTimer(g_hwnd, 5); DestroyMenu(s);
-    if (cmd) SendMessageW(g_hwnd, WM_COMMAND, cmd, 0); Present(); }
+// The Multiplayer button opens an in-window panel (g_menu == 9, drawn with the other popups). It used to call TrackPopupMenu
+// from WM_LBUTTONDOWN without SetForegroundWindow, so Windows dismissed that system menu on the same click.
 
 // ---- --win-selftest <outdir>: placement maths with a real multi-monitor layout (and some nasty ones)
 static int WinSelfTest(const std::wstring& dir) {

@@ -87,7 +87,7 @@ struct TeamStore {
 };
 
 // ---------------------------------------------------------------- team layer: app side
-enum { ID_TM_EDIT = 481, ID_TM_DEL = 482, ID_TM_TARGET = 483, ID_TM_UNDO = 484, ID_TM_HIST = 485, ID_TM_FLAG = 486, ID_TM_EXPORT = 607, ID_TM_IMPORT = 608, ID_TM_HISTTRAY = 609, ID_TM_TARGETTRAY = 610, ID_TM_EXPORTALL = 611 };
+enum { ID_TM_EDIT = 481, ID_TM_DEL = 482, ID_TM_TARGET = 483, ID_TM_UNDO = 484, ID_TM_HIST = 485, ID_TM_FLAG = 486, ID_TM_EXPORT = 607, ID_TM_IMPORT = 608, ID_TM_HISTTRAY = 609, ID_TM_EXPORTALL = 611, ID_TM_TARGETTRAY = 612 };   // 612, not 610: 610 is ID_MP_ALLOW (the two used to share a command id, so Allow never ran)
 static TeamStore g_team; static bool g_teamTarget = false; static int g_teamLastState = -1; static ULONGLONG g_teamSumT = 0, g_teamReconT = 0;
 static std::wstring TeamRoot() { return g_dir + L"\\data\\team"; }
 static std::wstring TeamBackupDir(const wchar_t* why) { std::wstring d = OwnDataBackupRoot() + L"\\team\\" + g_team.roomId + L"_" + MeStamp() + L"_" + why; QMkDirs(d);
@@ -264,6 +264,23 @@ static void TeamTrayAppend(HMENU s) {
     AppendMenuW(s, MF_STRING, ID_TM_HISTTRAY, L"Recent team changes / restore...");
     AppendMenuW(s, MF_STRING, ID_TM_EXPORT, L"Export team layer (this map)..."); AppendMenuW(s, MF_STRING, ID_TM_EXPORTALL, L"Export team layer (all maps)...");
     AppendMenuW(s, MF_STRING, ID_TM_IMPORT, L"Import a team layer file..."); }
+static void TeamFillMenu(std::vector<Btn>& v, float pw, float rh, float& y) {   // rows inside the Multiplayer panel (coordinates relative to the panel content)
+    if (!TeamActive()) return;
+    MapDef* m = FindMap(CurMap()); y += 8.f;
+    auto add = [&](int id, const std::wstring& lab, Color col, bool lit, int layer) { v.push_back({id, RectF(6, y, pw - 12, rh - 1), lab, L"", col, lit, layer}); y += rh; };
+    add(B_PANEL, L"Team map layer: " + std::to_wstring(g_team.Count(m ? m->key : L"")) + L" on " + (m ? m->title : std::wstring(L"this map")) + L", " + std::to_wstring(g_team.Count(L"")) + L" in all", Color(255, 150, 150, 156), false, -4);
+    add(B_MP_TARGET, L"Add new map items to the team layer (right-click map > Add ...)", Color(255, 120, 220, 210), g_teamTarget, -5);
+    add(B_MP_HIST, L"Recent team changes / restore...", Color(255, 230, 230, 230), false, -11);
+    add(B_MP_EXPORT, L"Export team layer (this map)...", Color(255, 230, 230, 230), false, -11);
+    add(B_MP_EXPORTALL, L"Export team layer (all maps)...", Color(255, 230, 230, 230), false, -11);
+    add(B_MP_IMPORT, L"Import a team layer file...", Color(255, 230, 230, 230), false, -11); }
+static bool TeamPopupCmd(int id) {   // Multiplayer panel rows -> the same team commands as the tray submenu
+    if (id == B_MP_TARGET) return TeamTrayCmd(ID_TM_TARGETTRAY);
+    if (id == B_MP_HIST) return TeamTrayCmd(ID_TM_HISTTRAY);
+    if (id == B_MP_EXPORT) return TeamTrayCmd(ID_TM_EXPORT);
+    if (id == B_MP_EXPORTALL) return TeamTrayCmd(ID_TM_EXPORTALL);
+    if (id == B_MP_IMPORT) return TeamTrayCmd(ID_TM_IMPORT);
+    return false; }
 static bool TeamTrayCmd(int id) {
     if (id == ID_TM_TARGETTRAY) { if (TeamActive()) TeamSetTarget(!g_teamTarget); return true; }
     if (id == ID_TM_HISTTRAY) { TeamHistWindow(); return true; }

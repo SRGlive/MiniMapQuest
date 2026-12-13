@@ -170,13 +170,15 @@ struct MpClient {
         o.set("raid", JV::Str(QU8(curRaid ? curRaid() : L""))); o.set("x", JV::Num(round(x * 100) / 100)); o.set("y", JV::Num(round(y * 100) / 100)); o.set("z", JV::Num(round(z * 100) / 100));
         o.set("fx", JV::Num(round(fx * 1000) / 1000)); o.set("fz", JV::Num(round(fz * 1000) / 1000)); Send(o, "p", true); }
     void SendTrace(const std::wstring& map, const std::vector<TPt>& pts) {   // catch-up for a friend who just joined: whole route on this map in chunks of 150 points (newest 600)
-        size_t s0 = pts.size() > 600 ? pts.size() - 600 : 0; if (s0 >= pts.size()) { JV o = JV::Obj(); o.set("type", JV::Str("trace")); o.set("map", JV::Str(QU8(map))); o.set("full", JV::Bool(true)); o.set("pts", JV::Arr()); Send(o, "p", false); return; }
+        if (pts.empty()) return;   // do not publish a full empty trace: that used to wipe the friend's copy of the route while the arrow stayed
+        size_t s0 = pts.size() > 600 ? pts.size() - 600 : 0;
         for (size_t i = s0, part = 0; i < pts.size(); i += 150, part++) { JV o = JV::Obj(); o.set("type", JV::Str("trace")); o.set("map", JV::Str(QU8(map))); o.set("full", JV::Bool(part == 0)); JV a = JV::Arr();
             for (size_t j = i; j < std::min(pts.size(), i + 150); j++) { JV p = JV::Arr(); p.a = {JV::Num(round(pts[j].x * 10) / 10), JV::Num(round(pts[j].y * 10) / 10), JV::Num(round(pts[j].z * 10) / 10), JV::Num(pts[j].seg)}; a.a.push_back(p); }
             o.set("pts", a); Send(o, "p", false); } }
     void SendPing(const std::wstring& map, double x, double y, double z, const std::wstring& label) { JV o = JV::Obj(); o.set("type", JV::Str("ping")); o.set("map", JV::Str(QU8(map)));
         o.set("x", JV::Num(round(x * 10) / 10)); o.set("y", JV::Num(round(y * 10) / 10)); o.set("z", JV::Num(round(z * 10) / 10)); o.set("label", JV::Str(QU8(label.substr(0, 40)))); Send(o, "p", false);
         MpPing pg; pg.from = myId; pg.name = myName; pg.col = myCol; pg.map = map; pg.x = x; pg.y = y; pg.z = z; pg.label = label; pg.until = GetTickCount64() + 120000; pings.push_back(pg); }
+    void SendClear(const std::wstring& raid) { JV o = JV::Obj(); o.set("type", JV::Str("clear")); o.set("raid", JV::Str(QU8(raid))); Send(o, "p", false); }
     bool Pump() {   // UI thread: decrypt + apply everything received; true = something changed
         if (!nc) return false; std::vector<std::pair<std::string, NBytes>> v; if (!nc->Take(v)) return false; bool ch = false;
         for (auto& m : v) { if (m.first.compare(0, room.topic.size() + 1, room.topic + "/") != 0) continue; std::string chan = m.first.substr(room.topic.size() + 1);
@@ -200,6 +202,7 @@ struct MpClient {
         if (type == L"trace") { std::wstring mp = JS(o, "map"); auto& tr = p.trace[mp]; const JV* f = o.get("full"); if (f && f->t == JV::BOOL && f->b) tr.clear();
             if (const JV* a = o.get("pts")) if (a->t == JV::ARR) for (auto& q : a->a) if (q.t == JV::ARR && q.a.size() >= 3) { TPt t{q.a[0].n, q.a[1].n, q.a[2].n, 0, 1, q.a.size() > 3 ? (int)q.a[3].n : 1, L""}; tr.push_back(t); }
             if (tr.size() > 2000) tr.erase(tr.begin(), tr.begin() + (tr.size() - 2000)); return true; }
+        if (type == L"clear") { p.trace.clear(); p.hasPos = false; pings.erase(std::remove_if(pings.begin(), pings.end(), [&](const MpPing& g) { return g.from == from; }), pings.end()); return true; }
         if (type == L"ping") { MpPing pg; pg.from = from; pg.name = p.name; pg.col = p.col; pg.map = JS(o, "map"); pg.x = JN(o, "x"); pg.y = JN(o, "y"); pg.z = JN(o, "z"); pg.label = JS(o, "label").substr(0, 40);
             pg.until = GetTickCount64() + 120000; pings.push_back(pg); if (pings.size() > 40) pings.erase(pings.begin()); return true; }
         return isNew; }
@@ -216,7 +219,7 @@ struct MpClient {
 static void TeamRenderDemo(MapDef* m, double cx, double cz, double w); static void TeamOnJoin(); static void TeamOnLeave(); static void TeamTick(); static void TeamTrayAppend(HMENU s); static bool TeamTrayCmd(int id);   // part_team.cpp (v0.6.3)
 static void TeamDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim);
 enum { WM_MP_IN = WM_APP + 60, WM_MP_STATE = WM_APP + 61, MP_TIMER = 30,
-       ID_MP_CREATE = 600, ID_MP_JOIN, ID_MP_LEAVE, ID_MP_COPY, ID_MP_ROUTES, ID_MP_STATUS, ID_MP_SENDPOS, ID_MP_ALLOW = 610, ID_MP_FRIEND0 = 620, ID_MP_PING = 480 };
+       ID_MP_CREATE = 600, ID_MP_JOIN, ID_MP_LEAVE, ID_MP_COPY, ID_MP_ROUTES, ID_MP_STATUS, ID_MP_SENDPOS, ID_MP_ALLOW = 610, ID_MP_CLEAR = 613, ID_MP_FRIEND0 = 620, ID_MP_PING = 480 };
 static MpClient g_mp; static bool g_mpRoutes = true, g_mpSendPos = true; static int g_mpLastState = -1;
 static std::wstring MpCurMap() { return CurMap(); }
 static std::vector<TPt> MpMyTrace(const std::wstring& map) {   // my route on that map: the track if there is one, else the raid pins in order
@@ -253,6 +256,18 @@ static void MpShutdown() { if (g_mp.joined) { g_mp.Leave(); } }   // keeps [shar
 static void MpOnShot(const std::wstring& map, double x, double y, double z, double fx, double fz) { if (g_mp.joined && g_mpSendPos) g_mp.SendPos(map, x, y, z, fx, fz); }
 static void MpOnMapChange() { if (g_mp.joined && g_mp.State() == 2) g_mp.SendHello(true); }
 static void MpRefresh() { Present(); if (g_mini) PresentMini(); }
+static void MpClearMarkers() {
+    for (auto& kv : g_mp.peers) { kv.second.trace.clear(); kv.second.hasPos = false; }
+    g_mp.pings.clear();
+    if (g_mp.joined) g_mp.SendClear(g_raid);
+    Notice(g_mp.joined ? L"Multiplayer markers cleared - friends drop your previous trail too" : L"Multiplayer markers cleared");
+    MpRefresh(); }
+static void MpOnNewRaid() {
+    bool any = !g_mp.peers.empty() || !g_mp.pings.empty();
+    for (auto& kv : g_mp.peers) { kv.second.trace.clear(); kv.second.hasPos = false; }
+    g_mp.pings.clear();
+    if (g_mp.joined) { g_mp.SendClear(g_raid); Log(L"mp: new raid %ls - published clear", g_raid.c_str()); }
+    if (any) MpRefresh(); }
 static void MpOnAppMsg(UINT msg) {
     if (msg == WM_MP_IN) { if (g_mp.Pump()) MpRefresh(); return; }
     int s = g_mp.State(); if (s != g_mpLastState) { if (s == 2) Notice(L"Multiplayer: connected to room " + g_mp.room.pretty); else if (s == 3 && g_mpLastState == 2) Notice(L"Multiplayer: connection lost - retrying (MMQ keeps working)");
@@ -303,14 +318,56 @@ static void MpBuildMenu(HMENU s) {   // contents of Tray > Multiplayer; also the
             std::wstring t = p.name + L"  -  " + (pm ? pm->title : (p.map.empty() ? std::wstring(L"no map") : p.map)) + L"  -  " + (age < 60 ? L"online" : L"seen " + std::to_wstring(age / 60) + L" min ago");
             if (p.hasPos && p.map == CurMap()) t += L"  (click: show)"; AppendMenuW(s, MF_STRING | (p.hasPos ? 0 : MF_GRAYED), ID_MP_FRIEND0 + i++, t.c_str()); }
         if (g_mp.peers.empty()) AppendMenuW(s, MF_STRING | MF_GRAYED, ID_MP_FRIEND0, L"(no friends here yet)"); TeamTrayAppend(s); }
+    AppendMenuW(s, MF_STRING, ID_MP_CLEAR, L"Clear multiplayer markers / routes");
     AppendMenuW(s, MF_SEPARATOR, 0, nullptr); AppendMenuW(s, MF_STRING | (g_mpRoutes ? MF_CHECKED : 0), ID_MP_ROUTES, L"Show friends' routes");
     AppendMenuW(s, MF_STRING | (g_mpSendPos ? MF_CHECKED : 0), ID_MP_SENDPOS, L"Send my position and route (off = only watch)");
     AppendMenuW(s, MF_SEPARATOR, 0, nullptr); AppendMenuW(s, MF_STRING | (OssMpAllowed() ? MF_CHECKED : 0), ID_MP_ALLOW, L"Allow multiplayer (uses the network)"); }
-static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip) {   // the map window's Multiplayer button: dot = in a room
+static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip) {   // dot = in a room; red accent when not in a room (lit while the panel is open)
     int s = g_mp.joined ? g_mp.State() : 0;
-    if (!g_mp.joined) { col = Color(255, 150, 210, 255); lit = false; tip = L"Multiplayer: create or join a room with friends (same menu as Tray > Multiplayer). Not in a room - nothing is sent."; return L"Multiplayer \u25B4"; }
-    if (s == 2) { col = Color(255, 90, 210, 120); lit = true; tip = L"In a room: online, " + std::to_wstring(g_mp.Online()) + L" friend(s) here. Click for the room menu (friends, team layer, send position, leave)."; return L"\u25CF Multiplayer " + std::to_wstring(g_mp.Online()) + L" \u25B4"; }
-    col = Color(255, 255, 196, 0); lit = true; tip = std::wstring(L"In a room: ") + (s == 1 ? L"connecting..." : L"offline - MMQ keeps working and retries.") + L" Click for the room menu."; return L"\u25CB Multiplayer \u25B4"; }
+    if (!g_mp.joined) { col = MpAccent(); lit = g_menu == 9; tip = L"Multiplayer: create or join a room with friends (same commands as Tray > Multiplayer). Not in a room - nothing is sent."; return L"Multiplayer \u25B4"; }
+    if (s == 2) { col = Color(255, 90, 210, 120); lit = true; tip = L"In a room: online, " + std::to_wstring(g_mp.Online()) + L" friend(s) here. Click for the room panel (friends, team layer, send position, leave)."; return L"\u25CF Multiplayer " + std::to_wstring(g_mp.Online()) + L" \u25B4"; }
+    col = Color(255, 255, 196, 0); lit = true; tip = std::wstring(L"In a room: ") + (s == 1 ? L"connecting..." : L"offline - MMQ keeps working and retries.") + L" Click for the room panel."; return L"\u25CB Multiplayer \u25B4"; }
+// In-window panel (g_menu == 9). Rows are built in panel space; MenuItems() then clamps and scrolls them like the other popups.
+static void TeamFillMenu(std::vector<Btn>& v, float pw, float rh, float& y); static bool TeamPopupCmd(int id);   // part_team.cpp
+static void MpFillMenu(std::vector<Btn>& v, RectF& panel, float anchorX, float top, int W) {
+    const float rh = 21.f, pw = 460.f; float px = std::clamp(anchorX, 4.f, (float)W - pw - 4);
+    std::vector<Btn> rows; float y = 0;
+    auto add = [&](int id, const std::wstring& lab, Color col, bool lit, int layer) { rows.push_back({id, RectF(6, y, pw - 12, rh - 1), lab, L"", col, lit, layer}); y += rh; };
+    auto gap = [&]() { y += 8.f; };
+    Color mute(255, 150, 150, 156);
+    add(B_PANEL, MpStateText(), mute, false, -4);
+    if (!g_mp.joined && !OssMpAllowed()) add(B_PANEL, L"Multiplayer is switched off - nothing is sent", mute, false, -4);
+    else if (!g_mp.joined) { add(B_MP_CREATE, L"Create a room (new code)...", Color(255, 240, 240, 240), false, -10); add(B_MP_JOIN, L"Join a room (paste code)...", Color(255, 240, 240, 240), false, -10); }
+    else {
+        add(B_MP_COPY, L"Copy room code  " + g_mp.room.pretty, Color(255, 240, 240, 240), false, -10);
+        add(B_MP_LEAVE, L"Leave room (stop sending)", Color(255, 240, 240, 240), false, -10); gap();
+        if (g_mp.peers.empty()) add(B_PANEL, L"(no friends here yet)", mute, false, -4);
+        else { int i = 0; ULONGLONG now = GetTickCount64();
+            for (auto& kv : g_mp.peers) { if (i >= 20) break; const MpPeer& p = kv.second; MapDef* pm = FindMap(p.map); unsigned age = (unsigned)((now - p.seen) / 1000);
+                std::wstring t = p.name + L"  -  " + (pm ? pm->title : (p.map.empty() ? std::wstring(L"no map") : p.map)) + L"  -  " + (age < 60 ? L"online" : L"seen " + std::to_wstring(age / 60) + L" min ago");
+                if (p.hasPos && p.map == CurMap()) t += L"  (click: show)";
+                if (p.hasPos) add(B_MP_FRIEND0 + i, t, Color(255, 230, 236, 245), true, -11); else add(B_PANEL, t, mute, false, -4); i++; } }
+        TeamFillMenu(rows, pw, rh, y); }
+    gap();
+    add(B_MP_ROUTES, L"Show friends' routes", Color(255, 150, 190, 255), g_mpRoutes, -5);
+    add(B_MP_SENDPOS, L"Send my position and route (off = only watch)", Color(255, 150, 210, 255), g_mpSendPos, -5);
+    add(B_MP_ALLOW, L"Allow multiplayer (uses the network)", MpAccent(), OssMpAllowed(), -5);
+    add(B_MP_CLEAR, L"Clear multiplayer markers / routes", Color(255, 255, 160, 120), false, -10);
+    float ph = 30.f + y + 38.f, py = top - ph - 4; panel = RectF(px, py, pw, ph); g_mpHelpY = (int)(30.f + y + 4.f);
+    for (auto& b : rows) { b.r.X += px; b.r.Y += py + 30.f; v.push_back(b); } }
+static bool MpPopupCmd(int id) {   // panel rows -> the same actions as Tray > Multiplayer
+    if (id == B_MP_CREATE) return MpTrayCmd(ID_MP_CREATE);
+    if (id == B_MP_JOIN) return MpTrayCmd(ID_MP_JOIN);
+    if (id == B_MP_LEAVE) return MpTrayCmd(ID_MP_LEAVE);
+    if (id == B_MP_COPY) return MpTrayCmd(ID_MP_COPY);
+    if (id == B_MP_ROUTES) return MpTrayCmd(ID_MP_ROUTES);
+    if (id == B_MP_SENDPOS) return MpTrayCmd(ID_MP_SENDPOS);
+    if (id == B_MP_CLEAR) { MpClearMarkers(); return true; }
+    if (id == B_MP_ALLOW) { bool on = !OssMpAllowed(); if (!on && g_mp.joined) MpDoLeave(); IniSet(L"privacy", L"multiplayer", on ? L"1" : L"0");
+        Notice(on ? L"Multiplayer allowed - nothing is sent until you join a room" : L"Multiplayer switched off - the network is not used"); return true; }   // not via MpTrayCmd: 610 used to collide with the team-target command
+    if (id == B_MP_TARGET || id == B_MP_HIST || id == B_MP_EXPORT || id == B_MP_EXPORTALL || id == B_MP_IMPORT) return TeamPopupCmd(id);
+    if (id >= B_MP_FRIEND0 && id < B_MP_FRIEND0 + 20) return MpTrayCmd(ID_MP_FRIEND0 + (id - B_MP_FRIEND0));
+    return false; }
 static void MpTrayAppend(HMENU m) {
     HMENU s = CreatePopupMenu(); MpBuildMenu(s);
     AppendMenuW(m, MF_POPUP, (UINT_PTR)s, g_mp.joined ? (L"Multiplayer (" + std::to_wstring(g_mp.Online()) + L" online)").c_str() : L"Multiplayer (off)"); }
@@ -319,6 +376,7 @@ static bool MpTrayCmd(int id) {
     if (id == ID_MP_CREATE) { std::wstring code = RoomPretty(RoomNewCode('E')), name = MpDefaultName(); MpCopyText(code); if (MpDialog(true, code, name)) MpDoJoin(code, name); return true; }
     if (id == ID_MP_JOIN) { std::wstring code, name = MpDefaultName(); if (MpDialog(false, code, name)) MpDoJoin(code, name); return true; }
     if (id == ID_MP_LEAVE) { MpDoLeave(); return true; }
+    if (id == ID_MP_CLEAR) { MpClearMarkers(); return true; }
     if (id == ID_MP_ALLOW) { bool on = !OssMpAllowed(); if (!on && g_mp.joined) MpDoLeave(); IniSet(L"privacy", L"multiplayer", on ? L"1" : L"0"); Notice(on ? L"Multiplayer allowed - nothing is sent until you join a room" : L"Multiplayer switched off - the network is not used"); return true; }
     if (id == ID_MP_COPY) { MpCopyText(g_mp.room.pretty); Notice(L"Room code copied: " + g_mp.room.pretty); return true; }
     if (id == ID_MP_SENDPOS) { g_mpSendPos = !g_mpSendPos; g_mp.sendRoute = g_mpSendPos; IniSet(L"share", L"send_position", g_mpSendPos ? L"1" : L"0");
@@ -336,9 +394,13 @@ static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double
     if (!g_mp.joined || !m || !LyOn(LY_SHARE)) return; ULONGLONG now = GetTickCount64(); float k = (slim ? 0.75f : 1.f) * LySz(LY_SHARE); int cf = CurFloor(m);
     auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); };
     for (auto& kv : g_mp.peers) { const MpPeer& p = kv.second; Color base = MPCOL[p.col & 7];
-        if (g_mpRoutes) { auto it = p.trace.find(m->key); if (it != p.trace.end() && it->second.size() > 1) { const auto& tr = it->second;
-                Pen rp(Color(200, base.GetR(), base.GetG(), base.GetB()), 2.2f * k); REAL dash[2] = {4.f, 3.f}; rp.SetDashPattern(dash, 2); Pen ol(Color(140, 0, 0, 0), 4.f * k);
-                for (size_t i = 1; i < tr.size(); i++) { if (tr[i].seg != tr[i - 1].seg) continue; float x0, y0, x1, y1; S(tr[i - 1].x, tr[i - 1].z, x0, y0); S(tr[i].x, tr[i].z, x1, y1); g.DrawLine(&ol, x0, y0, x1, y1); g.DrawLine(&rp, x0, y0, x1, y1); } } }
+        if (g_mpRoutes) { auto it = p.trace.find(m->key); if (it != p.trace.end() && !it->second.empty()) { const auto& tr = it->second;
+                float sw = (slim ? 1.25f : 2.2f) * k, hw = (slim ? 2.0f : 4.f) * k;
+                Pen rp(Color(220, base.GetR(), base.GetG(), base.GetB()), sw); REAL dash[2] = {slim ? 3.f : 4.f, slim ? 2.f : 3.f}; rp.SetDashPattern(dash, 2); Pen ol(Color(140, 0, 0, 0), hw);
+                for (size_t i = 1; i < tr.size(); i++) { if (tr[i].seg != tr[i - 1].seg) continue; float x0, y0, x1, y1; S(tr[i - 1].x, tr[i - 1].z, x0, y0); S(tr[i].x, tr[i].z, x1, y1); g.DrawLine(&ol, x0, y0, x1, y1); g.DrawLine(&rp, x0, y0, x1, y1); }
+                float dr = (slim ? 1.6f : 2.4f) * k; SolidBrush db(Color(230, base.GetR(), base.GetG(), base.GetB()));
+                for (size_t i = 0; i < tr.size(); i++) { float x, y; S(tr[i].x, tr[i].z, x, y); g.FillEllipse(&db, x - dr, y - dr, 2 * dr, 2 * dr); }
+                DrawTraceFloorMarks(g, m, tr, slim, false, S); } }
         if (!p.hasPos || p.map != m->key) continue; float x, y; S(p.x, p.z, x, y);
         { float bx0 = mx + 14, by0 = my + 14, bx1 = (float)W - 14, by1 = (slim ? (float)H : (float)(g_vMy + g_vMh)) - 14;   // v0.6.2: off screen -> small arrow at the edge pointing at the friend
           if (x < bx0 || y < by0 || x > bx1 || y > by1) { float cx = (bx0 + bx1) / 2, cy = (by0 + by1) / 2, dx = x - cx, dy = y - cy, t = 1e9f;
@@ -346,7 +408,7 @@ static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double
               if (t > 1e8f) continue; float ex = cx + dx * t, ey = cy + dy * t, l = sqrtf(dx * dx + dy * dy); float ux = dx / l, uy = dy / l, kk = 8.f * k;
               PointF ar[3] = {{ex + ux * kk, ey + uy * kk}, {ex - uy * kk * 0.7f - ux * kk * 0.6f, ey + ux * kk * 0.7f - uy * kk * 0.6f}, {ex + uy * kk * 0.7f - ux * kk * 0.6f, ey - ux * kk * 0.7f - uy * kk * 0.6f}};
               SolidBrush eb(base); Pen eo(Color(255, 0, 0, 0), 2.f); g.DrawPolygon(&eo, ar, 3); g.FillPolygon(&eb, ar, 3);
-              if (!slim) Text(g, p.name, std::clamp(ex - ux * 40 - 20, bx0, bx1 - 60), std::clamp(ey - uy * 22 - 7, by0, by1 - 14), 10.5f, base, true); continue; } }
+              if (!slim) { std::wstring el = p.name; if (!m->floors.empty()) el += L" - " + FloorCode(m, FloorAt(*m, p.x, p.y, p.z)); Text(g, el, std::clamp(ex - ux * 40 - 20, bx0, bx1 - 60), std::clamp(ey - uy * 22 - 7, by0, by1 - 14), 10.5f, base, true); } continue; } }
         unsigned age = (unsigned)((now - p.posSeen) / 1000); int fl = m->floors.empty() ? -1 : FloorAt(*m, p.x, p.y, p.z); bool otherFloor = cf >= 0 && fl >= 0 && fl != cf;
         BYTE a = age > 300 ? 110 : age > 60 ? 170 : 255; if (otherFloor) a = (BYTE)std::min<int>(a, 150); Color c(a, base.GetR(), base.GetG(), base.GetB());
         float x2, y2; S(p.x + p.fx * 10, p.z + p.fz * 10, x2, y2); float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) { dx = 0; dy = -1; l = 1; } dx /= l; dy /= l;
@@ -355,11 +417,11 @@ static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double
         if (otherFloor) { Pen ring(c, 2.f * k); g.DrawEllipse(&ring, x - r, y - r, 2 * r, 2 * r); } else { g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); Pen w(Color(a, 255, 255, 255), 1.5f * k); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r); }
         std::wstring lab = p.name; if (otherFloor && fl >= 0 && fl < (int)m->floors.size()) lab += (fl > cf ? L" \u2191" : L" \u2193") + std::wstring(L" ") + m->floors[fl].name;
         if (age >= 60) lab += L"  " + std::to_wstring(age / 60) + L"m";
-        if (!slim) { double ox, oz; if (ExtRef(m, ox, oz)) { double u0_, v0_, u1_, v1_; ToImg(*m, ox, oz, u0_, v0_); ToImg(*m, p.x, p.z, u1_, v1_); wchar_t db[40]; swprintf(db, 40, L"  %.0f m %ls", hypot(p.x - ox, p.z - oz), CompassDir(u1_ - u0_, v1_ - v0_).c_str()); lab += db; } } Text(g, lab, x + r + 3, y - 8 * k, (slim ? 9.5f : 11.5f) * std::max(0.8f, LySz(LY_SHARE)), c, true); }
+        if (!slim) { double ox, oz; if (ExtRef(m, ox, oz)) { double u0_, v0_, u1_, v1_; ToImg(*m, ox, oz, u0_, v0_); ToImg(*m, p.x, p.z, u1_, v1_); wchar_t db[40]; swprintf(db, 40, L"  %.0f m %ls", hypot(p.x - ox, p.z - oz), CompassDir(u1_ - u0_, v1_ - v0_).c_str()); lab += db; } } if (!m->floors.empty()) lab += L" - " + FloorCode(m, FloorAt(*m, p.x, p.y, p.z)); Text(g, lab, x + r + 3, y - 8 * k, (slim ? 9.5f : 11.5f) * std::max(0.8f, LySz(LY_SHARE)), c, true); }
     for (auto& pg : g_mp.pings) { if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y); Color base = MPCOL[pg.col & 7]; float ph = (float)((now / 120) % 10) / 10.f, rr = (10.f + 8.f * ph) * k;
         Pen p1(Color((BYTE)(255 * (1 - ph)), base.GetR(), base.GetG(), base.GetB()), 2.5f * k); g.DrawEllipse(&p1, x - rr, y - rr, 2 * rr, 2 * rr);
         PointF d[4] = {{x, y - 7 * k}, {x + 7 * k, y}, {x, y + 7 * k}, {x - 7 * k, y}}; SolidBrush b(base); Pen ol(Color(255, 0, 0, 0), 2.f); g.DrawPolygon(&ol, d, 4); g.FillPolygon(&b, d, 4);
-        Text(g, (pg.from == g_mp.myId ? std::wstring(L"you") : pg.name) + (pg.label.empty() ? L" ping" : L": " + pg.label), x + 10 * k, y - 18 * k, slim ? 9.5f : 11.f, base, true); } }
+        { std::wstring pl = (pg.from == g_mp.myId ? std::wstring(L"you") : pg.name) + (pg.label.empty() ? L" ping" : L": " + pg.label); if (!m->floors.empty()) pl += L" - " + FloorCode(m, FloorAt(*m, pg.x, pg.y, pg.z)); Text(g, pl, x + 10 * k, y - 18 * k, slim ? 9.5f : 11.f, base, true); } } }
 
 // ---- --net-selftest <dir> [online]: crypto, room codes, MQTT framing, protocol; "online" adds two clients talking through the real brokers
 static int NetSelfTest(const std::wstring& dir, bool online) {
@@ -392,6 +454,7 @@ static int NetSelfTest(const std::wstring& dir, bool online) {
     JV tr = mk("trace"); tr.set("map", JV::Str("customs")); tr.set("full", JV::Bool(true)); JV pa = JV::Arr(); for (int i = 0; i < 3; i++) { JV q = JV::Arr(); q.a = {JV::Num(i), JV::Num(0), JV::Num(i * 2), JV::Num(1)}; pa.a.push_back(q); } tr.set("pts", pa);
     b.Handle(L"aaaa", tr); C(b.peers[L"aaaa"].trace[L"customs"].size() == 3, L"full trace replaces the route (catch-up)");
     JV pg = mk("ping"); pg.set("map", JV::Str("customs")); pg.set("label", JV::Str("here")); b.Handle(L"aaaa", pg); C(b.pings.size() == 1 && b.pings[0].label == L"here", L"ping shows for 2 min");
+    JV cl = mk("clear"); b.Handle(L"aaaa", cl); C(b.peers.count(L"aaaa") && !b.peers[L"aaaa"].hasPos && b.peers[L"aaaa"].trace.empty() && b.pings.empty(), L"clear drops that player's position, route and pings");
     b.Handle(L"aaaa", mk("bye")); C(!b.peers.count(L"aaaa"), L"bye removes the friend");
     if (online) for (char brk : {'E', 'H'}) {
         MpClient x, y; x.myId = L"x1"; x.myName = L"Xray"; y.myId = L"y1"; y.myName = L"Yank"; x.tag = L"X"; y.tag = L"Y";
