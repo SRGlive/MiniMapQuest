@@ -221,6 +221,9 @@ static void TeamDraw(Graphics& g, MapDef* m, float mx, float my, double sc, doub
 enum { WM_MP_IN = WM_APP + 60, WM_MP_STATE = WM_APP + 61, MP_TIMER = 30,
        ID_MP_CREATE = 600, ID_MP_JOIN, ID_MP_LEAVE, ID_MP_COPY, ID_MP_ROUTES, ID_MP_STATUS, ID_MP_SENDPOS, ID_MP_ALLOW = 610, ID_MP_CLEAR = 613, ID_MP_FRIEND0 = 620, ID_MP_PING = 480 };
 static MpClient g_mp; static bool g_mpRoutes = true, g_mpSendPos = true; static int g_mpLastState = -1;
+static void QlListBuddies(const std::wstring& mapKey, std::vector<QlBuddy>& out) {   // teammates with a position on this map (Quick Locate)
+    out.clear(); for (auto& kv : g_mp.peers) { const MpPeer& p = kv.second; if (!p.hasPos || p.map != mapKey) continue;
+        QlBuddy b; b.id = kv.first; b.name = p.name.empty() ? L"Teammate" : p.name; b.x = p.x; b.y = p.y; b.z = p.z; out.push_back(b); } }
 static std::wstring MpCurMap() { return CurMap(); }
 static std::vector<TPt> MpMyTrace(const std::wstring& map) {   // my route on that map: the track if there is one, else the raid pins in order
     std::vector<TPt> v; if (map != g_pinsMap) return v; if (!g_trk.empty()) return g_trk;

@@ -64,6 +64,16 @@ and Sync zoom. Opacity is
 only `[mini] opacity` in the ini, and only while OBS mode is off. Hovering a marker shows its
 description in a fixed bar at the bottom (or a corner on square shapes). [mini] tip = bar | corner | follow.
 
+Buttons inside the mini map zoom, pan and lock hard snap. The centre button is lit while snap is on.
+Pan pauses it. A new screenshot snaps both maps only when you have moved (more than 0.25 on x, y or z).
+The same position leaves a paused snap paused. Panning the main map does not pause the mini map.
+Tracks and Pins both centre on the new point. Switching between them keeps the last known position.
+
+Quick Locate is in the Layers panel (`[mini] quick_locate`, `quick_locate_cat`, `quick_locate_route`).
+Pick a loot category or Teammate. The QL button highlights the nearest container (this floor first),
+then the next, then clears it. Teammate marks a buddy on this map with an X, a short `142 m NE` label,
+a faint edge glow in their direction, and the same dashed route when Draw route to target is ticked.
+
 Sync zoom (off by default): the mini HUD and the map window share one zoom. Tray or mini HUD menu.
 
 In-game map (Num/): a large map on the Tarkov monitor. Pan and zoom keys work there too. Esc closes
@@ -80,7 +90,7 @@ undoes. The first edit in any 10 minutes saves a copy of your pins first.
 Spawns: the Spawns menu turns spawn types on and off; under Bosses and Other each name has its own
 tick (for example hide one boss). Saved as [poi] spawn_hide.
 
-Layers (Lyr): every map element on/off, size and colour. 'Party members (stub)' reads
+Layers (Lyr): every map element on/off, size and colour. Quick Locate lives at the top of this panel. 'Party members (stub)' reads
 pins\party.txt; 'Shared traces (stub)' is a placeholder for multiplayer sharing (nothing is sent;
 see section 7).
 
