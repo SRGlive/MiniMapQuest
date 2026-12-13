@@ -946,18 +946,29 @@ static void DrawTip(Graphics& g, const std::wstring& s, float ax, float ay, floa
 static int g_floorPass = 0;   // 0 = draw everything, 1 = only items on other floors (faded layer), 2 = only items on the shown floor
 static bool PassOk(bool off) { return g_floorPass == 0 || (g_floorPass == 1) == off; }
 
-// Floor codes along a route: the head (current point) always, plus each vertex where the floor changes,
-// dropped when it would sit on top of a code already drawn.
+// Local name on markers: [share] name= (also updated when you join a room), otherwise "You".
+static std::wstring TrimWs(const std::wstring& s) { size_t a = s.find_first_not_of(L" \t"); if (a == std::wstring::npos) return L""; size_t b = s.find_last_not_of(L" \t"); return s.substr(a, b - a + 1); }
+static std::wstring LocalPlayerName() { std::wstring n = TrimWs(g_share.name); return n.empty() ? L"You" : n; }
+// "Player1 -g" / "Player1 -2f" / "Player1 -u" when the map has floor plans; the name alone when it does not.
+static std::wstring NameFloorLabel(const std::wstring& name, const MapDef* m, int fi, const wchar_t* fallback = L"You") {
+    std::wstring n = TrimWs(name); if (n.empty()) n = fallback; if (!m || m->floors.empty()) return n; return n + L" -" + Lower(FloorCode(m, fi)); }
+static std::wstring NameFloorLabelAt(const std::wstring& name, const MapDef* m, double x, double y, double z, const wchar_t* fallback = L"You") {
+    return NameFloorLabel(name, m, (!m || m->floors.empty()) ? -1 : FloorAt(*m, x, y, z), fallback); }
+// Route tags: the head is "<name> -g" (or the name alone if the map has no floors). Earlier floor changes stay a short code (g, 2f, u),
+// dropped when it would sit on a tag already drawn (the head's name keeps a wider gap so the short codes do not cover it).
 static void DrawTraceFloorMarks(Graphics& g, MapDef* m, const std::vector<TPt>& tr, bool slim, bool tagHead,
     const std::function<void(double, double, float&, float&)>& toScreen) {
-    if (!m || m->floors.empty() || tr.empty()) return;
-    std::vector<int> fl(tr.size()); for (size_t i = 0; i < tr.size(); i++) fl[i] = FloorAt(*m, tr[i].x, tr[i].y, tr[i].z);
-    float minD = slim ? 16.f : 28.f; std::vector<std::pair<float, float>> placed;
-    auto crowded = [&](float x, float y) { for (auto& q : placed) if (hypotf(x - q.first, y - q.second) < minD) return true; return false; };
-    auto put = [&](size_t i, bool force) { float x, y; toScreen(tr[i].x, tr[i].z, x, y); if (!force && crowded(x, y)) return;
-        Text(g, FloorCode(m, fl[i]), x + (slim ? 3.f : 5.f), y - (slim ? 9.f : 12.f), slim ? 8.f : 10.f, Color(255, 220, 245, 225), true); placed.push_back({x, y}); };
-    if (tagHead) put(tr.size() - 1, true);
-    for (size_t i = 1; i < tr.size(); i++) if (fl[i] != fl[i - 1] && !(tagHead && i + 1 == tr.size())) put(i, false); }
+    if (!m || tr.empty() || (m->floors.empty() && !tagHead)) return;
+    bool floors = !m->floors.empty(); std::vector<int> fl(tr.size(), -1); if (floors) for (size_t i = 0; i < tr.size(); i++) fl[i] = FloorAt(*m, tr[i].x, tr[i].y, tr[i].z);
+    float minD = slim ? 16.f : 28.f; struct Pl { float x, y, r; }; std::vector<Pl> placed;
+    auto crowded = [&](float x, float y) { for (auto& q : placed) if (hypotf(x - q.x, y - q.y) < q.r) return true; return false; };
+    auto put = [&](size_t i, bool force, bool named) { float x, y; toScreen(tr[i].x, tr[i].z, x, y); if (!force && crowded(x, y)) return;
+        std::wstring lab = named ? NameFloorLabel(LocalPlayerName(), m, fl[i]) : Lower(FloorCode(m, fl[i]));
+        float sz = named ? (slim ? 9.f : 11.f) : (slim ? 8.f : 10.f); Color col = named && !slim ? Color(255, 255, 255, 255) : Color(255, 220, 245, 225);
+        Text(g, lab, x + (slim ? 3.f : 5.f), y - (named ? (slim ? 11.f : 14.f) : (slim ? 9.f : 12.f)), sz, col, true);
+        placed.push_back({x, y, named ? std::max(minD, TextW(lab, sz, true) * 0.9f) : minD}); };
+    if (tagHead) put(tr.size() - 1, true, true);
+    if (floors) for (size_t i = 1; i < tr.size(); i++) if (fl[i] != fl[i - 1] && !(tagHead && i + 1 == tr.size())) put(i, false, false); }
 static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, float mx, float my, double sc, double u0, double v0, int W, int H) {
     auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
     int fi = CurFloor(m); auto POK = [&](double x, double y, double z) { return PassOk(OffFloor(m, x, y, z)); };
@@ -993,7 +1004,7 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
             float ex = x + dx * (r + L), ey = y + dy * (r + L); g.DrawLine(&ol, x + dx * r, y + dy * r, ex, ey); g.DrawLine(&ln, x + dx * r, y + dy * r, ex, ey);
             if (last) { PointF hd[3] = {{ex + dx * 3.5f * k, ey + dy * 3.5f * k}, {ex - dy * 2.4f * k, ey + dx * 2.4f * k}, {ex + dy * 2.4f * k, ey - dx * 2.4f * k}}; SolidBrush hb(c); g.FillPolygon(&hb, hd, 3); }
             SolidBrush cb(c); Pen w(Color(a, 255, 255, 255), 1.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
-            if (!m->floors.empty()) Text(g, FloorCode(m, FloorAt(*m, p.x, p.y, p.z)), x + r + 1.f, y - 8.f, 8.f, Color(255, 230, 245, 230), true); }
+            Text(g, NameFloorLabelAt(LocalPlayerName(), m, p.x, p.y, p.z), x + r + 1.f, y - (last ? 11.f : 10.f), last ? 9.f : 8.f, Color(255, 236, 248, 236), true); }
         Facing(0.62f * k0); DrawParty(g, m, mx, my, sc, u0, v0, W, H, true); return; }
     for (size_t i = 0; i < (LyOn(LY_PINS) ? pins.size() : 0); i++) {
         const Pin& p = pins[i]; bool last = i + 1 == pins.size(); if (!POK(p.x, p.y, p.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
@@ -1004,7 +1015,7 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
         float ex = x + dx * L, ey = y + dy * L; PointF head3[3] = {{ex + dx * 7 * pk, ey + dy * 7 * pk}, {ex - dy * 6 * pk, ey + dx * 6 * pk}, {ex + dy * 6 * pk, ey - dx * 6 * pk}};
         g.DrawLine(&ol, x, y, ex, ey); g.DrawLine(&ap, x, y, ex, ey); SolidBrush cb(c); g.FillPolygon(&cb, head3, 3);
         Pen w(Color(255, 255, 255, 255), 2.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
-        std::wstring plab = std::to_wstring(i + 1); if (!m->floors.empty()) plab += L" - " + FloorCode(m, FloorAt(*m, p.x, p.y, p.z)); Text(g, plab, x + r + 1, y + 1, 11 * std::max(0.8f, pk), Color(255, 255, 255, 255), true);
+        Text(g, NameFloorLabelAt(LocalPlayerName(), m, p.x, p.y, p.z), x + r + 2, y - 2, 11.f * std::max(1.f, pk), Color(255, 255, 255, 255), true);
     }
     Facing(1.f); DrawParty(g, m, mx, my, sc, u0, v0, W, H, false);
 }

@@ -14,7 +14,7 @@
 - Markers (bottom bar and tray) chooses Tracks (default), Pins, or Off. Tracks and Pins both read screenshot positions; Off pauses that. There is no separate Shots switch and no `[pins] shots` key.
 - Pins default to a smaller layer size (`[layer_styles] pins_size` 0.65) when that key is missing. An existing size is kept.
 - OBS mode is on unless `[overlay] obs_mode=0` is already set. The mini HUD opacity menu is gone; opacity stays an ini setting for when OBS mode is off.
-- The main map and the mini HUD both draw pins and the route. The mini route uses a thinner stroke. On multi-floor maps each pin is labelled `G`, `2F`, `3F` or `U`, and the route (yours and a friend's) is tagged where the floor changes.
+- The main map and the mini HUD both draw pins and the route. The mini route uses a thinner stroke. On multi-floor maps each pin, each friend's marker and the newest point of your route are labelled with the player name and a compact floor suffix (`Player1 -g`, `Player1 -2f`, `Player1 -u`). The name is `[share] name=` (or You). Earlier floor changes along a route stay short (`g`, `2f`, `u`). A map with no floor plans shows the name only.
 - Removed the gunfire audio meter, gunfight cones and history, the mouse-hook fallback, and directional ticks on the route.
 - A full empty multiplayer trace no longer wipes a friend's route. Clear multiplayer markers / routes drops local trails, positions and pings and publishes `clear` (not retained) so the room drops yours. A new raid does the same.
 - Right-click Ping here brings the map window forward before the menu opens, so the click is not thrown away.

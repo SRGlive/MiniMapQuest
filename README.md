@@ -13,7 +13,7 @@ a private room (multiplayer).
 - Loot containers, loose-loot spawns, keys, extracts, transits, spawn areas, locked doors, floors (Num9 / Num3, or Home / End with the laptop arrow-key scheme). Map Control on the bottom bar switches Numpad, Laptop and Custom keys.
 - Screenshot markers: press your Tarkov screenshot key and MMQ reads your position from the screenshot **file name**
   (the game writes it there). **Markers** on the bottom bar chooses Tracks (default, a route), Pins, or Off (pause).
-  On maps with several floors each pin is labelled `G`, `2F`, `3F`, `U`, and the route is tagged where the floor changes.
+  On maps with several floors each pin, each friend's marker and the newest route point are labelled with the player name and a short floor code (`Player1 -g`, `Player1 -2f`, `Player1 -u`; the name is `[share] name=`, or You). Earlier points where the route changes floor stay short (`g`, `2f`, `u`).
 - Quest manager (PvE / PvP / seasonal), notes and your own map spots.
 - Optional multiplayer: friends as coloured arrows with their routes, pings and a shared team layer. End-to-end encrypted,
   no account, no server of ours (public MQTT brokers are used).
