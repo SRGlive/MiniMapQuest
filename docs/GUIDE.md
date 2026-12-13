@@ -14,10 +14,11 @@ code, reads game memory or sends input to the game, plays no sounds and changes 
 C:\Users\<you>\MiniMapQuest. Do not run it from inside the zip and do not use Program Files:
 MiniMapQuest.ini, pins, data and tracks are kept next to MiniMapQuest.exe.
 - First run: a privacy notice asks whether multiplayer may be available (you can switch it off for
-good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). It also asks
-you to browse to the Escape from Tarkov Screenshots folder. That path is saved in
-[tarkov] screenshots. Tray > Set Tarkov Screenshots folder changes it later. Run
-`MiniMapQuest.exe --download-data` to repeat the map download.
+good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). A dark window
+then asks you to browse to the Escape from Tarkov Screenshots folder (Skip leaves that for next
+time). It also notes that screenshots are taken by you, or by a keyboard macro in your own device
+software. The path is saved in [tarkov] screenshots. Tray > Set Tarkov Screenshots folder changes it
+later. Run `MiniMapQuest.exe --download-data` to repeat the map download.
 - Start: double-click MiniMapQuest.exe. MMQ does not start with Windows. Starting it a second time
 just brings the running one to the front. Getting started opens on every launch until you tick
 "Don't show this on startup". The ? button next to minimise, or tray icon > Getting started / Help,
@@ -43,11 +44,15 @@ Right-click the map      Add a note, loot spot or POI; edit or delete one
 Right-click a track dot  Delete, move, split, join, delete segment (see Track editing)
 Ctrl+Z                   Undo the last track edit (up to 30)
 F1                       Help overlay with every key (F1 or Esc closes)
-Corner grip              Drag the bottom-right corner to resize
 ```
 
-Bottom buttons: Loot, POI, Spawns, Lyr (layers), Multiplayer, Map Control, Zoom, Map, Clear pins,
-Markers, Quests, Mini. At the right: full screen, ? (Getting started), minimise, exit. The Getting
+The main map opens full screen on the monitor chosen in the tray (Full screen monitor). Map Control
+or the tray > Custom window size turns on a resizable window; drag the corner grip then. Top right:
+yellow Mini, ? (Getting started), minimise, exit.
+
+Bottom buttons: Loot, POI, Spawns, Lyr, Map Control (map list and custom window size are in this
+menu), Zoom, Markers (Clear pins, Clear track, Clear multiplayer pins), Quests, Multiplayer.
+Clear multiplayer pins removes teammates' pins only. The Getting
 started window opens on every launch until you tick "Don't show this on startup". The ? button
 still opens it after that. Hover a button for a tooltip. Floor buttons on the right switch floors
 on maps that have them. On those maps every pin, every friend's marker and the newest point of your

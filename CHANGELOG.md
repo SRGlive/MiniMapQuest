@@ -1,8 +1,10 @@
 # Changelog
 
 ## 0.7.0 - first open-source release (unreleased draft)
-- Tarkov Screenshots folder: the first run opens a folder picker ("Select your Escape from Tarkov Screenshots folder") when `[tarkov] screenshots` is empty or not a real folder. The chosen path is saved there. Later launches ask again only if that folder is missing. Cancelling leaves capture idle until the next launch. Tray > Set Tarkov Screenshots folder opens the same picker and applies it immediately.
-- Toolbar menus (Map Control, Multiplayer, Loot, POI, Spawns, Markers, Map, and the rest) open just above the bottom bar, lined up with their button, instead of at the top of the window.
+- Tarkov Screenshots folder: when `[tarkov] screenshots` is empty or not a real folder, a dark setup window asks you to browse to it. Skip leaves capture idle until the next launch. The same window notes that screenshots are taken manually or with a keyboard macro in your own device software (Corsair iCUE, Asus Armoury Crate, Alienware Command Center, or any keyboard macro software). Tray > Set Tarkov Screenshots folder opens the folder picker directly.
+- The main map opens full screen. Map Control and the tray have Custom window size (off by default, `[overlay] custom_size`) for a resizable window. The corner buttons are Mini (yellow), ?, minimise, and exit.
+- Bottom bar: Loot, POI, Spawns, Layers, Map Control (includes the map list and custom window size), Zoom, Markers (includes Clear pins, Clear track, and Clear multiplayer pins), Quests, then Multiplayer. Clear multiplayer pins drops remote teammate pins only.
+- Toolbar menus open just above the bottom bar and scroll inside the space above it when they are taller than that space.
 - Open-source (MIT). Source, build scripts and CI are public; releases are built by GitHub Actions and signed through SignPath Foundation.
 - Map data is no longer bundled: on first run MMQ asks, then downloads the community map-data pack (about 320 MB) over HTTPS, verifies its SHA-256 and unpacks it next to the exe (`--download-data` repeats it).
 - First-run privacy notice with a switch to turn multiplayer off for good; Multiplayer menu > "Allow multiplayer (uses the network)".
