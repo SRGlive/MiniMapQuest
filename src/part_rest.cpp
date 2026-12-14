@@ -587,7 +587,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
     auto bs = Buttons(W, H, m); RectF anchor; for (auto& b : bs) if (b.id == (g_menu == 1 ? B_LOOT : g_menu == 5 ? B_SPAWNS : B_POI)) anchor = b.r;
     float barTop = 1e9f;   // top of the bottom toolbar only. Floor buttons sit on the right, near the top; they must not pull popups up there.
-    for (auto& b : bs) { if (b.id == B_LOOTBYFLOOR || (b.id > B_FLOOR0 && b.id < B_LYSUB0)) continue; barTop = std::min(barTop, b.r.Y); }
+    for (auto& b : bs) { if (b.id == B_LOOTBYFLOOR || (b.id >= B_FLOOR0 && b.id < B_LYSUB0)) continue; if (b.id == B_MINI || b.id == B_HELP || b.id == B_MIN || b.id == B_EXIT || b.id == B_FULL) continue; barTop = std::min(barTop, b.r.Y); }   // the top-right corner buttons (Mini, ?, minimise, exit) sit at y=0 and are not part of the bottom bar: counting them put barTop at 0 and collapsed every popup to a negative height
     if (barTop > 1e8f) barTop = (float)H - 36.f;
     const float rh = 21.f;
     if (g_menu == 7) {   // v0.5.0 Layers panel: one row per element type: [x] name   - size +   colour swatch (click = next colour, last = default)
@@ -2607,6 +2607,8 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
             RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true, nores = true; std::wstring bad;
             for (int s = 0;; s = std::min(maxS, s + 21)) { g_menuScroll = s; auto it = MenuItems(g_curW, g_curH, m, p);
                 if (p.X < 0 || p.Y < 0 || p.GetRight() > g_curW || p.GetBottom() > g_curH) { inside = false; bad = L"panel outside"; }
+                { float barY = 1e9f; for (auto& bb : Buttons(g_curW, g_curH, m)) if (bb.id == B_LOOT || bb.id == B_POI || bb.id == B_SPAWNS || bb.id == B_LAYERS || bb.id == B_MAPCTRL || bb.id == B_ZOOM || bb.id == B_TRACK || bb.id == B_QUESTS || bb.id == B_MPLAY) barY = std::min(barY, bb.r.Y);
+                  if (p.Height < 30.f || p.GetBottom() > barY + 0.5f) { inside = false; bad = L"panel not above the bottom bar"; } }   // popups open anchored just above the bar, never at a negative height
                 for (auto& b : it) { seen.insert(b.id); if (b.r.X < p.X - 0.5f || b.r.Y < p.Y - 0.5f || b.r.GetRight() > p.GetRight() + 0.5f || b.r.GetBottom() > p.GetBottom() + 0.5f || b.r.Y < 0 || b.r.GetBottom() > g_curH) { inside = false; bad = L"row '" + b.label + L"'"; }
                     int cx = (int)(b.r.X + b.r.Width / 2), cy = (int)(b.r.Y + b.r.Height / 2); if (HitButton(cx, cy) != b.id) { hits = false; bad = L"hit '" + b.label + L"'"; } if (ResizeZone(cx, cy)) { nores = false; bad = L"resize at '" + b.label + L"'"; } }
                 if (ResizeZone((int)(p.X + p.Width / 2), (int)p.Y + 2)) { nores = false; bad = L"resize at panel top"; }
@@ -2683,13 +2685,15 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
             if (argv[first][0] == L'p') g_poi = _wtoi(argv[first] + 4); else swscanf(argv[first] + 3, L"%lf,%lf", &atx, &atz); first++; }
         std::wstring cardSpec;
         int hvx = -1, hvy = -1; std::wstring hvSpec;
-        while (first < argc && (wcsncmp(argv[first], L"menu=", 5) == 0 || wcsncmp(argv[first], L"card=", 5) == 0 || wcsncmp(argv[first], L"hover=", 6) == 0 || wcsncmp(argv[first], L"ext=", 4) == 0 || wcscmp(argv[first], L"extonly") == 0 || wcscmp(argv[first], L"help") == 0 || wcscmp(argv[first], L"friends") == 0)) {
+        while (first < argc && (wcsncmp(argv[first], L"menu=", 5) == 0 || wcsncmp(argv[first], L"menuscroll=", 11) == 0 || wcsncmp(argv[first], L"height=", 7) == 0 || wcsncmp(argv[first], L"card=", 5) == 0 || wcsncmp(argv[first], L"hover=", 6) == 0 || wcsncmp(argv[first], L"ext=", 4) == 0 || wcscmp(argv[first], L"extonly") == 0 || wcscmp(argv[first], L"help") == 0 || wcscmp(argv[first], L"friends") == 0)) {
+            if (wcsncmp(argv[first], L"height=", 7) == 0) { g_H = _wtoi(argv[first] + 7); g_full = g_H > 0; first++; continue; }   // height=<px>: render at a full-screen frame size (e.g. 1920 wide, height=1080)
             if (wcscmp(argv[first], L"help") == 0) { g_helpOn = true; LoadHotkeys(); first++; continue; }
             if (wcscmp(argv[first], L"friends") == 0) { MpRenderDemo(m); first++; continue; }   // v0.6.1
             if (wcsncmp(argv[first], L"ext=", 4) == 0) { g_extLoaded = true; if (m) g_extSel[m->key] = argv[first] + 4; first++; continue; }   // v0.5.8 test hooks
             if (wcscmp(argv[first], L"extonly") == 0) { g_extLoaded = true; g_extOnly = true; first++; continue; }
             if (argv[first][0] == L'h') { if (argv[first][6] == L'@') { hvSpec = argv[first] + 7; hvx = 0; } else swscanf(argv[first] + 6, L"%d,%d", &hvx, &hvy); first++; continue; }
-            if (argv[first][0] == L'm') g_menu = wcscmp(argv[first] + 5, L"loot") == 0 ? 1 : wcscmp(argv[first] + 5, L"clear") == 0 ? 3 : wcscmp(argv[first] + 5, L"spawns") == 0 ? 5 : wcscmp(argv[first] + 5, L"map") == 0 ? 6 : wcscmp(argv[first] + 5, L"layers") == 0 ? 7 : wcscmp(argv[first] + 5, L"extract") == 0 ? 8 : wcscmp(argv[first] + 5, L"controls") == 0 ? 9 : 2; else cardSpec = argv[first] + 5; first++; }
+            if (wcsncmp(argv[first], L"menuscroll=", 11) == 0) { g_menuLast = g_menu; g_menuScroll = wcscmp(argv[first] + 11, L"max") == 0 ? 1000000 : _wtoi(argv[first] + 11); first++; continue; }   // menuscroll=max|<px> (after menu=): scrolled popup
+            if (argv[first][0] == L'm') { const wchar_t* mn = argv[first] + 5; g_menu = wcscmp(mn, L"loot") == 0 ? 1 : wcscmp(mn, L"clear") == 0 ? 3 : (wcscmp(mn, L"track") == 0 || wcscmp(mn, L"markers") == 0) ? 4 : wcscmp(mn, L"spawns") == 0 ? 5 : wcscmp(mn, L"map") == 0 ? 6 : wcscmp(mn, L"layers") == 0 ? 7 : wcscmp(mn, L"extract") == 0 ? 8 : (wcscmp(mn, L"mp") == 0 || wcscmp(mn, L"multiplayer") == 0) ? 9 : wcscmp(mn, L"controls") == 0 ? 10 : 2; g_menuLast = g_menu; g_menuScroll = 0; } else cardSpec = argv[first] + 5; first++; }
         FILE* f = _wfopen((out + L".txt").c_str(), L"w, ccs=UTF-8"); std::vector<Pin> pins;
         if (m) for (int i = first; i < argc; i++) { double x, y, z, q[4]; std::wstring n = argv[i]; size_t s = n.find_last_of(L"\\/"); if (s != std::wstring::npos) n = n.substr(s + 1);
             if (!ParseScreenshot(n, x, y, z, q)) { if (f) fwprintf(f, L"unparsed: %ls\n", n.c_str()); continue; }
