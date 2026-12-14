@@ -29,7 +29,7 @@ game process is opened). It does **not** read or write game memory, inject code,
    (for example `C:\Users\<you>\MiniMapQuest`, not Program Files).
 2. Run `MiniMapQuest.exe`. On the **first run**:
    - a privacy notice appears and lets you switch multiplayer off for good;
-   - MMQ asks before downloading the **map data** (about 320 MB). The map art and data are *not* part of this repository or the
+   - MMQ asks before getting the **map data** (about 320 MB): **Download** it, or **Load from file...** from a zip someone shared (tray menu: Import / Export map data). The map art and data are *not* part of this repository or the
      signed program: they come from the [tarkov.dev](https://tarkov.dev) community project under their own licences
      (non-commercial). See [docs/MAPDATA.md](docs/MAPDATA.md), including how to install the data by hand.
 3. Press the **?** button on the map window for the built-in help (setup, hotkeys, multiplayer step by step).

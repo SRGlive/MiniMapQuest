@@ -14,11 +14,11 @@ code, reads game memory or sends input to the game, plays no sounds and changes 
 C:\Users\<you>\MiniMapQuest. Do not run it from inside the zip and do not use Program Files:
 MiniMapQuest.ini, pins, data and tracks are kept next to MiniMapQuest.exe.
 - First run: a privacy notice asks whether multiplayer may be available (you can switch it off for
-good), then MMQ asks before downloading the map data (about 320 MB, see MAPDATA.md). A dark window
+good), then MMQ asks how to get the map data: Download (about 320 MB) or Load from file... (see MAPDATA.md). A dark window
 then asks you to browse to the Escape from Tarkov Screenshots folder (Skip leaves that for next
 time). It also notes that screenshots are taken by you, or by a keyboard macro in your own device
 software. The path is saved in [tarkov] screenshots. Tray > Set Tarkov Screenshots folder changes it
-later. Run `MiniMapQuest.exe --download-data` to repeat the map download.
+later. Run `MiniMapQuest.exe --download-data` to repeat the map download. Tray menu: "Import map data from zip..." and "Export map data to zip..." update or share the maps.
 - Start: double-click MiniMapQuest.exe. MMQ does not start with Windows. Starting it a second time
 just brings the running one to the front. Getting started opens on every launch until you tick
 "Don't show this on startup". The ? button next to minimise, or tray icon > Getting started / Help,

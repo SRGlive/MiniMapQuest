@@ -1997,7 +1997,7 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_QREFRESH = 227 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_QREFRESH = 227, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229 };
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_SHOW, L"Show map");
@@ -2033,6 +2033,8 @@ static void TrayMenu() {
     MapEditAppendTray(m);
     RecapTrayAppend(m);   // v0.6.5 Options (advanced): raid recap add-on, Clear screenshots...
     AppendMenuW(m, MF_STRING, ID_SETSHOTS, L"Set Tarkov Screenshots folder\u2026");
+    AppendMenuW(m, MF_STRING, ID_MD_IMPORT, L"Import map data from zip\u2026");
+    AppendMenuW(m, MF_STRING, ID_MD_EXPORT, L"Export map data to zip\u2026");
     AppendMenuW(m, MF_STRING, ID_FOLDER, L"Open folder (config, pins)"); AppendMenuW(m, MF_STRING, ID_EDITMAP, L"Open own loot folder…"); AppendMenuW(m, MF_STRING, ID_LOG, L"Open log");
     AppendMenuW(m, MF_STRING, ID_EXIT, L"Exit Mini Map Quest");
     POINT pt; GetCursorPos(&pt); SetForegroundWindow(g_hwnd);
@@ -2440,6 +2442,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (id == ID_CLEAR) ClearPins();
         else if (id == ID_MARK_TRACK) SetMarkerMode(0); else if (id == ID_MARK_PINS) SetMarkerMode(1); else if (id == ID_MARK_OFF) SetMarkerMode(2);
         else if (id == ID_SETSHOTS) { ShotsPick(true); ScanScreenshots(false); Present(); }
+        else if (id == ID_MD_IMPORT) OssMenuImport();
+        else if (id == ID_MD_EXPORT) OssMenuExport();
         else if (id == ID_FOLDER) ShellExecuteW(nullptr, L"open", g_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else if (id == ID_EDITMAP) { std::wstring d = OwnLootDir(); QMkDirs(d); ShellExecuteW(nullptr, L"open", d.c_str(), nullptr, nullptr, SW_SHOWNORMAL); Log(L"opened own loot folder: %ls", d.c_str()); }
         else if (id == ID_LOG) ShellExecuteW(nullptr, L"open", g_log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -2625,6 +2629,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     typedef BOOL(WINAPI * SDAC)(HANDLE); if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) f((HANDLE)-4);
     GdiplusStartupInput gsi; ULONG_PTR gtok; GdiplusStartup(&gtok, &gsi, nullptr);
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    if (argc >= 3 && wcscmp(argv[1], L"--apply-mapdata") == 0) { int r = OssApplyHelper((DWORD)_wtoi(argv[2])); GdiplusShutdown(gtok); return r; }   // second step of the tray "Import map data from zip..."
+    if (argc >= 3 && wcscmp(argv[1], L"--mapdata-selftest") == 0) { int r = OssMapDataSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }
+    if (argc >= 3 && wcscmp(argv[1], L"--export-mapdata") == 0) { std::wstring e, info; g_dlRoot = g_dir; bool ok = OssExportZip(g_dir, argv[2], e, info); Log(L"export map data: %ls %ls", ok ? info.c_str() : e.c_str(), argv[2]); GdiplusShutdown(gtok); return ok ? 0 : 1; }
     WriteDefaultIni(); LoadMaps();
     g_W = (int)IniD(L"overlay", L"width", 760); g_maxH = (int)IniD(L"overlay", L"max_height", 900); g_H = (int)IniD(L"overlay", L"height", 0); g_X = (int)IniD(L"overlay", L"x", -1); g_Y = (int)IniD(L"overlay", L"y", -1);
     g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 1) != 0; g_customSize = IniGet(g_ini, L"overlay", L"custom_size", L"0") == L"1"; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 0) != 0;
@@ -2751,7 +2758,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
         if (o) { AllowSetForegroundWindow(ASFW_ANY); PostMessageW(o, WM_COMMAND, argExit ? ID_EXIT : argIngame ? ID_INGAME : argQuests ? ID_QUESTS : ID_SHOW, 0); } return 0; }
     if (argExit) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; }   // --exit with nothing running: nothing to do
     OssPrivacyFirstRun();   // v0.7.0: first-run privacy notice + choice to switch multiplayer off
-    { bool forceData = argc >= 2 && wcscmp(argv[1], L"--download-data") == 0; if (OssEnsureData(forceData)) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; } }   // v0.7.0: map data is downloaded on first run
+    { bool forceData = argc >= 2 && wcscmp(argv[1], L"--download-data") == 0; std::wstring impZip = argc >= 3 && wcscmp(argv[1], L"--import-mapdata") == 0 ? std::wstring(argv[2]) : std::wstring(); if (OssEnsureData(forceData, impZip)) { ReleaseMutex(mtx); CloseHandle(mtx); GdiplusShutdown(gtok); return 0; } }   // v0.7.0: map data is downloaded on first run
     ShotsPick(false);
     { WIN32_FILE_ATTRIBUTE_DATA fa; if (GetFileAttributesExW(g_log.c_str(), GetFileExInfoStandard, &fa) && (((ULONGLONG)fa.nFileSizeHigh << 32) | fa.nFileSizeLow) > 4ull * 1024 * 1024) {   // v0.5.9: log over 4 MB is moved (not deleted) to the logs folder
         std::wstring ld = g_dir + L"\\logs"; CreateDirectoryW(ld.c_str(), nullptr); SYSTEMTIME st; GetLocalTime(&st); wchar_t nm[64]; swprintf(nm, 64, L"\\MiniMapQuest_%04d%02d%02d_%02d%02d%02d.log", st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, st.wSecond);

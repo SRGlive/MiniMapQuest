@@ -9,7 +9,7 @@ The program is plain C++17 against the Windows API (no third-party libraries). `
 ## On Linux (cross compile)
 `sudo apt install g++-mingw-w64-x86-64-win32` (or posix), then `cd src && ./build.sh` (prefix `x86_64-w64-mingw32-`).
 
-Output: `src/MiniMapQuest.exe` (SHA-256 is printed). Build settings: `DATA_PATH=owner/repo/releases/download/mapdata/MiniMapQuest-mapdata.zip ./build.sh`
+Output: `src/MiniMapQuest.exe` (SHA-256 is printed). Build settings: `DATA_PATH=SRGlive/MiniMapQuest-mapdata/releases/download/mapdata/MiniMapQuest-mapdata.zip ./build.sh`
 changes the first-run download address.
 
 ## Checks
@@ -18,4 +18,4 @@ changes the first-run download address.
 - Built-in self tests: `MiniMapQuest.exe --win-selftest <out.txt>` etc. (need the map data next to the exe).
 
 ## Package
-`python tools/package_release.py src/MiniMapQuest.exe dist` writes `dist/MiniMapQuest_<version>.zip` (exe, README, LICENSE, PRIVACY, notices, docs) and a `.sha256`.
+`python tools/package_release.py src/MiniMapQuest.exe dist` writes `dist/MiniMapQuest_<version>.zip` (exe, README, LICENSE, PRIVACY, notices, docs) and a `.sha256`. Add `--with-mapdata <stage>` (a folder with maps/, data/quests/ and MAPDATA_LICENSE.txt, same layout as the map-data pack) and `--name MiniMapQuest-<ver>-full.zip` for a FULL zip that works offline.

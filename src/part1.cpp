@@ -10,6 +10,7 @@
 #include <windows.h>
 #include <commctrl.h>
 #include <cctype>
+#include <cstdint>
 #include <shellapi.h>
 #include <tlhelp32.h>
 #include <shlobj.h>

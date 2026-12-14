@@ -19,7 +19,7 @@ Nothing in it is uploaded. Delete the folder to remove everything (see "Uninstal
 
 ## Network use (only when you ask)
 ### 1. Map-data download (first run, only after you click Yes)
-MMQ downloads one zip and its checksum file with an HTTPS GET from the project's GitHub release page (address in `[data] url` of the ini if you
+MMQ downloads one zip and its checksum file with an HTTPS GET from the data-only GitHub repository SRGlive/MiniMapQuest-mapdata (its release page) (address in `[data] url` of the ini if you
 want to point it elsewhere). GitHub (and its CDN) sees your IP address and the request, as with any download; MMQ sends no identifier
 beyond a user-agent `MiniMapQuest/<version>`. The file is checked against its SHA-256 and unpacked next to the program. GitHub's policy:
 <https://docs.github.com/en/site-policy/privacy-policies/github-general-privacy-statement>.
