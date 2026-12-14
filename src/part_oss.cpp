@@ -19,7 +19,7 @@ static void OssPrivacyFirstRun() {
         L"The other network feature is optional MULTIPLAYER. It does nothing until you create or join a room; then it connects to a free public "
         L"MQTT server (broker.emqx.io or broker.hivemq.com) and sends your chosen display name, map, position and route, end-to-end encrypted "
         L"with a key made from the room code. The server operator can still see your IP address and message timing.\n\n"
-        L"The map data (about 320 MB) is not part of the program. MMQ will ask before it downloads it from the project's release page.\n\n"
+        L"The map data (about 320 MB) is not part of the program. MMQ will ask first: download it from the project's data page, or load a zip someone shared.\n\n"
         L"Allow multiplayer?\n    Yes = multiplayer is available (still nothing is sent until you join a room)\n    No  = multiplayer is switched off (you can turn it on later in the Multiplayer menu)\n\n"
         L"Full text: PRIVACY.md next to the program, and the ? help window.",
         L"Mini Map Quest - privacy", MB_YESNO | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
