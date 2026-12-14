@@ -8,17 +8,7 @@ import sys, os, re, zipfile, hashlib, datetime
 stage, out = sys.argv[1], sys.argv[2]
 date = sys.argv[sys.argv.index("--date") + 1] if "--date" in sys.argv else datetime.date.today().isoformat()
 OK = {".ini", ".txt", ".json", ".jpg", ".png"}
-LIC = f"""Mini Map Quest map-data pack ({date})
-=====================================
-Everything in this pack comes from the tarkov.dev community project (https://tarkov.dev) and is used under its licences:
- - Map definitions, transforms, labels, floors: the-hideout/tarkov-dev src/data/maps.json (MIT).
- - Map images and tiles (assets.tarkov.dev): map art by Shebuka and other credited contributors, CC BY-NC-SA 4.0
-   (https://creativecommons.org/licenses/by-nc-sa/4.0/) - attribution, NON-COMMERCIAL use only, share-alike.
- - Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests: dumps of the-hideout's tarkov-api /
-   tarkov-data-manager projects (GPL-3.0 projects). Item prices are not included.
-This pack is an unofficial derivative; it is not endorsed by the tarkov.dev maintainers or by Battlestate Games Limited.
-Escape from Tarkov is a trademark of Battlestate Games Limited. Share it only under CC BY-NC-SA 4.0 terms.
-"""
+LIC = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "mapdata_notice.txt"), encoding="utf-8").read().replace("{DATE}", date)   # notice + credits + licences: single source, also shipped in the full release zip
 bad = []; files = []
 for top in ("maps", "data"):
     for dp, dn, fn in os.walk(os.path.join(stage, top)):

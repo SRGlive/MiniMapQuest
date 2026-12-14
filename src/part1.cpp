@@ -70,13 +70,14 @@ static bool ReadAll(const std::wstring& p, std::string& out, size_t maxTail = 0)
 struct Label { double x, z; std::wstring text; };
 struct LPoint { int layer; double x, z, y; std::wstring text, card; int fl = -1;   // fl = floor index from y (-1 ground / unknown)
     std::wstring id, source, method; bool needsReview = false; std::vector<std::wstring> plans;   // optional own-loot JSON fields (data\\loot)
+    std::wstring author; long long whenMs = 0; bool fresh = false;   // loot edits: who found it, when (ms since 1970), highlighted as new since the last sync
 };
 enum { P_PLACE, P_EXIT, P_TRANSIT, P_BTR, P_SPAWN, P_DOOR };
 struct Poi { int kind, tier; double x, z; std::wstring text; double y = 0; int fl = -1; };   // y optional; fl = floor (-1 ground) like LPoint
 struct MapNote { double x = 0, z = 0, y = 0; int fl = -1; std::wstring id, title, text; };   // user map notes/pins (data\notes\<map>.json)
 struct MapDef {
     std::wstring key, title; Bitmap* img = nullptr; int zoom = 0; double t[4] = {0}; double rot = 0, ox = 0, oy = 0;
-    double bx0 = 0, bz0 = 0, bx1 = 0, bz1 = 0; std::vector<Label> labels; std::vector<LPoint> pts;
+    double bx0 = 0, bz0 = 0, bx1 = 0, bz1 = 0; std::vector<Label> labels; std::vector<LPoint> pts; std::vector<LPoint> basePts;   // basePts = the shipped loot before data\lootedits is applied (for the edit diff)
     std::vector<Poi> pois; std::vector<MapNote> notes; std::vector<int> tileLevels;   // hi-res tile levels found under maps\tiles\<key>\<z>
     std::vector<std::wstring> aliases;   // lower-case EFT location ids / scene names from the ini (log auto-detect)
     struct FloorExt { double h0, h1; std::vector<std::array<double, 4>> b; };   // height range + optional boxes (game x0,z0,x1,z1)
@@ -128,6 +129,7 @@ static int FloorAt(const MapDef& m, double x, double y, double z) {
     return -1; }
 // Prefer data\loot\<map>.json (own editable loot+floor) when present; falls back to layers.txt. Defined after JSON parser (part_rest).
 static void ApplyOwnLoot(MapDef& m);
+static void ApplyLootEdits(MapDef& m); static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst); static int LootEditSelfTest(const std::wstring& out); static int LootE2E(const std::wstring& bus, const std::wstring& role);
 static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
 static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
@@ -163,23 +165,6 @@ static void LoadFloors(MapDef& m, const std::wstring& md) {
     if (m.ptsY) for (auto& p : m.pts) p.fl = FloorAt(m, p.x, p.y, p.z);
     std::wstring names; for (auto& d : m.floors) { std::wstring lv; for (int z : d.levels) lv += L" " + std::to_wstring(z); names += L" " + d.id + L" (z" + lv + L")"; }
     Log(L"map %ls: %d floor overlay(s):%ls%ls", m.key.c_str(), (int)m.floors.size(), names.c_str(), m.ptsY ? L"" : L" (loot points without height)"); }
-// Item prices are not shipped any more (no clear licence for them). Older map packs still carry them in the info cards, so they are removed whenever a card is read:
-// "Flea avg 24h: ..." lines go, "Possible items (flea avg 24h):" becomes "Possible items:", and "Name: 12,345 RUB, 10 uses, ..." / "Name: n/a, ..." keeps only "Name: 10 uses, ...".
-static std::string StripPrices(const std::string& card) {
-    if (card.find("RUB") == std::string::npos && card.find("n/a") == std::string::npos && card.find("lea avg") == std::string::npos) return card;
-    std::string out; bool first = true;
-    for (size_t p = 0; p <= card.size();) {
-        size_t e = card.find('\n', p); if (e == std::string::npos) e = card.size();
-        std::string ln = card.substr(p, e - p); p = e + 1; bool drop = false;
-        if (ln.compare(0, 13, "Flea avg 24h:") == 0) drop = true;
-        else if (ln == "Possible items (flea avg 24h):") ln = "Possible items:";
-        else for (size_t c = ln.find(": "); c != std::string::npos; c = ln.find(": ", c + 1)) {
-            size_t q = c + 2, r = q; while (r < ln.size() && (isdigit((unsigned char)ln[r]) || ln[r] == ',' || ln[r] == '.')) r++;
-            if (r > q && ln.compare(r, 4, " RUB") == 0) r += 4; else if (ln.compare(q, 3, "n/a") == 0) r = q + 3; else continue;
-            if (r == ln.size()) ln = ln.substr(0, c); else if (ln.compare(r, 2, ", ") == 0) ln = ln.substr(0, c) + ": " + ln.substr(r + 2); else continue;
-            break; }
-        if (!drop) { if (!first) out += '\n'; out += ln; first = false; } }
-    return out; }
 static void LoadMaps() {
     std::wstring md = g_dir + L"\\maps"; std::vector<std::wstring> keys;   // every maps\<key>.ini is a map
     { WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((md + L"\\*.ini").c_str(), &fd);
@@ -212,7 +197,7 @@ static void LoadMaps() {
                     if (li < 0) continue; std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
                     std::string card; size_t tab = t.find('\t'); if (tab != std::string::npos) { card = t.substr(tab + 1); t = t.substr(0, tab); while (!t.empty() && t.back() == ' ') t.pop_back(); }
                     for (size_t q = 0; (q = card.find("\\n", q)) != std::string::npos;) card.replace(q, 2, "\n");
-                    m.pts.push_back({li, x, z, y, Utf8(t), Utf8(StripPrices(card))});
+                    m.pts.push_back({li, x, z, y, Utf8(t), Utf8(card)});
                 } }
         }
         if (ReadAll(md + L"\\" + k + L".poi.txt", s)) {
@@ -231,6 +216,7 @@ static void LoadMaps() {
         for (int z = 4; z <= 8; z++) if (z > m.zoom && DirExists(md + L"\\tiles\\" + k + L"\\" + std::to_wstring(z))) m.tileLevels.push_back(z);
         LoadFloors(m, md);
         ApplyOwnLoot(m);
+        ApplyLootEdits(m);
         ApplyOwnPoi(m);
         ApplyOwnNotes(m);
         AssignDoorFloors(m);

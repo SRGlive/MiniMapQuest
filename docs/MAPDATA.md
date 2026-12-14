@@ -1,8 +1,8 @@
 # Map data
 
 The map art and map data are **not** part of this repository and **not** inside the signed `MiniMapQuest.exe`. They are free community data
-from the [tarkov.dev](https://tarkov.dev) project (licences in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md); the map art is CC BY-NC-SA 4.0, so
-**personal, non-commercial use only**). Mini Map Quest therefore fetches them separately, with your consent.
+from the [tarkov.dev](https://tarkov.dev) project (licences in [THIRD_PARTY_NOTICES.md](../THIRD_PARTY_NOTICES.md); the map art of ten maps is CC BY-NC-SA 4.0, so
+**personal, non-commercial use only**; some parts have no known licence, see MAPDATA_LICENSE.txt in the pack). Mini Map Quest therefore fetches them separately, with your consent.
 
 ## Automatic (default)
 On the first run MMQ shows a dark window with three choices: **Download**, **Load from file...** (a MiniMapQuest-mapdata.zip somebody shared with you, see below) and Close. Download then:
@@ -23,7 +23,7 @@ Run `MiniMapQuest.exe --download-data` to repeat it later (for a newer pack). Us
 - **Tray menu > "Export map data to zip...":** writes your installed stock maps (`maps\`, with the licence text) as a MiniMapQuest-mapdata.zip you can hand to a friend. Settings, pins, tracks, logs, your own loot/poi/notes, team data and quest progress are never included
   (quest lists are left out of an export because they hold your progress; the receiver can use Update quests).
 - Command line: `MiniMapQuest.exe --import-mapdata <zip>` (MMQ must not be running), `--export-mapdata <zip>`, `--mapdata-selftest <folder>`.
-- The map art is CC BY-NC-SA 4.0: share it only under those terms (attribution, non-commercial, share-alike).
+- The map art of ten maps and the loot/spawn data are CC BY-NC-SA 4.0: share them only under those terms (attribution, non-commercial, share-alike). The Lab and The Labyrinth art and the quest lists have no known licence. Keep MAPDATA_LICENSE.txt in any zip you share.
 
 ### Zip checks (before anything is unpacked)
 Only `maps/`, `data/quests/<file>.json` and `MAPDATA_LICENSE.txt`; only `.ini .txt .json .jpg .png`; no absolute paths, `..`, backslashes, drive letters or duplicate names; no encryption or zip64; at most 60000 files and 4 GB unpacked;
@@ -47,3 +47,6 @@ MAPDATA_LICENSE.txt                                                           (a
 `python tools/build_datapack.py <staged-folder> <out-dir>` checks a staged folder (only allowed file types, provenance headers, forbidden strings), writes
 `MiniMapQuest-mapdata.zip`, its `.sha256` and the licence file. Upload both files to the GitHub release tagged `mapdata` of the data-only repository SRGlive/MiniMapQuest-mapdata (the code repository stays separate).
 Note: the scripts that *derive* the pack from the tarkov.dev dumps are not in this repository yet (open item; see docs/RELEASING.md).
+
+## Where the loot spots come from
+Checked 2026-12-14 against the tarkov.dev data dump the pack was built from (json.tarkov.dev, fetched 2026-10-03): every shipped loot spot (all 12 maps) is at exactly the position of a tarkov.dev loot container (container categories) or loose-loot spawn (Valuable, Loose Loot, Key spawn categories). tarkov.dev builds its loose-loot spawns from Single Player Tarkov (SPT) server data (CC BY-NC-SA 4.0); container positions come from tarkov.dev's own map data. No loot data comes from any map website other than tarkov.dev. Per-item lists and spawn chances are not shipped.

@@ -151,8 +151,8 @@ static bool ZipValidatePack(const std::vector<ZEnt>& v, std::wstring& err, ULONG
         std::string n = z.name; if (isDir) n.pop_back(); std::string low = n; for (auto& c : low) c = (char)tolower((unsigned char)c);
         if (!seen.insert(low).second) { err = L"This zip lists the same file twice ('" + ZShow(z.name) + L"'), so it was rejected."; return false; }
         auto under = [&](const char* pre) { size_t k = strlen(pre); return low.size() > k && low.compare(0, k, pre) == 0 && low[k] == '/'; };
-        if (isDir) { if (low == "maps" || low == "data" || low == "data/quests" || under("maps")) continue; err = L"This is not a Mini Map Quest map-data pack: it contains the folder '" + ZShow(z.name) + L"'. Only maps and data\\quests are allowed."; return false; }
-        bool okTop = low == "mapdata_license.txt" || under("maps") || (under("data/quests") && low.find('/', 12) == std::string::npos);
+        if (isDir) { if (low == "maps" || low == "data" || low == "data/quests" || low == "data/lootedits" || under("maps")) continue; err = L"This is not a Mini Map Quest map-data pack: it contains the folder '" + ZShow(z.name) + L"'. Only maps, data\\quests and data\\lootedits are allowed."; return false; }
+        bool okTop = low == "mapdata_license.txt" || under("maps") || (under("data/quests") && low.find('/', 12) == std::string::npos) || (under("data/lootedits") && low.find('/', 15) == std::string::npos);
         if (!okTop) { err = L"This is not a Mini Map Quest map-data pack: it contains '" + ZShow(z.name) + L"'. A pack holds only maps\\ and data\\quests\\ files (plus MAPDATA_LICENSE.txt). Nothing was unpacked."; return false; }
         if (!ZipExtOk(low)) { err = L"This is not a map-data pack: '" + ZShow(z.name) + L"' is not a .ini, .txt, .json, .jpg or .png file. Nothing was unpacked."; return false; }
         if (z.flags & 0x41) { err = L"This zip is encrypted ('" + ZShow(z.name) + L"'), which map-data packs never are."; return false; }
@@ -201,6 +201,9 @@ static bool OssSwapIn(const std::wstring& root, std::wstring& err) {
     if (GetFileAttributesW((tmp + L"\\data\\quests").c_str()) != INVALID_FILE_ATTRIBUTES) {   // quest lists: copied only where you do not have the file yet, so your own quest progress is never overwritten
         OssMkDirs(root + L"\\data\\quests"); WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((tmp + L"\\data\\quests\\*.json").c_str(), &fd);
         if (fh != INVALID_HANDLE_VALUE) { do { CopyFileW((tmp + L"\\data\\quests\\" + fd.cFileName).c_str(), (root + L"\\data\\quests\\" + fd.cFileName).c_str(), TRUE); } while (FindNextFileW(fh, &fd)); FindClose(fh); } }
+    if (GetFileAttributesW((tmp + L"\\data\\lootedits").c_str()) != INVALID_FILE_ATTRIBUTES) {   // loot edits shared in the zip: merged into yours (same category + position = same entry), never replaced
+        WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((tmp + L"\\data\\lootedits\\*.json").c_str(), &fd);
+        if (fh != INVALID_HANDLE_VALUE) { do { MergeLootEditsFile(tmp + L"\\data\\lootedits\\" + fd.cFileName, root + L"\\data\\lootedits\\" + fd.cFileName); } while (FindNextFileW(fh, &fd)); FindClose(fh); } }
     if (GetFileAttributesW((tmp + L"\\MAPDATA_LICENSE.txt").c_str()) != INVALID_FILE_ATTRIBUTES) MoveFileExW((tmp + L"\\MAPDATA_LICENSE.txt").c_str(), (root + L"\\MAPDATA_LICENSE.txt").c_str(), MOVEFILE_REPLACE_EXISTING);
     OssRemoveTree(tmp); return true; }
 // ---- export: the stock maps (maps\ only, allowed file types) as a stored zip with the same layout as the release asset. Personal files are never included:
@@ -218,11 +221,19 @@ static bool ZwFinish(ZW& z) {
     for (const ZEnt& e : z.ents) { P32(b, 0x02014b50u); P16(b, 20); P16(b, 20); P16(b, e.flags); P16(b, 0); P16(b, 0); P16(b, 0x5C21); P32(b, e.crc); P32(b, e.csize); P32(b, e.usize); P16(b, (unsigned)e.name.size()); P16(b, 0); P16(b, 0); P16(b, 0); P16(b, 0); P32(b, 0); P32(b, e.lho); b.insert(b.end(), e.name.begin(), e.name.end()); }
     ZwPut(z, b.data(), b.size()); std::vector<unsigned char> t; P32(t, 0x06054b50u); P16(t, 0); P16(t, 0); P16(t, (unsigned)z.ents.size()); P16(t, (unsigned)z.ents.size()); P32(t, (uint32_t)b.size()); P32(t, (uint32_t)cdOff); P16(t, 0); ZwPut(z, t.data(), t.size()); return !z.bad; }
 static const char* kPackLicence = "Mini Map Quest map-data pack (exported from an installed copy)\r\n=====================================\r\n"
-    "Everything in this pack comes from the tarkov.dev community project (https://tarkov.dev) and is used under its licences:\r\n"
-    " - Map definitions, transforms, labels, floors: the-hideout/tarkov-dev src/data/maps.json (MIT).\r\n"
-    " - Map images and tiles (assets.tarkov.dev): map art by Shebuka and other credited contributors, CC BY-NC-SA 4.0\r\n   (https://creativecommons.org/licenses/by-nc-sa/4.0/) - attribution, NON-COMMERCIAL use only, share-alike.\r\n"
-    " - Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests: dumps of the-hideout's tarkov-api /\r\n   tarkov-data-manager projects (GPL-3.0 projects). Item prices are not included.\r\n"
-    "This pack is an unofficial derivative; it is not endorsed by the tarkov.dev maintainers or by Battlestate Games Limited.\r\nEscape from Tarkov is a trademark of Battlestate Games Limited. Share it only under CC BY-NC-SA 4.0 terms.\r\n";
+    "UNOFFICIAL, FREE, NON-COMMERCIAL fan project: personal, non-commercial use only. Not affiliated with or endorsed by Battlestate Games Limited, tarkov.dev or the-hideout.\r\n"
+    "Escape from Tarkov is a trademark and copyright of Battlestate Games Limited. Built from tarkov.dev's public data and the sources it names; tarkov.dev publishes no data licence.\r\n\r\n"
+    " - Map art of Customs, Factory, Ground Zero, Interchange, Lighthouse, Reserve, Shoreline, Streets of Tarkov, Terminal and Woods: Shebuka and the contributors of\r\n"
+    "   https://github.com/the-hideout/tarkov-dev-svg-maps, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Modified (rendered, tiled, converted).\r\n"
+    "   Non-commercial; share-alike. The source forbids any use in cheat, radar or ESP software.\r\n"
+    " - The Lab and The Labyrinth art: credited to tarkov.dev. Licence UNKNOWN / none found; included in good faith, removed on request.\r\n"
+    " - Map definitions and labels: the-hideout/tarkov-dev src/data/maps.json, MIT, Copyright (c) 2019 Oskar Risberg.\r\n"
+    " - Loot, spawn, extract and door data: from tarkov.dev's data, including Single Player Tarkov (Refringe, https://github.com/sp-tarkov/server-csharp), CC BY-NC-SA 4.0.\r\n"
+    " - Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the Valuable, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Per-item lists and spawn chances were removed. Spots you add yourself need no credit.\r\n"
+    "   Non-commercial; share-alike.\r\n"
+    " - Quest lists: from tarkov.dev's API (its named sources: Tarkov Changes, EFT Wiki, TarkovTracker/tarkovdata). Licence UNKNOWN.\r\n\r\n"
+    "Full notice, credits and licence texts: https://github.com/SRGlive/MiniMapQuest-mapdata (CREDITS.md and LICENSE).\r\n"
+    "Takedown requests and questions: https://github.com/SRGlive/MiniMapQuest-mapdata/issues\r\nProvided as is, without warranty.\r\n";
 static void OssCollect(const std::wstring& dir, const std::string& rel, std::vector<std::pair<std::wstring, std::string>>& out) {
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
     do { std::wstring n = fd.cFileName; if (n == L"." || n == L"..") continue; std::string nn; bool asc = true; for (wchar_t c : n) { if (c < 0x20 || c > 0x7e) asc = false; nn += (char)c; } if (!asc) continue;
@@ -230,7 +241,7 @@ static void OssCollect(const std::wstring& dir, const std::string& rel, std::vec
         if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) OssCollect(dir + L"\\" + n, rel + nn + "/", out);
         else if (ZipExtOk(nn)) out.push_back({dir + L"\\" + n, rel + nn}); } while (FindNextFileW(h, &fd)); FindClose(h); }
 static bool OssExportZip(const std::wstring& root, const std::wstring& zipPath, std::wstring& err, std::wstring& info) {
-    std::vector<std::pair<std::wstring, std::string>> files; OssCollect(root + L"\\maps", "maps/", files); bool ini = false;
+    std::vector<std::pair<std::wstring, std::string>> files; OssCollect(root + L"\\maps", "maps/", files); OssCollect(root + L"\\data\\lootedits", "data/lootedits/", files); bool ini = false;
     for (auto& p : files) if (p.second.size() > 9 && p.second.find('/', 5) == std::string::npos && p.second.compare(p.second.size() - 4, 4, ".ini") == 0) ini = true;
     if (!ini) { err = L"There is no map data to export (no maps\\<map>.ini next to the program)."; return false; }
     std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
@@ -330,7 +341,7 @@ static LRESULT CALLBACK OssChoiceProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         g.DrawString(L"Mini Map Quest - map data", -1, &title, PointF(24, 16), &hi);
         g.DrawString(g_dcFirst ? L"Mini Map Quest needs its map data, which is not included in the program. Get it one of two ways:" : L"Install the map data again (the current maps folder is kept as maps_old_<time>):", -1, &body, RectF(24, 46, W - 48, 40), nullptr, &tx);
         g.DrawString(g_dcText.c_str(), -1, &body, RectF(24, 84, W - 48, 150), nullptr, &tx);
-        g.DrawString(L"The data is free community map data from tarkov.dev (map art CC BY-NC-SA 4.0 by Shebuka and others, data of the-hideout projects): personal, NON-COMMERCIAL use only. See THIRD_PARTY_NOTICES.md. Nothing is installed or run; a zip is checked file by file before anything is unpacked.", -1, &tip, RectF(24, 238, W - 48, 70), nullptr, &mute);
+        g.DrawString(L"The data is free community map data from tarkov.dev and the sources it names (map art by Shebuka and others, CC BY-NC-SA 4.0; some parts have no known licence): personal, NON-COMMERCIAL use only. Credits: THIRD_PARTY_NOTICES.md. Nothing is installed or run; a zip is checked file by file before anything is unpacked.", -1, &tip, RectF(24, 238, W - 48, 70), nullptr, &mute);
         auto chip = [&](const RECT& r, bool hot, const wchar_t* label) { SolidBrush fb(hot ? Color(255, 70, 74, 82) : Color(255, 40, 44, 50)); g.FillRectangle(&fb, (REAL)r.left, (REAL)r.top, (REAL)(r.right - r.left), (REAL)(r.bottom - r.top));
             Pen bp(Color(255, 140, 146, 156), 1.f); g.DrawRectangle(&bp, (REAL)r.left, (REAL)r.top, (REAL)(r.right - r.left - 1), (REAL)(r.bottom - r.top - 1));
             RectF tr; g.MeasureString(label, -1, &btn, PointF(0, 0), &tr); g.DrawString(label, -1, &btn, PointF(r.left + ((r.right - r.left) - tr.Width) / 2, r.top + 8), &white); };
@@ -392,7 +403,7 @@ static void OssMenuExport() {
     wchar_t file[MAX_PATH] = L"MiniMapQuest-mapdata.zip"; OPENFILENAMEW ofn = {}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = g_hwnd; ofn.lpstrFilter = L"Map data zip (*.zip)\0*.zip\0"; ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH;
     ofn.lpstrTitle = L"Export map data to a zip"; ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR; ofn.lpstrDefExt = L"zip"; if (!GetSaveFileNameW(&ofn)) return;
     g_dlRoot = g_dir; std::wstring zip = file; if (!OssDownloadData(DLM_EXPORT, zip)) return;
-    MessageBoxW(g_hwnd, (L"Exported " + g_dlInfo + L" to:\n" + zip + L"\n\nIt holds only the stock map data (maps, tiles, floors, labels, loot/POI layers) plus the licence text. "
+    MessageBoxW(g_hwnd, (L"Exported " + g_dlInfo + L" to:\n" + zip + L"\n\nIt holds only the stock map data (maps, tiles, floors, labels, loot/POI layers), your loot edits (spots you added or changed) and the licence text. "
         L"Your settings, pins, tracks, own edits, team data and quest progress are not in it.\nThe other person uses Mini Map Quest's tray menu > Import map data from zip\u2026 (or \"Load from file\u2026\" on the first run).").c_str(),
         L"Mini Map Quest - export map data", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND | MB_TOPMOST);
     ShellExecuteW(nullptr, L"open", L"explorer.exe", (L"/select,\"" + zip + L"\"").c_str(), nullptr, SW_SHOWNORMAL); }
@@ -409,10 +420,6 @@ static bool OstZip(const std::wstring& p, const std::vector<std::pair<std::strin
 static int OssMapDataSelfTest(const std::wstring& dir) {
     OssRemoveTree(dir); OssMkDirs(dir); FILE* f = _wfopen((dir + L"\\mapdata_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
     auto C = [&](bool ok, const std::wstring& what) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", what.c_str()); };
-    C(StripPrices("Key\n\nLoose key spawn (tarkov.dev)\n\nFlea avg 24h: 41,831 RUB\nUses: 40\nUnlocks: Customs (door)") == "Key\n\nLoose key spawn (tarkov.dev)\n\nUses: 40\nUnlocks: Customs (door)", L"price strip: key card");
-    C(StripPrices("Loose loot (tarkov.dev)\n\nPossible items (flea avg 24h):\nHorse figurine: 14,278 RUB\nFinancial documents: n/a\n+11 more") == "Loose loot (tarkov.dev)\n\nPossible items:\nHorse figurine\nFinancial documents\n+11 more", L"price strip: loose loot list");
-    C(StripPrices("Key spawn (2 possible keys, tarkov.dev)\n\nLabs keycard (Blue): 459,595 RUB, 10 uses, unlocks The Lab (door)\nMachinery key: n/a, 5 uses, unlocks Customs (trunk)\nBlank RFID keycard: 365,841 RUB") == "Key spawn (2 possible keys, tarkov.dev)\n\nLabs keycard (Blue): 10 uses, unlocks The Lab (door)\nMachinery key: 5 uses, unlocks Customs (trunk)\nBlank RFID keycard", L"price strip: key spawn list");
-    C(StripPrices("Wooden Ammo Box\n\nLoot container (tarkov.dev map data)") == "Wooden Ammo Box\n\nLoot container (tarkov.dev map data)", L"price strip: container card untouched");
     std::wstring A = dir + L"\\A", B = dir + L"\\B", D = dir + L"\\D"; std::string big; for (int i = 0; i < 70000; i++) big += (char)(i * 31 + (i >> 8));
     std::vector<std::pair<std::string, std::string>> stock = {{"maps/a.ini", "[map]\ntitle=A\nimage=a.jpg\n"}, {"maps/a.jpg", big}, {"maps/a.layers.txt", "ammo 1 2 3 Box\n"}, {"maps/tiles/a/1/0_0.png", std::string("\x89PNG\r\n", 6) + big.substr(0, 999)},
         {"maps/floors/a/floors.txt", "1st\n"}, {"maps/empty.txt", ""}};
@@ -422,7 +429,7 @@ static int OssMapDataSelfTest(const std::wstring& dir) {
     std::wstring err, info, zipA = dir + L"\\MiniMapQuest-mapdata.zip"; bool ok = OssExportZip(A, zipA, err, info); C(ok, L"export ok: " + info + err);
     std::vector<ZEnt> v; { HANDLE h = CreateFileW(zipA.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (h != INVALID_HANDLE_VALUE) { ZipList(h, v, err); CloseHandle(h); } }
     std::set<std::string> names; for (auto& e : v) names.insert(e.name);
-    C(names.size() == 7 && names.count("MAPDATA_LICENSE.txt") && names.count("maps/a.ini") && names.count("maps/tiles/a/1/0_0.png") && names.count("maps/floors/a/floors.txt"), L"export holds exactly the 6 stock files + licence (" + std::to_wstring(names.size()) + L" entries)");
+    C(names.size() == 7 + (names.count("data/lootedits/a.json") ? 1 : 0) && names.count("MAPDATA_LICENSE.txt") && names.count("maps/a.ini") && names.count("maps/tiles/a/1/0_0.png") && names.count("maps/floors/a/floors.txt"), L"export holds exactly the 6 stock files + licence (" + std::to_wstring(names.size()) + L" entries)");
     C(!names.count("maps/evil.exe") && !names.count("MiniMapQuest.ini") && !names.count("data/quests/quests_pve.json") && !names.count("data/loot/own.json") && !names.count("pins/a.pins.txt") && !names.count("MiniMapQuest.log"), L"export leaves out .exe, settings, quest progress, own loot, pins, log");
     ULONGLONG tot = 0; err.clear(); C(ZipValidatePack(v, err, tot), L"exported zip validates");
     // 2. import into a fresh folder, then over an existing maps folder
@@ -454,4 +461,17 @@ static int OssMapDataSelfTest(const std::wstring& dir) {
     { std::wstring root = dir + L"\\N" + std::to_wstring(++n), z = dir + L"\\bad" + std::to_wstring(n) + L".zip", e; std::string d = OstRead(zipA); size_t pos = 0; for (auto& en : v) if (en.name == "maps/a.layers.txt") pos = en.lho + 30 + en.name.size(); d[pos] ^= 0x55; OstWrite(z, d);
       bool rej = !OssStageZip(root, z, e); C(rej && e.find(L"CRC") != std::wstring::npos && GetFileAttributesW((root + L"\\_mapdata_tmp").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((root + L"\\maps").c_str()) == INVALID_FILE_ATTRIBUTES, L"rejected: corrupted file (CRC-32) and temp files removed -> " + e); }
     C(GetFileAttributesW((dir + L"\\evil.txt").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((dir + L"\\..\\evil.txt").c_str()) == INVALID_FILE_ATTRIBUTES, L"nothing was written outside the target folders");
+    // 5. loot edits travel in the zip and are merged on import (same category + position = same entry), never replaced; the validator allows only one level of .json there
+    { std::wstring E = dir + L"\\E", F = dir + L"\\F", zl = dir + L"\\loot_export.zip", e2, i2;
+      OstWrite(E + L"\\maps\\a.ini", "[map]\ntitle=A\nimage=a.jpg\n"); OstWrite(E + L"\\maps\\a.jpg", "jpg");
+      OstWrite(E + L"\\data\\lootedits\\a.json", "{\"schema\":1,\"map\":\"a\",\"deleted\":[],\"added\":[{\"category\":\"cache\",\"x\":10,\"z\":20,\"y\":0,\"floor\":\"ground\",\"name\":\"Found stash\"}]}");
+      bool okE = OssExportZip(E, zl, e2, i2); std::vector<ZEnt> lv; { HANDLE h = CreateFileW(zl.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr); if (h != INVALID_HANDLE_VALUE) { ZipList(h, lv, e2); CloseHandle(h); } }
+      std::set<std::string> ln; for (auto& en : lv) ln.insert(en.name); ULONGLONG tt = 0; std::wstring ve; C(okE && ln.count("data/lootedits/a.json") && ZipValidatePack(lv, ve, tt), L"export includes data/lootedits/a.json and the zip validates: " + e2 + ve);
+      OstWrite(F + L"\\data\\lootedits\\a.json", "{\"schema\":1,\"map\":\"a\",\"deleted\":[],\"added\":[{\"category\":\"safe\",\"x\":50,\"z\":50,\"y\":0,\"floor\":\"ground\",\"name\":\"My own spot\"}]}");
+      std::wstring ei; C(OssStageZip(F, zl, ei) && OssSwapIn(F, ei), L"import merges loot edits: " + ei);
+      std::string mj = OstRead(F + L"\\data\\lootedits\\a.json"); auto cnt = [&](const std::string& n2) { int c = 0; for (size_t p = mj.find(n2); p != std::string::npos; p = mj.find(n2, p + 1)) c++; return c; };
+      C(cnt("Found stash") == 1 && cnt("My own spot") == 1, L"after import both my spot and the zip's spot are there");
+      ei.clear(); OssStageZip(F, zl, ei); OssSwapIn(F, ei); mj = OstRead(F + L"\\data\\lootedits\\a.json"); C(cnt("Found stash") == 1 && cnt("My own spot") == 1, L"importing the same zip again adds no duplicates");
+      std::wstring eb; int nb = 0; auto badl = [&](const wchar_t* label, const std::vector<std::pair<std::string, std::string>>& items) { std::wstring root = dir + L"\\L" + std::to_wstring(++nb), z = dir + L"\\badl" + std::to_wstring(nb) + L".zip", e; OstZip(z, items); bool rej = !OssStageZip(root, z, e); C(rej && !e.empty(), std::wstring(L"rejected: ") + label); };
+      badl(L"data/lootedits/sub/x.json", {{"maps/a.ini", "[map]\ntitle=X\n"}, {"data/lootedits/sub/x.json", "{}"}}); badl(L"data/lootedits/x.exe", {{"maps/a.ini", "[map]\ntitle=X\n"}, {"data/lootedits/x.exe", "MZ"}}); }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }

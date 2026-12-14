@@ -34,6 +34,7 @@ objectives and notes stay on this PC and are not uploaded. tarkov.dev (and its h
 A failed refresh leaves the quest files as they were.
 
 ### 3. Multiplayer (only after you create or join a room)
+Loot spots you add or change are shared with the room (end-to-end encrypted like everything else in a room): live while you are both there, and as a one-time catch-up of your newer loot edits when two players connect. Nothing is kept on any server; the file-based Back up / Sync loot layer never touches the network.
 Nothing is sent until you join a room, and you can switch multiplayer off completely (first-run notice, or Multiplayer menu >
 *Allow multiplayer (uses the network)*; `[privacy] multiplayer=0` in the ini). While you are in a room MMQ connects over TLS to a free public MQTT broker -
 `broker.emqx.io` (EMQX) or `broker.hivemq.com` (HiveMQ), chosen by the first letter of the room code - with no username or password, and sends:

@@ -96,6 +96,80 @@ static bool SaveOwnLoot(const MapDef& m, std::wstring* err) {
     Log(L"own loot saved: %ls (%d points)", path.c_str(), (int)m.pts.size()); return true;
 }
 
+// ---------------------------------------------------------------- loot edits: data\lootedits\<map>.json
+// A small override merged over the shipped loot (maps\<map>.layers.txt), never a copy of it:
+//   { "schema":1, "map":"customs", "deleted":[{category,x,z,name}], "added":[{category,x,z,y,floor,name,note,method}] }
+// Changing a shipped spot (rename, category, floor, move) = its old entry in "deleted" + a new one in "added". The shipped files are never written.
+// Not used for a map that has a full own-loot file (data\loot\<map>.json), which replaces the shipped loot as before.
+static std::wstring LootEditsDir() { return g_dir + L"\\data\\lootedits"; }
+static std::wstring LootEditsFile(const std::wstring& key) { return LootEditsDir() + L"\\" + key + L".json"; }
+static bool g_lootAdd = false; static int g_lootMove = -1; static std::wstring g_lootMoveMap; static int g_lastAddLayer = L_OTHER;
+static void LootEditToggle(); static void LootEditReset(); static void LootEditShare(); static void LootBackup(); static void LootSync(); static bool LootAddClick(int x, int y);
+static double LeN(const JV& o, const char* k) { const JV* v = o.get(k); return v && v->t == JV::NUM ? v->n : 0; }
+static bool LootEditsRead(const std::wstring& path, JV& root) { std::string raw; JParser jp; return ReadAll(path, raw) && jp.parse(raw, root) && root.t == JV::OBJ; }
+static bool LootEditsWrite(const std::wstring& path, const JV& root, std::wstring* err) {
+    std::string out; JWrite(root, out, 0); out += '\n'; std::wstring tmp = path + L".tmp";
+    HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) { if (err) *err = L"could not write temp file"; return false; }
+    DWORD wr = 0; BOOL ok = WriteFile(h, out.data(), (DWORD)out.size(), &wr, nullptr); CloseHandle(h);
+    if (!ok || wr != out.size()) { DeleteFileW(tmp.c_str()); if (err) *err = L"write failed"; return false; }
+    if (!MoveFileExW(tmp.c_str(), path.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(tmp.c_str()); if (err) *err = L"replace failed"; return false; }
+    return true; }
+static bool SameLPoint(const LPoint& a, const LPoint& b) { return a.layer == b.layer && fabs(a.x - b.x) < 0.006 && fabs(a.z - b.z) < 0.006 && fabs(a.y - b.y) < 0.006 && a.text == b.text && a.card == b.card && a.fl == b.fl; }
+// added = indexes into m.pts that are not shipped; deleted = indexes into m.basePts that are gone or changed
+static void LootDiff(const MapDef& m, std::vector<int>& added, std::vector<int>& deleted) {
+    added.clear(); deleted.clear(); size_t n = m.pts.size(); std::vector<char> used(n, 0);
+    for (size_t b = 0; b < m.basePts.size(); b++) { bool hit = false;
+        for (size_t k = 0; k < n && !hit; k++) { size_t j = (b + k) % n; if (!used[j] && SameLPoint(m.basePts[b], m.pts[j])) { used[j] = 1; hit = true; } }
+        if (!hit) deleted.push_back((int)b); }
+    for (size_t j = 0; j < n; j++) if (!used[j]) added.push_back((int)j); }
+static int LootEditCount(const MapDef& m) { std::vector<int> a, d; LootDiff(m, a, d); return (int)(a.size() + d.size()); }
+static void ApplyLootEdits(MapDef& m) {
+    m.basePts.clear(); if (m.ownLoot) return;
+    m.basePts = m.pts; JV root; std::wstring path = LootEditsFile(m.key); std::string raw; if (!ReadAll(path, raw)) return;
+    JParser jp; if (!jp.parse(raw, root) || root.t != JV::OBJ) { Log(L"loot edits %ls: unreadable - ignored", path.c_str()); return; }
+    int del = 0, add = 0;
+    if (const JV* d = root.get("deleted")) if (d->t == JV::ARR) for (auto& o : d->a) { if (o.t != JV::OBJ) continue;
+        std::wstring cat = JS(o, "category"); int li = -1; for (int i = 0; i < L_COUNT; i++) if (cat == LNAME[i]) li = i; if (li < 0) continue;
+        double x = LeN(o, "x"), z = LeN(o, "z");
+        for (size_t i = 0; i < m.pts.size(); i++) if (m.pts[i].layer == li && fabs(m.pts[i].x - x) < 0.006 && fabs(m.pts[i].z - z) < 0.006) { m.pts.erase(m.pts.begin() + i); del++; break; } }
+    if (const JV* a = root.get("added")) if (a->t == JV::ARR) for (auto& o : a->a) { if (o.t != JV::OBJ) continue;
+        std::wstring cat = JS(o, "category"); int li = -1; for (int i = 0; i < L_COUNT; i++) if (cat == LNAME[i]) li = i; if (li < 0) continue;
+        LPoint p; p.layer = li; p.x = LeN(o, "x"); p.z = LeN(o, "z"); p.y = LeN(o, "y"); p.text = JS(o, "name"); p.card = JS(o, "note"); p.method = JS(o, "method"); p.author = JS(o, "author"); p.whenMs = (long long)LeN(o, "t");
+        if (const JV* nw = o.get("new")) p.fresh = nw->t == JV::BOOL && nw->b;
+        int fi = FloorIdToIndex(m, JS(o, "floor")); p.fl = fi < 0 ? -1 : fi; m.pts.push_back(p); add++; }
+    if (add) m.ptsY = true;
+    if (add || del) Log(L"loot edits %ls: %d added, %d removed/changed", path.c_str(), add, del); }
+static bool SaveLootEdits(MapDef& m, std::wstring* err) {
+    std::vector<int> add, del; LootDiff(m, add, del); std::wstring path = LootEditsFile(m.key);
+    if (add.empty() && del.empty()) { DeleteFileW(path.c_str()); return true; }
+    if (!QMkDirs(LootEditsDir())) { if (err) *err = L"could not create data\\lootedits"; return false; }
+    JV root = JV::Obj(); root.set("schema", JV::Num(1)); root.set("app", JV::Str("Mini Map Quest")); root.set("map", JV::Str(QU8(m.key))); root.set("updated", JV::Str(QU8(QNow())));
+    root.set("note", JV::Str("Your loot edits for this map: spots you added and shipped spots you removed or changed. The shipped maps files are not modified."));
+    JV da = JV::Arr(), aa = JV::Arr();
+    for (int i : del) { auto& p = m.basePts[i]; JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[p.layer]))); o.set("x", JV::Num(p.x)); o.set("z", JV::Num(p.z)); o.set("name", JV::Str(QU8(p.text))); da.a.push_back(o); }
+    for (int i : add) { auto& p = m.pts[i]; JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[p.layer]))); o.set("x", JV::Num(p.x)); o.set("z", JV::Num(p.z)); o.set("y", JV::Num(p.y));
+        o.set("floor", JV::Str(p.fl < 0 || p.fl >= (int)m.floors.size() ? "ground" : QU8(m.floors[p.fl].id))); o.set("name", JV::Str(QU8(p.text)));
+        if (!p.card.empty()) o.set("note", JV::Str(QU8(p.card))); if (!p.method.empty()) o.set("method", JV::Str(QU8(p.method)));
+        if (!p.author.empty()) o.set("author", JV::Str(QU8(p.author))); if (p.whenMs) o.set("t", JV::Num((double)p.whenMs)); if (p.fresh) o.set("new", JV::Bool(true)); aa.a.push_back(o); }
+    root.set("deleted", da); root.set("added", aa);
+    if (!LootEditsWrite(path, root, err)) return false;
+    Log(L"loot edits saved: %ls (%d added, %d removed/changed)", path.c_str(), (int)add.size(), (int)del.size()); return true; }
+static bool SaveLootAny(MapDef& m, std::wstring* err) { return m.ownLoot ? SaveOwnLoot(m, err) : SaveLootEdits(m, err); }
+static void LootEditsClear(MapDef& m) { DeleteFileW(LootEditsFile(m.key).c_str()); if (!m.ownLoot && !m.basePts.empty()) m.pts = m.basePts; }
+// Import: merge a loot-edits file from a shared zip into mine (union; same category + position = same entry).
+static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst) {
+    JV s; if (!LootEditsRead(src, s)) return false;
+    JV d; if (!LootEditsRead(dst, d)) { QMkDirs(dst.substr(0, dst.find_last_of(L'\\'))); return CopyFileW(src.c_str(), dst.c_str(), FALSE) != 0; }
+    auto merge = [&](const char* key, bool withName) {
+        const JV* sa = s.get(key); if (!sa || sa->t != JV::ARR) return; JV out = JV::Arr(); const JV* da = d.get(key); if (da && da->t == JV::ARR) out = *da;
+        for (auto& o : sa->a) { if (o.t != JV::OBJ) continue; bool dup = false;
+            for (auto& e : out.a) if (e.t == JV::OBJ && JS(e, "category") == JS(o, "category") && fabs(LeN(e, "x") - LeN(o, "x")) < 0.006 && fabs(LeN(e, "z") - LeN(o, "z")) < 0.006 && (!withName || JS(e, "name") == JS(o, "name"))) { dup = true; break; }
+            if (!dup) out.a.push_back(o); }
+        d.set(key, out); };
+    merge("deleted", false); merge("added", true); d.set("updated", JV::Str(QU8(QNow())));
+    std::wstring e; return LootEditsWrite(dst, d, &e); }
+
 static const wchar_t* POI_KIND_NAME[6] = {L"place", L"exit", L"transit", L"btr", L"spawn", L"door"};
 static int PoiKindFromName(const std::wstring& s) { for (int i = 0; i < 6; i++) if (s == POI_KIND_NAME[i]) return i; return -1; }
 static void ApplyOwnPoi(MapDef& m) {
@@ -444,7 +518,8 @@ static bool g_qlOn = false, g_qlRoute = true, g_qlActive = false;   // [mini] qu
 static int g_qlCat = 0, g_qlRank = 0, g_qlPt = -1;   // g_qlCat: loot layer, or -1 = Teammate
 static std::wstring g_qlMap, g_qlBuddy;
 static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
-enum { B_MP_CREATE = 1200, B_MP_JOIN, B_MP_LEAVE, B_MP_COPY, B_MP_ROUTES, B_MP_SENDPOS, B_MP_ALLOW, B_MP_TARGET, B_MP_HIST, B_MP_EXPORT, B_MP_EXPORTALL, B_MP_IMPORT, B_MP_CLEAR, B_MP_FRIEND0 = 1220 };   // multiplayer panel rows (tray command ids stay in part_net.cpp)
+enum { B_MP_CREATE = 1200, B_MP_JOIN, B_MP_LEAVE, B_MP_COPY, B_MP_ROUTES, B_MP_SENDPOS, B_MP_ALLOW, B_MP_TARGET, B_MP_HIST, B_MP_EXPORT, B_MP_EXPORTALL, B_MP_IMPORT, B_MP_CLEAR, B_MP_FRIEND0 = 1220 };
+enum { B_LEDIT = 1300, B_LRESET, B_LSHARE, B_LBACKUP, B_LSYNC };   // Loot menu: add loot found / reset loot edits / share my loot edits to the team   // multiplayer panel rows (tray command ids stay in part_net.cpp)
 static Color MpAccent() { return Color(255, 232, 64, 74); }   // red highlight for the Multiplayer button and its panel border
 static const int NHK = 13;
 static int g_scheme = 0;   // [controls] scheme: 0 numpad (default), 1 laptop arrow keys, 2 custom. Only the selected scheme is registered.
@@ -671,7 +746,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         for (auto& b : bs) if (b.id == B_MPLAY) anchor = b.r;
         MpFillMenu(v, panel, anchor.X, barTop, W); return v; }
     if (g_menu == 1) {
-        int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0; float cw = 200.f, pw = 2 * cw + 12, ph = 30 + (rows + 1 + flRow) * rh + 8;
+        int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0; float cw = 200.f, pw = 2 * cw + 12, ph = 30 + (rows + 4 + flRow) * rh + 8;
         float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_MHOVER, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Hover labels (name under the mouse)", L"", Color(255, 250, 245, 200), g_hoverOn, -5});
         if (flRow) v.push_back({B_LOOTBYFLOOR, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Loot by floor (only active floor)", L"When ON, only loot and locked doors on the selected floor are shown. When OFF, all are shown (off-floor loot faded).", Color(255, 150, 235, 170), g_lootByFloor, -5});
@@ -681,6 +756,12 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
                                            L_FILING, L_GRENADE, L_LOOSE, L_MEDS, L_MONEY, L_OTHER, L_PC, L_PROV, L_TOOLBOX, L_WEAPONBOX, L_WEAPONMODS};
         for (int k = 0; k < L_COUNT; k++) { int li = order[k]; float x = px + 6 + (k / rows) * cw, y = py + 30 + (1 + flRow) * rh + (k % rows) * rh;
             v.push_back({B_MLOOT0 + li, RectF(x, y, cw - 4, rh - 1), std::wstring(LTITLE[li]) + L"  " + std::to_wstring(CountLayer(m, li)), Clickable(li) ? L"click" : L"", LCOL[li], ((g_layers >> li) & 1) != 0, li}); }
+        { float ey = py + 30 + (1 + flRow + rows) * rh;
+          v.push_back({B_LEDIT, RectF(px + 6, ey, cw - 4, rh - 1), g_lootAdd ? L"Add loot found: ON" : L"Add loot found", L"Click a spot on the map, type what you found, pick a category. It is saved on the current floor. Right-click a spot to edit, move or delete it. Esc stops.", Color(255, 120, 230, 150), g_lootAdd, -5});
+          v.push_back({B_LRESET, RectF(px + 6 + cw, ey, cw - 4, rh - 1), L"Reset loot edits", L"Removes your added, moved, renamed and deleted loot spots on this map; the shipped loot comes back", Color(255, 255, 170, 120), false, -6});
+          v.push_back({B_LBACKUP, RectF(px + 6, ey + rh, cw - 4, rh - 1), L"Back up loot layer...", L"Saves your loot edits (and the team loot layer, when you are in a room) to one small .mmqloot file with author and times", Color(255, 150, 220, 255), false, -6});
+          v.push_back({B_LSYNC, RectF(px + 6 + cw, ey + rh, cw - 4, rh - 1), L"Sync with friend's loot...", L"Pick a friend's .mmqloot file and merge it into yours: same spots are matched, the newest edit wins, new spots are highlighted", Color(255, 150, 220, 255), false, -6});
+          v.push_back({B_LSHARE, RectF(px + 6, ey + 2 * rh, pw - 12, rh - 1), L"Share my loot edits to team", L"In a multiplayer room: sends the loot spots you added on your own to the shared team layer, with your name", Color(255, 120, 200, 255), false, -6}); }
     } else {
         static const int bits[6] = {0, 1, 2, 3, 4, 6};
         static const wchar_t* names[6] = {L"T1  major areas", L"T2  smaller spots", L"T3  minor callouts", L"Exits + transits", L"BTR stops", L"Locked doors"};
@@ -2321,6 +2402,11 @@ static void OnButton(int id) {
     if (id == B_EXTONLY) { ExtLoad(); g_extOnly = !g_extOnly; IniSet(L"extract", L"only_selected", g_extOnly ? L"1" : L"0"); Present(); if (g_mini) PresentMini(); return; }
     if (id >= B_EXT0 && id <= B_EXT0 + 64) { MapDef* em = FindMap(CurMap()); auto ex = ExtList(em); int k = id - B_EXT0 - 1; ExtSet(em, k >= 0 && k < (int)ex.size() ? ex[k]->text : std::wstring());
         Notice(k >= 0 && k < (int)ex.size() ? L"Extract: " + ex[k]->text : std::wstring(L"Extract: none")); g_menu = 0; WatchOutside(); Present(); if (g_mini) PresentMini(); return; }
+    if (id == B_LEDIT) { LootEditToggle(); return; }
+    if (id == B_LRESET) { LootEditReset(); return; }
+    if (id == B_LSHARE) { LootEditShare(); return; }
+    if (id == B_LBACKUP) { LootBackup(); return; }
+    if (id == B_LSYNC) { LootSync(); return; }
     if (id == B_MHOVER) { g_hoverOn = !g_hoverOn; g_tip.on = g_mTip.on = false; IniSet(L"layers", L"hover_labels", g_hoverOn ? L"1" : L"0"); Present(); return; }
     if (id == B_LOOTBYFLOOR) { g_lootByFloor = !g_lootByFloor; IniSet(L"floors", L"loot_by_floor", g_lootByFloor ? L"1" : L"0"); Notice(g_lootByFloor ? L"Loot by floor: ON (loot + locked doors on active floor)" : L"Loot by floor: OFF (all floors)"); Present(); if (g_mini) PresentMini(); return; }
     if (id == B_MCLRTRACK) { g_clearTrack = !g_clearTrack; IniSet(L"pins", L"clear_track", g_clearTrack ? L"1" : L"0"); Present(); return; }
@@ -2418,7 +2504,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (g_rsz) { g_rsz = 0; ReleaseCapture(); IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H));
             IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); Log(L"resized to %dx%d at %d,%d", g_W, g_H, g_X, g_Y); Present(); return 0; }
         if (!g_press) return 0; g_press = false; ReleaseCapture();
-        if (!g_panning) { int x = (short)LOWORD(l), y = (short)HIWORD(l); if (!HitMarker(x, y)) g_card.on = false; WatchOutside(); }
+        if (!g_panning) { int x = (short)LOWORD(l), y = (short)HIWORD(l); bool added = false; if (g_lootAdd) added = LootAddClick(x, y); if (!added) { if (!HitMarker(x, y)) g_card.on = false; WatchOutside(); } }
         g_panning = false; g_draftPan = false; g_draftMap = false; Present(); return 0; }
     case WM_APP + 1: if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU) TrayMenu(); else if (LOWORD(l) == WM_LBUTTONUP) ActivateMain(); return 0;
     case WM_COMMAND: { int id = LOWORD(w); if (MpTrayCmd(id)) return 0; if (RecapTrayCmd(id)) return 0;   // v0.6.1
@@ -2734,6 +2820,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--net-selftest") == 0) { int r = NetSelfTest(argv[2], argc >= 4 && wcscmp(argv[3], L"online") == 0); GdiplusShutdown(gtok); return r; }   // v0.6.1
     if (argc >= 3 && wcscmp(argv[1], L"--stub-selftest") == 0) { int r = StubSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.0
     if (argc >= 3 && wcscmp(argv[1], L"--track-selftest") == 0) { g_raid = L"selftest"; int r = TrackSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.5.9
+    if (argc >= 4 && wcscmp(argv[1], L"--loot-e2e") == 0) { g_noPinWrites = true; int r = LootE2E(argv[2], argv[3]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 3 && wcscmp(argv[1], L"--lootedit-selftest") == 0) { g_noPinWrites = true; int r = LootEditSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 3 && wcscmp(argv[1], L"--menu-selftest") == 0) { g_noPinWrites = true; int r = MenuSelfTest(argv[2], argc >= 4 ? argv[3] : L"streets-of-tarkov"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 6 && wcscmp(argv[1], L"--render-quest") == 0) { g_noPinWrites = true; int r = QuestRenderCli(argc, argv); GdiplusShutdown(gtok); return r; }   // --render-quest <pve|pvp|pvp_season> <taskId|name> <out.png> <width> [map=] [zoom=]
     if (argc >= 2 && wcscmp(argv[1], L"--quest-selftest") == 0) { g_noPinWrites = true; int r = QuestSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }

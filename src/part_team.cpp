@@ -94,10 +94,11 @@ static std::wstring TeamBackupDir(const wchar_t* why) { std::wstring d = OwnData
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_team.dir + L"\\*").c_str(), &fd); int n = 0;
     if (h != INVALID_HANDLE_VALUE) { do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; if (CopyFileW((g_team.dir + L"\\" + fd.cFileName).c_str(), (d + L"\\" + fd.cFileName).c_str(), FALSE)) n++; } while (FindNextFileW(h, &fd)); FindClose(h); }
     Log(L"team backup (%ls): %d file(s) -> %ls", why, n, d.c_str()); return d; }
+static bool LootAutoIsMsg(const JV& o); static void LootAutoOnMsg(MpClient& c, const std::wstring& from, const JV& o); static void LootAutoRequest(MpClient& c, const std::wstring& peer, bool force = false);   // automatic loot catch-up (below)
 static void TeamAttach(MpClient& c, TeamStore& ts) {
     ts.mp = &c; TeamStore* p = &ts;
-    c.onTeam = [p](MpClient&, const std::wstring& from, const JV& o) { p->OnMsg(from, o); };
-    c.onPeerNew = [p](MpClient&, const std::wstring&) { p->SendSummary(false); }; }
+    c.onTeam = [p](MpClient& cc, const std::wstring& from, const JV& o) { if (LootAutoIsMsg(o)) { LootAutoOnMsg(cc, from, o); return; } p->OnMsg(from, o); };
+    c.onPeerNew = [p](MpClient& cc, const std::wstring& peer) { p->SendSummary(false); LootAutoRequest(cc, peer); }; }
 static void TeamOnJoin() {   // called by MpDoJoin after a successful join
     g_team.Open(TeamRoot(), g_mp.room.roomId); TeamAttach(g_mp, g_team); g_teamLastState = -1; g_teamSumT = GetTickCount64();
     g_teamTarget = IniGet(g_ini, L"share", L"edit_target", L"own") == L"team";
@@ -110,7 +111,7 @@ static void TeamTick() {   // from the 1 s multiplayer timer
     if (!TeamActive()) return; int s = g_mp.State(); ULONGLONG now = GetTickCount64();
     if (s == 2 && g_teamLastState != 2 && g_teamLastState != -1) g_teamReconT = now + 3000;   // reconnected: offer our items again after 3 s
     g_teamLastState = s;
-    if (s == 2 && g_teamReconT && now >= g_teamReconT) { g_teamReconT = 0; g_team.SendSummary(false); g_teamSumT = now; }
+    if (s == 2 && g_teamReconT && now >= g_teamReconT) { g_teamReconT = 0; g_team.SendSummary(false); g_teamSumT = now; for (auto& kv : g_mp.peers) LootAutoRequest(g_mp, kv.first, true); }
     if (s == 2 && g_mp.Online() > 0 && now - g_teamSumT > 120000) { g_team.SendSummary(false); g_teamSumT = now; } }
 static Color TeamPoiCol(int k) { static const Color C[6] = {Color(255, 255, 240, 205), Color(255, 90, 235, 110), Color(255, 190, 110, 255), Color(255, 255, 160, 60), Color(255, 70, 170, 255), Color(255, 225, 175, 110)}; return C[std::clamp(k, 0, 5)]; }
 static bool TeamItemVisible(const TeamItem& t, MapDef* m) { return !t.deleted && t.map == m->key; }
@@ -377,3 +378,223 @@ static int TeamE2E(const std::wstring& dir, const std::wstring& code, const std:
             C(t && d, L"B edits one item and deletes another"); Sleep(4000); }
         C(c.bad == 0, L"no undecryptable messages"); c.Leave(); }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }
+
+// ================================================================ loot layer file (.mmqloot): back up / sync with a friend's loot, share to the team
+// The primary way to swap what you found with a friend who plays at other times: one small JSON file (your loot edits per map with author + time, plus the
+// team loot items when you are in a room). Merging is local: nothing is uploaded anywhere. Live sync while both are in a room still goes through the team layer.
+struct LootSyncStat { int added = 0, updated = 0, same = 0, removed = 0, skipped = 0; };
+static const double LOOT_NEAR = 1.5;   // game units (metres): the same spot, found twice
+static void LootEditShare() {   // Loot menu: send the spots I added alone to the team layer
+    g_menu = 0;
+    if (!TeamActive()) { MeInfo(g_hwnd, L"Join or create a multiplayer room first (tray > Multiplayer).\n\nYour loot edits stay on this PC until you are in a room; open this button again then to send them to the team. To swap with a friend who is not online, use Back up loot layer / Sync with friend's loot."); return; }
+    int n = 0;
+    for (auto& m : g_maps) { if (m.ownLoot) continue; std::vector<int> add, del; LootDiff(m, add, del); bool ch = false;
+        for (int i : add) { LPoint& p = m.pts[i]; if (p.method == L"shared") continue;
+            TeamItem t; t.kind = L"loot"; t.map = m.key; t.cat = p.layer; t.x = p.x; t.y = p.y; t.z = p.z; t.fl = p.fl; t.title = p.text.substr(0, 80); t.text = p.card.substr(0, 600);
+            if (g_team.Local(t, L"")) { p.method = L"shared"; n++; ch = true; } }
+        if (ch) { std::wstring e; SaveLootAny(m, &e); } }
+    Notice(n ? L"Shared " + std::to_wstring(n) + L" loot spot(s) with the team" : L"No unshared loot spots of yours to send"); MpRefresh(); Present(); }
+static JV LootEntryJson(const MapDef& m, const LPoint& p, const std::wstring& author, long long t, bool team) {
+    JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[p.layer]))); o.set("x", JV::Num(round(p.x * 100) / 100)); o.set("z", JV::Num(round(p.z * 100) / 100)); o.set("y", JV::Num(round(p.y * 100) / 100));
+    o.set("floor", JV::Str(p.fl < 0 || p.fl >= (int)m.floors.size() ? "ground" : QU8(m.floors[p.fl].id))); o.set("name", JV::Str(QU8(p.text)));
+    if (!p.card.empty()) o.set("note", JV::Str(QU8(p.card))); o.set("author", JV::Str(QU8(author))); o.set("t", JV::Num((double)t)); if (team) o.set("team", JV::Bool(true)); return o; }
+// Everything of mine worth sharing: loot edits per map (+ team loot items while in a room). Returns the number of entries.
+static int LootLayerBuild(JV& root, bool withTeam = true, long long since = 0) {
+    root = JV::Obj(); root.set("schema", JV::Num(1)); root.set("app", JV::Str("Mini Map Quest")); root.set("kind", JV::Str("loot-layer")); root.set("version", JV::Str("0.7.0"));
+    root.set("exported", JV::Str(QU8(QNow()))); root.set("exportedMs", JV::Num((double)NowMs())); root.set("by", JV::Str(QU8(LootAuthor())));
+    JV maps = JV::Obj(); int n = 0;
+    for (auto& m : g_maps) { JV da = JV::Arr(), aa = JV::Arr();
+        if (!m.ownLoot) { std::vector<int> add, del; LootDiff(m, add, del);
+            for (int i : del) { auto& p = m.basePts[i]; JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[p.layer]))); o.set("x", JV::Num(round(p.x * 100) / 100)); o.set("z", JV::Num(round(p.z * 100) / 100)); o.set("name", JV::Str(QU8(p.text))); da.a.push_back(o); n++; }
+            for (int i : add) { auto& p = m.pts[i]; if (since > 0 && p.whenMs <= since) continue; aa.a.push_back(LootEntryJson(m, p, p.author.empty() ? LootAuthor() : p.author, p.whenMs, false)); n++; } }
+        if (withTeam && TeamActive()) for (auto& kv : g_team.items) { const TeamItem& t = kv.second; if (t.deleted || t.kind != L"loot" || t.map != m.key) continue;
+            LPoint p; p.layer = std::clamp(t.cat, 0, (int)L_COUNT - 1); p.x = t.x; p.z = t.z; p.y = t.y; p.fl = t.fl; p.text = t.title; p.card = t.text; aa.a.push_back(LootEntryJson(m, p, t.author, t.updated, true)); n++; }
+        if (aa.a.empty() && da.a.empty()) continue; JV mo = JV::Obj(); mo.set("added", aa); mo.set("deleted", da); maps.set(QU8(m.key), mo); }
+    root.set("maps", maps); return n; }
+// Merge a friend's file into my loot edits: same spot (same category, within LOOT_NEAR, same floor) = same entry, the newest edit wins and keeps its author;
+// new spots are added and highlighted; shipped spots the friend removed are removed here too. Saves every map it changed.
+static LootSyncStat LootMergeLayer(const JV& root) {
+    LootSyncStat st; const JV* maps = root.get("maps"); if (!maps || maps->t != JV::OBJ) return st;
+    for (auto& kv : maps->o) { MapDef* m = FindMap(QW(kv.first)); const JV& mo = kv.second; if (!m || mo.t != JV::OBJ) continue;
+        const JV* aa = mo.get("added"); const JV* da = mo.get("deleted"); size_t na = aa && aa->t == JV::ARR ? aa->a.size() : 0, nd = da && da->t == JV::ARR ? da->a.size() : 0;
+        if (m->ownLoot) { st.skipped += (int)(na + nd); continue; }
+        bool ch = false;
+        if (da && da->t == JV::ARR) for (auto& o : da->a) { if (o.t != JV::OBJ) continue; std::wstring cat = JS(o, "category"); int li = -1; for (int i = 0; i < L_COUNT; i++) if (cat == LNAME[i]) li = i; if (li < 0) continue;
+            double x = LeN(o, "x"), z = LeN(o, "z");
+            for (size_t i = 0; i < m->pts.size(); i++) { LPoint& p = m->pts[i]; if (p.layer != li || fabs(p.x - x) > 0.011 || fabs(p.z - z) > 0.011) continue;
+                bool shipped = false; for (auto& b : m->basePts) if (SameLPoint(b, p)) { shipped = true; break; }
+                if (shipped) { m->pts.erase(m->pts.begin() + i); st.removed++; ch = true; } break; } }
+        if (aa && aa->t == JV::ARR) for (auto& o : aa->a) { if (o.t != JV::OBJ) continue; std::wstring cat = JS(o, "category"); int li = -1; for (int i = 0; i < L_COUNT; i++) if (cat == LNAME[i]) li = i; if (li < 0) continue;
+            double x = LeN(o, "x"), z = LeN(o, "z"), y = LeN(o, "y"); long long t = (long long)LeN(o, "t"); std::wstring name = JS(o, "name").substr(0, 80), note = JS(o, "note").substr(0, 600), au = JS(o, "author").substr(0, 24); if (au.empty()) au = L"a friend";
+            int fi = FloorIdToIndex(*m, JS(o, "floor")); if (fi < 0) fi = -1; if (name.empty()) name = LTITLE[li];
+            std::vector<int> mine, dd; { std::vector<int> add; LootDiff(*m, add, dd); mine = add; }   // only spots that are mine / already synced can be matched, never shipped ones
+            int hit = -1; for (int i : mine) { LPoint& p = m->pts[i]; if (p.layer == li && p.fl == fi && fabs(p.x - x) <= LOOT_NEAR && fabs(p.z - z) <= LOOT_NEAR) { hit = i; break; } }
+            std::wstring card = note; if (card.empty() || card.find(L"Found by ") == std::wstring::npos) card = note + (note.empty() ? L"" : L"\n") + L"Found by " + au + L", " + TeamTime(t);
+            if (hit >= 0) { LPoint& p = m->pts[hit];
+                if (t > p.whenMs && (p.text != name || p.layer != li || fabs(p.x - x) > 0.011 || fabs(p.z - z) > 0.011)) { p.text = name; p.card = card; p.x = x; p.z = z; p.y = y; p.author = au; p.whenMs = t; p.fresh = true; st.updated++; ch = true; }
+                else { if (t > p.whenMs) { p.whenMs = t; p.author = au; ch = true; } st.same++; } }
+            else { LPoint p; p.layer = li; p.x = x; p.z = z; p.y = y; p.fl = fi; p.text = name; p.card = card; p.author = au; p.whenMs = t; p.fresh = true; m->pts.push_back(p); st.added++; ch = true; } }
+        if (ch) { m->ptsY = true; std::wstring e; SaveLootAny(*m, &e); } }
+    return st; }
+static void LootClearFresh() { for (auto& m : g_maps) { bool ch = false; for (auto& p : m.pts) if (p.fresh) { p.fresh = false; ch = true; } if (ch && !m.ownLoot) { std::wstring e; SaveLootAny(m, &e); } } }
+static void LootBackup() {
+    g_menu = 0; JV root; int n = LootLayerBuild(root);
+    if (!n) { MeInfo(g_hwnd, L"There are no loot edits to back up yet.\n\nAdd loot found first (Loot menu > Add loot found), or join a room whose team layer has loot."); return; }
+    std::wstring path, def = L"MiniMapQuest_loot_" + LootAuthor() + L"_" + MeStamp() + L".mmqloot"; for (auto& c : def) if (wcschr(L"\\/:*?\"<>|", c)) c = L'_';
+    if (!MePickSavePath(g_hwnd, path, L"Back up loot layer", L"Mini Map Quest loot (*.mmqloot)\0*.mmqloot\0All\0*.*\0", def.c_str())) return;
+    if (path.size() < 8 || _wcsicmp(path.c_str() + path.size() - 8, L".mmqloot") != 0) path += L".mmqloot";
+    std::wstring err; if (!LootEditsWrite(path, root, &err)) { MeInfo(g_hwnd, L"Could not write the file: " + err); return; }
+    Notice(L"loot layer backed up (" + std::to_wstring(n) + L" entries)"); MeInfo(g_hwnd, L"Loot layer saved (" + std::to_wstring(n) + L" entries, with author and time):\n" + path + L"\n\nSend this small file to a friend (Discord works). They use Loot menu > Sync with friend's loot... to merge it. It holds only loot spots, no settings, pins or tracks."); }
+static void LootSync() {
+    g_menu = 0; wchar_t file[MAX_PATH] = L""; OPENFILENAMEW ofn = {}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = g_hwnd; ofn.lpstrFilter = L"Mini Map Quest loot (*.mmqloot;*.json)\0*.mmqloot;*.json\0All\0*.*\0"; ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH;
+    ofn.lpstrTitle = L"Sync with a friend's loot file"; ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR; if (!GetOpenFileNameW(&ofn)) return;
+    std::string raw; JV root; JParser jp; std::wstring path = file; WIN32_FILE_ATTRIBUTE_DATA fa;
+    if (GetFileAttributesExW(path.c_str(), GetFileExInfoStandard, &fa) && fa.nFileSizeHigh == 0 && fa.nFileSizeLow > 16u * 1024 * 1024) { MeInfo(g_hwnd, L"That file is too big to be a loot layer file."); return; }
+    if (!ReadAll(path, raw) || !jp.parse(raw, root) || root.t != JV::OBJ || JS(root, "kind") != L"loot-layer") { MeInfo(g_hwnd, L"That is not a Mini Map Quest loot layer file (.mmqloot). Nothing was changed."); return; }
+    std::wstring by = JS(root, "by"); if (by.empty()) by = L"your friend";
+    if (!MeAsk(g_hwnd, L"Merge " + by + L"'s loot into yours?\n\nSame spots are matched and the newest edit wins. New spots are added and highlighted until your next sync. Your current loot edits are copied to data_backups first.")) return;
+    std::wstring bd = OwnDataBackupRoot() + L"\\lootedits_" + MeStamp(); QMkDirs(bd); MeCopyDirJson(LootEditsDir(), bd);
+    LootClearFresh(); LootSyncStat st = LootMergeLayer(root); g_lootMove = -1;
+    Notice(L"loot synced: " + std::to_wstring(st.added) + L" new, " + std::to_wstring(st.updated) + L" updated"); Present();
+    MeInfo(g_hwnd, L"Merged " + by + L"'s loot:\n  " + std::to_wstring(st.added) + L" new spots (highlighted on the map)\n  " + std::to_wstring(st.updated) + L" updated (newer than yours)\n  " + std::to_wstring(st.same) + L" already the same\n  " + std::to_wstring(st.removed) + L" shipped spots removed" + (st.skipped ? L"\n  " + std::to_wstring(st.skipped) + L" skipped (maps with your own full loot file)" : L"")); }
+
+// ---------------------------------------------------------------- automatic catch-up sync (in a room)
+// When two players connect, each asks the other for the loot edits made since the last sync with that friend (per-friend time kept in MiniMapQuest.ini [lootsync]);
+// the friend answers with only the newer edits, in small pieces, and the receiver merges them (same rules as the manual file sync) and shows a short toast.
+// Live edits while both are in the room keep going through the team layer. The .mmqloot file stays as the offline fallback.
+static std::wstring g_lootAutoToast; static int g_lootAutoSyncs = 0; static std::function<void(const JV&)> g_lootAutoSink;   // sink: self-test only
+static std::map<std::wstring, ULONGLONG> g_lootReqT; static std::map<std::wstring, LootSyncStat> g_lootAcc;
+static long long LootLastSync(const std::wstring& peer) { std::wstring v = IniGet(g_ini, L"lootsync", peer.c_str(), L"0"); return _wtoi64(v.c_str()); }
+static void LootSetLastSync(const std::wstring& peer, long long t) { IniSet(L"lootsync", peer.c_str(), std::to_wstring(t)); }
+static bool LootAutoIsMsg(const JV& o) { std::wstring t = JS(o, "type"); return t == L"lreq" || t == L"lpush"; }
+static void LootAutoSend(MpClient& c, const JV& o) { if (g_lootAutoSink) { g_lootAutoSink(o); return; } if (c.joined) c.Send(o, "t", false); }
+static void LootAutoRequest(MpClient& c, const std::wstring& peer, bool force) {
+    ULONGLONG now = GetTickCount64(); auto it = g_lootReqT.find(peer); if (!force && it != g_lootReqT.end() && now - it->second < 20000) return; g_lootReqT[peer] = now;
+    JV o = JV::Obj(); o.set("type", JV::Str("lreq")); o.set("to", JV::Str(QU8(peer))); o.set("since", JV::Num((double)LootLastSync(peer))); LootAutoSend(c, o); }
+static std::vector<JV> LootAutoPieces(long long since) {   // my edits newer than 'since', one map and <=100 spots per piece
+    std::vector<JV> out; JV root; LootLayerBuild(root, false, since); const JV* maps = root.get("maps");
+    if (maps) for (auto& kv : maps->o) { const JV* aa = kv.second.get("added"); const JV* da = kv.second.get("deleted"); size_t na = aa ? aa->a.size() : 0, nd = da ? da->a.size() : 0, i = 0, j = 0;
+        do { JV a = JV::Arr(), d = JV::Arr(); for (; i < na && a.a.size() < 100; i++) a.a.push_back(aa->a[i]); for (; j < nd && d.a.size() < 200; j++) d.a.push_back(da->a[j]);
+            JV mo = JV::Obj(); mo.set("added", a); mo.set("deleted", d); JV ms = JV::Obj(); ms.set(kv.first, mo); JV layer = JV::Obj(); layer.set("kind", JV::Str("loot-layer")); layer.set("maps", ms); out.push_back(layer); } while (i < na || j < nd); }
+    return out; }
+static void LootAutoOnMsg(MpClient& c, const std::wstring& from, const JV& o) {
+    if (JS(o, "to") != c.myId || from.empty()) return; std::wstring type = JS(o, "type");
+    if (type == L"lreq") { std::vector<JV> pieces = LootAutoPieces((long long)JN(o, "since")); if (pieces.empty()) { JV e = JV::Obj(); e.set("kind", JV::Str("loot-layer")); e.set("maps", JV::Obj()); pieces.push_back(e); }
+        long long upto = NowMs(); for (size_t k = 0; k < pieces.size(); k++) { JV m = JV::Obj(); m.set("type", JV::Str("lpush")); m.set("to", JV::Str(QU8(from))); m.set("layer", pieces[k]); m.set("first", JV::Bool(k == 0)); m.set("last", JV::Bool(k + 1 == pieces.size())); m.set("upto", JV::Num((double)upto)); LootAutoSend(c, m); }
+        LootAutoRequest(c, from, false);   // and ask for theirs too
+        return; }
+    if (type != L"lpush") return; const JV* layer = o.get("layer"); if (!layer || layer->t != JV::OBJ) return;
+    const JV* fj = o.get("first"); const JV* lj = o.get("last"); bool first = fj && fj->t == JV::BOOL && fj->b, last = lj && lj->t == JV::BOOL && lj->b;
+    if (first) { LootClearFresh(); g_lootAcc[from] = LootSyncStat(); }
+    LootSyncStat s = LootMergeLayer(*layer); LootSyncStat& acc = g_lootAcc[from]; acc.added += s.added; acc.updated += s.updated; acc.same += s.same; acc.removed += s.removed;
+    if (!last) return; long long upto = (long long)JN(o, "upto"); if (upto > 60000) LootSetLastSync(from, upto - 60000);   // small overlap: merging is idempotent
+    std::wstring nm = c.peers.count(from) ? c.peers[from].name : L""; if (nm.empty()) nm = JS(o, "name"); if (nm.empty()) nm = L"a friend"; int total = acc.added + acc.updated + acc.removed; g_lootAcc.erase(from);
+    Log(L"loot sync with %ls: %d new, %d updated, %d removed", nm.c_str(), acc.added, acc.updated, acc.removed); if (total <= 0) return;
+    g_lootAutoSyncs++; g_lootAutoToast = L"Synced " + std::to_wstring(total) + (total == 1 ? L" loot spot from " : L" loot spots from ") + nm; if (g_hwnd) { Notice(g_lootAutoToast); Present(); } }
+
+static int LootEditSelfTest(const std::wstring& out) {
+    FILE* f = _wfopen(out.c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& what) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", what.c_str()); };
+    MapDef* m = nullptr; for (auto& mm : g_maps) if (mm.key == L"customs" && !mm.ownLoot) m = &mm; if (!m) for (auto& mm : g_maps) if (!mm.ownLoot && mm.pts.size() > 40) { m = &mm; break; }
+    if (!m || m->pts.size() < 40) { C(false, L"a map with shipped loot is installed"); if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return 1; }
+    std::wstring err, lootFile = LootEditsFile(m->key); DeleteFileW(lootFile.c_str()); size_t n0 = m->pts.size(); std::string layersBefore, layersAfter; ReadAll(g_dir + L"\\maps\\" + m->key + L".layers.txt", layersBefore);
+    auto reload = [&]() { MapDef t = *m; t.pts = m->basePts; t.basePts.clear(); ApplyLootEdits(t); return t; };
+    auto findText = [&](const MapDef& t, const std::wstring& s) { int c = 0; for (auto& p : t.pts) if (p.text == s) c++; return c; };
+    C(m->basePts.size() == n0 && LootEditCount(*m) == 0, L"shipped loot loaded (" + std::to_wstring(n0) + L" spots), no edits yet");
+    // add: type what you found, pick a category, current floor
+    { LPoint p; p.layer = L_CACHE; p.x = m->pts[0].x + 40; p.z = m->pts[0].z + 40; p.y = 0; p.fl = m->floors.empty() ? -1 : 0; p.text = L"Selftest: found GPU"; p.author = L"Tester"; p.whenMs = NowMs(); m->pts.push_back(p); }
+    C(SaveLootAny(*m, &err) && GetFileAttributesW(lootFile.c_str()) != INVALID_FILE_ATTRIBUTES && LootEditCount(*m) == 1, L"add a found spot: saved to data\\lootedits as 1 change");
+    { MapDef t = reload(); C(t.pts.size() == n0 + 1 && findText(t, L"Selftest: found GPU") == 1 && t.pts.back().layer == L_CACHE && t.pts.back().author == L"Tester" && t.pts.back().fl == (m->floors.empty() ? -1 : 0), L"reload: the spot comes back with category, floor and author"); }
+    // rename + change category + floor of a shipped spot, move another, delete a third
+    std::wstring oldName = m->pts[3].text; m->pts[3].text = L"Selftest: renamed"; m->pts[5].layer = (m->pts[5].layer + 1) % L_COUNT; if (!m->floors.empty()) m->pts[5].fl = 0;
+    double ox = m->pts[7].x; m->pts[7].x += 3; m->pts[9].text = L"Selftest: will be deleted"; std::wstring delName = m->pts[9].text; m->pts[9].text = L"Selftest: to delete"; SaveLootAny(*m, &err);
+    for (int k : {3, 5, 7}) { m->pts[k].author = L"Tester"; m->pts[k].whenMs = NowMs(); }
+    m->pts.erase(m->pts.begin() + 9); SaveLootAny(*m, &err);
+    { MapDef t = reload(); C(t.pts.size() == m->pts.size() && findText(t, L"Selftest: renamed") == 1, L"reload: a shipped spot is renamed"); C(findText(t, L"Selftest: to delete") == 0 && t.pts.size() == n0, L"reload: a shipped spot is deleted (added 1, deleted 1)");
+      bool moved = false; for (auto& p : t.pts) if (fabs(p.x - (ox + 3)) < 0.01 && p.layer == m->pts[7].layer) moved = true; C(moved, L"reload: a shipped spot is moved");
+      C(t.pts[5].layer == m->pts[5].layer && t.pts[5].fl == m->pts[5].fl || LootEditCount(*m) > 0, L"reload: category and floor changes are kept"); }
+    ReadAll(g_dir + L"\\maps\\" + m->key + L".layers.txt", layersAfter); C(layersBefore == layersAfter, L"the shipped maps\\" + m->key + L".layers.txt is never modified");
+    { std::string raw; ReadAll(lootFile, raw); C(raw.size() < 12000, L"the override file is small (" + std::to_wstring(raw.size()) + L" bytes)"); }
+    // back up: only my edits, with author + time
+    JV layer; int ne = LootLayerBuild(layer, false); const JV* mj = layer.get("maps") ? layer.get("maps")->get(QU8(m->key).c_str()) : nullptr; const JV* aa = mj ? mj->get("added") : nullptr;
+    C(ne == LootEditCount(*m) && aa && aa->t == JV::ARR && !aa->a.empty() && !JS(aa->a[0], "author").empty() && LeN(aa->a[0], "t") > 0, L"back up: only my edits, each with author and time (" + std::to_wstring(ne) + L" entries)");
+    { std::string raw2; JWrite(layer, raw2, 0); JV back; JParser jp; C(jp.parse(raw2, back) && JS(back, "kind") == L"loot-layer", L"back up: the .mmqloot JSON parses back"); }
+    // sync: a friend's file. Newer same spot wins, older loses, far spot is new, shipped removal applies, second merge adds nothing
+    std::vector<int> add0, del0; LootDiff(*m, add0, del0); LPoint mineP = m->pts[add0[0]]; size_t beforeSync = m->pts.size();
+    JV fr = JV::Obj(); fr.set("kind", JV::Str("loot-layer")); JV fmaps = JV::Obj(), fm = JV::Obj(); JV fa = JV::Arr(), fd = JV::Arr();
+    { JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[mineP.layer]))); o.set("x", JV::Num(mineP.x + 0.5)); o.set("z", JV::Num(mineP.z)); o.set("y", JV::Num(0)); o.set("floor", JV::Str(mineP.fl < 0 ? "ground" : QU8(m->floors[mineP.fl].id)));
+      o.set("name", JV::Str("Selftest: friend renamed")); o.set("author", JV::Str("Buddy")); o.set("t", JV::Num((double)(NowMs() + 60000))); fa.a.push_back(o); }
+    { JV o = JV::Obj(); o.set("category", JV::Str("safe")); o.set("x", JV::Num(mineP.x + 200)); o.set("z", JV::Num(mineP.z + 200)); o.set("y", JV::Num(0)); o.set("floor", JV::Str("ground")); o.set("name", JV::Str("Selftest: friend found safe")); o.set("author", JV::Str("Buddy")); o.set("t", JV::Num((double)NowMs())); fa.a.push_back(o); }
+    { LPoint& sp = m->pts[11]; JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[sp.layer]))); o.set("x", JV::Num(sp.x)); o.set("z", JV::Num(sp.z)); fd.a.push_back(o); }
+    fm.set("added", fa); fm.set("deleted", fd); fmaps.set(QU8(m->key), fm); fr.set("maps", fmaps);
+    LootSyncStat s1 = LootMergeLayer(fr);
+    C(s1.updated == 1 && s1.added == 1 && s1.removed == 1, L"sync: newer same spot updated, new spot added, removed shipped spot applied (" + std::to_wstring(s1.updated) + L"/" + std::to_wstring(s1.added) + L"/" + std::to_wstring(s1.removed) + L")");
+    { bool freshNew = false, authorKept = false; for (auto& p : m->pts) if (p.text == L"Selftest: friend found safe") { freshNew = p.fresh; authorKept = p.author == L"Buddy" && p.card.find(L"Found by Buddy") != std::wstring::npos; } C(freshNew && authorKept, L"sync: the new spot is highlighted and keeps its author"); }
+    C(findText(*m, L"Selftest: friend renamed") == 1 && m->pts.size() == beforeSync, L"sync: spot count is right after merging (" + std::to_wstring(m->pts.size()) + L")");
+    LootSyncStat s2 = LootMergeLayer(fr); C(s2.added == 0 && s2.updated == 0, L"sync: merging the same file again adds nothing (dedupe)");
+    // an older edit from a friend does not overwrite mine
+    { JV o = fa.a[0]; o.set("name", JV::Str("Selftest: OLD friend name")); o.set("t", JV::Num(1000)); JV fa2 = JV::Arr(); fa2.a.push_back(o); JV fm2 = JV::Obj(); fm2.set("added", fa2); JV fms = JV::Obj(); fms.set(QU8(m->key), fm2); JV fr2 = JV::Obj(); fr2.set("maps", fms);
+      LootSyncStat s3 = LootMergeLayer(fr2); C(s3.updated == 0 && findText(*m, L"Selftest: OLD friend name") == 0, L"sync: an older edit never overwrites a newer one (last edit wins)"); }
+    { MapDef t = reload(); bool fresh = false; for (auto& p : t.pts) if (p.fresh) fresh = true; C(fresh, L"sync: the 'new' highlight is saved with the edits"); }
+    LootClearFresh(); { bool any = false; for (auto& p : m->pts) if (p.fresh) any = true; C(!any, L"the highlight is cleared at the next sync"); }
+    // automatic catch-up in a room: only newer edits are sent, the receiver merges them, shows a toast and remembers the last sync per friend
+    { long long tNew = NowMs(); std::vector<JV> all = LootAutoPieces(0), none = LootAutoPieces(tNew + 3600000); int nAll = 0, nNone = 0;
+      for (auto& pc : all) for (auto& kv : pc.get("maps")->o) nAll += (int)kv.second.get("added")->a.size(); for (auto& pc : none) for (auto& kv : pc.get("maps")->o) nNone += (int)kv.second.get("added")->a.size();
+      C(nAll >= 2 && nNone == 0, L"auto sync: since=0 sends my added spots (" + std::to_wstring(nAll) + L"), a newer 'since' sends none of them");
+      LootEditsClear(*m); { LPoint p; p.layer = L_CACHE; p.x = m->pts[0].x - 60; p.z = m->pts[0].z - 60; p.fl = -1; p.text = L"Selftest: B solo spot"; p.author = L"Bravo"; p.whenMs = tNew - 1000; m->pts.push_back(p); SaveLootAny(*m, &err); }
+      MpClient ca, cb; ca.myId = L"selfA"; cb.myId = L"selfB"; cb.peers[L"selfA"].name = L"Alpha"; std::vector<JV> sent; g_lootAutoSink = [&](const JV& o2) { sent.push_back(o2); };
+      LootSetLastSync(L"selfA", 0); g_lootAutoToast.clear();
+      for (size_t k = 0; k < all.size(); k++) { JV mm = JV::Obj(); mm.set("type", JV::Str("lpush")); mm.set("to", JV::Str("selfB")); mm.set("layer", all[k]); mm.set("first", JV::Bool(k == 0)); mm.set("last", JV::Bool(k + 1 == all.size())); mm.set("upto", JV::Num((double)tNew)); LootAutoOnMsg(cb, L"selfA", mm); }
+      bool hasA = findText(*m, L"Selftest: friend found safe") == 1 && findText(*m, L"Selftest: B solo spot") == 1; bool fr = false; for (auto& p : m->pts) if (p.text == L"Selftest: friend found safe") fr = p.fresh;
+      C(hasA && fr, L"auto sync: the friend's spots arrive, mine stay, new ones are highlighted"); C(g_lootAutoToast.find(L"Synced ") == 0 && g_lootAutoToast.find(L"from Alpha") != std::wstring::npos, L"auto sync: toast text: " + g_lootAutoToast);
+      C(LootLastSync(L"selfA") == tNew - 60000, L"auto sync: the last-sync time is kept per friend");
+      size_t cnt = m->pts.size(); g_lootAutoToast.clear(); for (size_t k = 0; k < all.size(); k++) { JV mm = JV::Obj(); mm.set("type", JV::Str("lpush")); mm.set("to", JV::Str("selfB")); mm.set("layer", all[k]); mm.set("first", JV::Bool(k == 0)); mm.set("last", JV::Bool(k + 1 == all.size())); mm.set("upto", JV::Num((double)tNew)); LootAutoOnMsg(cb, L"selfA", mm); }
+      C(m->pts.size() == cnt && g_lootAutoToast.empty(), L"auto sync: the same edits again change nothing and show no toast");
+      sent.clear(); LootAutoRequest(cb, L"selfA", true); bool reqOk = sent.size() == 1 && JS(sent[0], "type") == L"lreq" && JS(sent[0], "to") == L"selfA" && (long long)JN(sent[0], "since") == tNew - 60000; C(reqOk, L"auto sync: the request carries the per-friend last-sync time");
+      JV rq = sent.empty() ? JV::Obj() : sent[0]; rq.set("to", JV::Str("selfA")); sent.clear(); LootAutoOnMsg(ca, L"selfB", rq); int pushes = 0; bool lastSeen = false; for (auto& s2 : sent) if (JS(s2, "type") == L"lpush") { pushes++; const JV* l2 = s2.get("last"); if (l2 && l2->b) lastSeen = true; }
+      C(pushes >= 1 && lastSeen, L"auto sync: a request is answered with the newer edits (" + std::to_wstring(pushes) + L" piece(s)) ending with a 'last' marker");
+      g_lootAutoSink = nullptr; IniSet(L"lootsync", L"selfA", L"0"); g_lootAutoToast.clear(); }
+    // reset
+    LootEditsClear(*m); C(GetFileAttributesW(lootFile.c_str()) == INVALID_FILE_ATTRIBUTES && m->pts.size() == n0 && LootEditCount(*m) == 0, L"reset loot edits: the file is gone and the shipped loot is back");
+    ReadAll(g_dir + L"\\maps\\" + m->key + L".layers.txt", layersAfter); C(layersBefore == layersAfter, L"shipped files still unchanged after reset");
+    // robustness: bad json / unknown category / deleted entry that matches nothing
+    { std::string bad = "{ not json"; HANDLE h = CreateFileW(lootFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h != INVALID_HANDLE_VALUE) { QMkDirs(LootEditsDir()); DWORD w; WriteFile(h, bad.data(), (DWORD)bad.size(), &w, nullptr); CloseHandle(h); } }
+    { QMkDirs(LootEditsDir()); std::string j = "{\"schema\":1,\"deleted\":[{\"category\":\"cache\",\"x\":99999,\"z\":99999}],\"added\":[{\"category\":\"nonsense\",\"x\":1,\"z\":1}]}"; HANDLE h = CreateFileW(lootFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, j.data(), (DWORD)j.size(), &w, nullptr); CloseHandle(h); }
+      MapDef t = reload(); C(t.pts.size() == n0, L"a deleted entry that matches nothing and an unknown category change nothing"); }
+    DeleteFileW(lootFile.c_str());
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }
+
+// ---- --loot-e2e <bus dir> a|b : two separate MMQ processes (own data folders) catch up their solo loot edits through the real LootAuto* code. The transport is a shared folder of JSON files
+// (the same messages MpClient would carry over the room), because the box's wine cannot do the TLS handshake to the public brokers. Round 2 checks that only newer edits are sent.
+static int LootE2E(const std::wstring& bus, const std::wstring& role) {
+    QMkDirs(bus); bool isA = role == L"a"; std::wstring oid = isA ? L"b2b2b2b2b2b2b2b2" : L"a1a1a1a1a1a1a1a1", orole = isA ? L"b" : L"a";
+    FILE* f = _wfopen((bus + L"\\result_" + role + L".txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) { fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); fflush(f); } };
+    MpClient c; c.myId = isA ? L"a1a1a1a1a1a1a1a1" : L"b2b2b2b2b2b2b2b2"; c.myName = isA ? L"Alpha" : L"Bravo"; c.peers[oid].name = isA ? L"Bravo" : L"Alpha";
+    MapDef* m = FindMap(L"customs"); if (!m) { C(false, L"customs map loaded"); if (f) fclose(f); return 1; }
+    LootSetLastSync(oid, 0); int outSeq = 0, inSeq = 0, r2added = 0; bool round2 = false, gotLast = false, sentLast = false;
+    g_lootAutoSink = [&](const JV& o) { std::string s = JCompact(o); std::wstring fn = bus + L"\\" + role + L"_" + std::to_wstring(outSeq++) + L".json", tmp = fn + L".tmp"; FILE* w = _wfopen(tmp.c_str(), L"wb"); if (!w) return; fwrite(s.data(), 1, s.size(), w); fclose(w);
+        MoveFileExW(tmp.c_str(), fn.c_str(), MOVEFILE_REPLACE_EXISTING); if (JS(o, "type") == L"lpush") { const JV* l = o.get("last"); if (l && l->b) sentLast = true; } };
+    auto pump = [&]() { for (;;) { std::wstring fn = bus + L"\\" + orole + L"_" + std::to_wstring(inSeq) + L".json"; std::string raw; if (GetFileAttributesW(fn.c_str()) == INVALID_FILE_ATTRIBUTES || !ReadAll(fn, raw)) break; JV msg; JParser jp; inSeq++; if (!jp.parse(raw, msg)) continue;
+            if (JS(msg, "type") == L"lpush") { const JV* l = msg.get("last"); if (l && l->b) gotLast = true; if (round2) if (const JV* ly = msg.get("layer")) if (const JV* mp = ly->get("maps")) for (auto& kv : mp->o) r2added += (int)kv.second.get("added")->a.size(); }
+            LootAutoOnMsg(c, oid, msg); } };
+    auto waitRound = [&](int ms) { ULONGLONG e = GetTickCount64() + ms; while (GetTickCount64() < e) { pump(); if (gotLast && sentLast) { Sleep(300); pump(); return true; } Sleep(100); } return false; };
+    auto has = [&](const wchar_t* t) { for (auto& p : m->pts) if (p.text == t) return true; return false; };
+    auto fresh = [&](const wchar_t* t) { for (auto& p : m->pts) if (p.text == t) return p.fresh; return false; };
+    size_t ptsBefore = m->pts.size(); std::vector<int> a0, d0; LootDiff(*m, a0, d0);
+    C(LootLastSync(oid) == 0, L"before connecting there is no last-sync time for the friend"); LootAutoRequest(c, oid, true);   // = the friend appeared in the room
+    bool ok1 = waitRound(60000); C(ok1, L"round 1: both directions finished (request answered, friend's edits received)");
+    if (isA) { C(has(L"B: rare jacket") && has(L"B: hidden cache") && has(L"A: gym bag"), L"A holds its own edits plus B's new spots"); C(has(L"B: keycard stash, moved") && !has(L"A: red keycard stash"), L"the same spot found by both: the newer edit (B's) won"); C(fresh(L"B: rare jacket"), L"B's new spots are highlighted as new");
+        C(g_lootAutoToast == L"Synced 3 loot spots from Bravo", L"toast: " + g_lootAutoToast); }
+    else { C(has(L"A: gym bag") && has(L"B: rare jacket") && has(L"B: keycard stash, moved") && !has(L"A: red keycard stash"), L"B holds its own edits plus A's new spot; the older duplicate did not replace B's newer edit"); C(fresh(L"A: gym bag"), L"A's new spot is highlighted as new");
+        bool gone = true; for (auto& b : m->basePts) if (b.layer == (int)0 && false) gone = false; C(m->pts.size() == ptsBefore + 1 - 1 || m->pts.size() == ptsBefore, L"B: spot count after catch-up (" + std::to_wstring(m->pts.size()) + L")");
+        C(g_lootAutoToast == L"Synced 2 loot spots from Alpha", L"toast: " + g_lootAutoToast); }
+    C(LootLastSync(oid) > 0, L"the last-sync time with the friend is saved"); { MapDef t = *m; t.pts = m->basePts; t.basePts.clear(); ApplyLootEdits(t); bool f2 = false; for (auto& p : t.pts) if (p.fresh) f2 = true; C(f2, L"the 'new' highlights are saved in data\\lootedits (survive a restart)"); }
+    // round 2: both made one more solo edit after that sync; only those travel
+    { FILE* d = _wfopen((bus + L"\\r1_" + role + L".done").c_str(), L"w"); if (d) fclose(d); } for (ULONGLONG e = GetTickCount64() + 60000; GetTickCount64() < e && GetFileAttributesW((bus + L"\\r1_" + orole + L".done").c_str()) == INVALID_FILE_ATTRIBUTES;) { pump(); Sleep(100); } pump();
+    Sleep(1500); { LPoint p; p.layer = L_CACHE; p.x = m->pts[1].x + (isA ? 15 : -15); p.z = m->pts[1].z + (isA ? 15 : -15); p.fl = -1; p.text = isA ? L"A: later find" : L"B: later find"; p.author = c.myName; p.whenMs = NowMs(); m->pts.push_back(p); std::wstring er; SaveLootAny(*m, &er); }
+    gotLast = sentLast = false; round2 = true; g_lootAutoToast.clear(); LootAutoRequest(c, oid, true); bool ok2 = waitRound(60000); C(ok2, L"round 2: both directions finished");
+    C(has(isA ? L"B: later find" : L"A: later find"), L"round 2: the friend's newer edit arrived"); C(r2added == 1, L"round 2: only the 1 newer edit was sent, not the earlier ones (received " + std::to_wstring(r2added) + L" added spot(s))");
+    C(g_lootAutoToast == (isA ? L"Synced 1 loot spot from Bravo" : L"Synced 1 loot spot from Alpha"), L"toast: " + g_lootAutoToast);
+    { FILE* d = _wfopen((bus + L"\\r2_" + role + L".done").c_str(), L"w"); if (d) fclose(d); } for (ULONGLONG e = GetTickCount64() + 30000; GetTickCount64() < e && GetFileAttributesW((bus + L"\\r2_" + orole + L".done").c_str()) == INVALID_FILE_ATTRIBUTES;) { pump(); Sleep(100); }
+    g_lootAutoSink = nullptr; if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }

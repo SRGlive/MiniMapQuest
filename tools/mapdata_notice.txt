@@ -1,0 +1,138 @@
+MINI MAP QUEST MAP-DATA PACK - NOTICE AND CREDITS
+=================================================
+Pack date: {DATE}
+
+PLEASE READ FIRST
+- This pack is an UNOFFICIAL, FREE, NON-COMMERCIAL fan project. It is for PERSONAL, NON-COMMERCIAL use only.
+  Do not sell it, put it behind a paywall, or use it in a paid or monetised product.
+- It is NOT affiliated with, endorsed by or sponsored by Battlestate Games Limited (BSG) or by the tarkov.dev team or
+  the-hideout organisation.
+- "Escape from Tarkov", its names, maps and text are trademarks and copyrights of Battlestate Games Limited and its licensors.
+  All rights reserved. This pack contains no BSG logos, audio or 3D models.
+- The pack is built from tarkov.dev's public data and the sources it names. tarkov.dev publishes no data licence for its API
+  output, and we hold no written permission from it. Each part below says what we know about its terms; where a part is marked
+  UNKNOWN we do not claim any licence for it.
+- Takedown requests, corrections and questions: open an issue at https://github.com/SRGlive/MiniMapQuest-mapdata/issues
+  Anything you ask us to remove will be removed.
+- The pack is provided "as is", without warranties of any kind. It is a snapshot (dates in the file headers) and may be out
+  of date or wrong.
+- The Mini Map Quest program itself is a separate work and is not part of this pack.
+
+The pack is a collection of separate files. Each file keeps the terms of its own source, listed below. No part of this pack
+is licensed under the GPL: the GPL covers the-hideout's program code, which is not in this pack.
+
+
+PART 1 - MAP ART OF TEN MAPS: CC BY-NC-SA 4.0
+---------------------------------------------
+Files: maps/<map>.jpg, maps/tiles/<map>/..., maps/floors/<map>/... for these maps (folder/file names in brackets):
+  Customs (customs), Factory (factory), Ground Zero (ground-zero), Interchange (interchange), Lighthouse (lighthouse),
+  Reserve (reserve), Shoreline (shoreline), Streets of Tarkov (streets-of-tarkov), Terminal (terminal), Woods (woods).
+
+Creator: Shebuka, who is named as the author of these maps in tarkov.dev's maps.json. The art comes from the SVG maps project
+"Escape from Tarkov SVG Maps" of the-hideout:
+  https://github.com/the-hideout/tarkov-dev-svg-maps
+Other contributors of that project (GitHub contributor list): thaddeus, Razzmatazzz, Hanzik, TheGlu3guy, LuccaAnthoine.
+Full list: https://github.com/the-hideout/tarkov-dev-svg-maps/graphs/contributors
+Copyright: held by the creators named above. The source project publishes no separate copyright line beyond its licence
+statement.
+
+Licence: Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International (CC BY-NC-SA 4.0)
+  Licence summary: https://creativecommons.org/licenses/by-nc-sa/4.0/
+  Legal code:      https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode
+  (The full licence text is also in the LICENSE file of https://github.com/SRGlive/MiniMapQuest-mapdata)
+Source licence statement: "This work is licensed under a Creative Commons Attribution-NonCommercial-ShareAlike 4.0
+  International License." (README of the-hideout/tarkov-dev-svg-maps)
+
+Changes made: the SVG maps were rendered by tarkov.dev into map tiles (assets.tarkov.dev); for this pack the images, tiles and
+floor overlays were then downloaded, tiled and converted (JPG/PNG) and combined with Mini Map Quest definition files.
+The files are modified from the originals.
+
+NonCommercial: use these files for non-commercial purposes only (CC BY-NC-SA 4.0, section 1(k)).
+ShareAlike: our adapted files are licensed under CC BY-NC-SA 4.0. If you share them again, you must do so under the same
+licence (or a BY-NC-SA compatible licence), keep this credit, and add no further restrictions.
+Warranty: the material is offered as is, with the disclaimer of warranties of CC BY-NC-SA 4.0 (section 5) and no warranty from us.
+
+Restriction stated by the source project (quoted from its README, "Specific Use Prohibition & Revocation Clause"):
+  "Use of these assets in software designed to facilitate cheating or gaining an unfair advantage in the game Escape from
+  Tarkov is EXPLICITLY DISALLOWED. This includes, but is not limited to: In-game radars or ESP overlays. Modified maps
+  intended for use with cheat clients. Automation scripts or 'pixel-bots.' ... Any use of these assets in such software
+  constitutes an immediate and automatic revocation of the license granted herein."
+  You must not use these files in such software. Mini Map Quest is not such software: it shows a map and your position taken
+  from the screenshot file names and logs that Tarkov writes; it does not read or write the game's memory and does not send
+  input to the game.
+
+
+PART 2 - THE LAB AND THE LABYRINTH MAP ART: LICENCE UNKNOWN
+-----------------------------------------------------------
+Files: maps/the-lab.jpg, maps/tiles/the-lab/..., maps/floors/the-lab/..., and the same for the-labyrinth.
+Credit: "Tarkov.dev" (https://tarkov.dev), as listed in tarkov.dev's maps.json. These two maps are NOT part of the
+CC-licensed SVG maps project above, and the Part 1 credit to Shebuka and the CC BY-NC-SA terms do NOT apply to them.
+Licence: UNKNOWN / no licence found. Included in good faith. We make no claim to any rights in them and will remove them on
+request (see the takedown contact above).
+
+
+PART 3 - MAP DEFINITIONS, TRANSFORMS, LABELS: MIT
+-------------------------------------------------
+Files: maps/<map>.ini, maps/<map>.labels.txt (map names, transforms, floor and layer numbers, labels).
+Source: the-hideout/tarkov-dev, src/data/maps.json  https://github.com/the-hideout/tarkov-dev
+Licence: MIT. Full text of the licence and notice (https://github.com/the-hideout/tarkov-dev/blob/main/LICENSE):
+
+  MIT License
+
+  Copyright (c) 2019 Oskar Risberg
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.
+
+
+PART 4 - LOOT, SPAWN, EXTRACT, TRANSIT AND DOOR DATA: CC BY-NC-SA 4.0 (SPT)
+---------------------------------------------------------------------------
+Files: maps/<map>.layers.txt, maps/<map>.poi.txt (loot containers, loose-loot spawns, extracts, transits, spawns, locked
+doors, key spawns) for all twelve maps.
+Source: tarkov.dev's public data (json.tarkov.dev / api.tarkov.dev, produced by the-hideout's tarkov-data-manager,
+https://github.com/the-hideout/tarkov-data-manager). tarkov.dev publishes no data licence for this output. The data manager's
+GPL-3.0 licence covers its program code, not this data, and no GPL code is included here.
+Part of this data (the loose-loot spawn data in particular) is downloaded by tarkov.dev from Single Player Tarkov (SPT) server
+data, and tarkov.dev's site states "Additional data courtesy of SPT". SPT is licensed CC BY-NC-SA 4.0:
+  Single Player Tarkov (SPT), author: Refringe   https://github.com/sp-tarkov/server-csharp   (see its LICENSE file)
+  tarkov.dev's data manager reads the SP-Tushonka fork, which says it is based on SPT:  https://github.com/SP-Tushonka/server-csharp
+  Licence: CC BY-NC-SA 4.0   https://creativecommons.org/licenses/by-nc-sa/4.0/   (legal code: .../legalcode)
+We could not trace every field to a single upstream source, so we treat all of these layer and POI files as CC BY-NC-SA 4.0
+material: non-commercial use only, share-alike, credit SPT and tarkov.dev.
+Changes made: the data was converted from tarkov.dev's JSON output into Mini Map Quest's text formats (one line per point,
+with a short info card); points were grouped into Mini Map Quest layers.
+Credit line for the basic loot locations:
+  Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the Valuable, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/).
+  Per-item lists and spawn chances were removed. Spots you add yourself need no credit.
+
+
+PART 5 - QUEST LISTS: LICENCE UNKNOWN
+-------------------------------------
+Files: data/quests/quests_*.json, data/quests/quest_locations_*.json
+Source: tarkov.dev's public API (json.tarkov.dev / api.tarkov.dev). tarkov.dev says on https://tarkov.dev/api that its data
+comes from Tarkov Changes, the Escape from Tarkov Wiki, TarkovTracker/tarkovdata and its own network of scanners; we cannot tell
+which quest field comes from which source.
+Licence: UNKNOWN. No licence for the API output is published. Text taken from the Escape from Tarkov Wiki (hosted on Fandom) is
+generally CC BY-SA 3.0 unless noted; TarkovTracker/tarkovdata
+(https://github.com/TarkovTracker/tarkovdata) shows no licence file. Quest names and text are BSG content.
+Included in good faith, for non-commercial use; will be removed on request. Quest progress is not part of the pack.
+
+
+THANKS TO
+tarkov.dev and the-hideout (https://tarkov.dev, https://github.com/the-hideout), Shebuka and the map-art contributors,
+Single Player Tarkov (Refringe and contributors), the Escape from Tarkov Wiki, TarkovTracker and Tarkov Changes.

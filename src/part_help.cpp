@@ -33,6 +33,7 @@ static std::wstring HelpText() {
     L_(pub ? L"3. THE MAP WINDOW" : L"2. THE MAP WINDOW");
     L_(L"- Move it: drag the dark title strip at the top (it shows the version). Resize: drag an edge or corner. Lost or off-screen: tray icon > Reset window position.");
     L_(L"- Mouse wheel zooms; drag the map to pan; click a marker for its info card; right-click the map to add a note or spot.");
+    L_(L"- Loot menu > Add loot found: click the map, type what you found, pick a category (saved on the current floor). Right-click a spot to edit, move or delete it. Reset loot edits restores the shipped loot. In a multiplayer room your loot edits sync with friends (live, and an automatic catch-up when you connect). Back up loot layer / Sync with friend's loot swap a small .mmqloot file for friends who are never online together.");
     L_(L"- Bottom buttons (hover one for a tooltip): Loot, POI, Spawns, Lyr (layers on/off, size, colour), Multiplayer, Map Control (numpad / laptop / custom keys), Zoom, Map, Clear pins, Markers, Quests, Mini; at the right: full screen, ? (this guide, next to minimise), minimise, exit. Floor buttons appear on the right edge on maps with several floors.");
     L_(L"- Markers (default Tracks): take a screenshot in Tarkov with your screenshot key (this guide assumes Insert; check Settings > Control). MMQ reads the position from the file name. Tracks extends your route. Pins drops a pin. Off pauses capture. The same menu clears or saves the track.");
     L_(L"- MMQ does not press the screenshot key for you. Doing that from inside the app would send input into Tarkov, and MMQ never does that. Press the key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside MMQ.");
@@ -103,7 +104,7 @@ static std::wstring HelpText() {
     L_(L"- UNINSTALL: close MMQ (tray icon > Exit), then delete its folder. MMQ installs nothing, writes no registry keys, adds no startup entry, service or scheduled task. Your pins/notes live in that folder too (copy data\\ and pins\\ first if you want them).");
     L_(L"- More detail: docs\\GUIDE.md and press F1 in the map window.");
     L_(L"");
-    if (pub) { L_(L"Map data comes from the tarkov.dev community project (see THIRD_PARTY_NOTICES.md; non-commercial use). Escape from Tarkov is a trademark of Battlestate Games Limited; this tool is not affiliated with them."); L_(L""); }
+    if (pub) { L_(L"Map data comes from tarkov.dev and the sources it names (credits and licences: THIRD_PARTY_NOTICES.md and MAPDATA_LICENSE.txt; non-commercial use only). Escape from Tarkov is a trademark of Battlestate Games Limited; this tool is not affiliated with them."); L_(L""); }
     L_(L"This window opens every time Mini Map Quest starts. Tick \"Don't show this on startup\" to stop that. The ? button next to minimise, or tray icon > Getting started / Help, still opens it.");
     return t; }
 static void HelpLayout() {

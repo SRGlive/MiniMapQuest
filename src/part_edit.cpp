@@ -10,7 +10,7 @@ enum {
     ID_ME_EDIT = 400, ID_ME_DEL = 401, ID_ME_ADDNOTE = 402, ID_ME_ADDDOOR = 403,
     ID_ME_ADDLOOT0 = 410, // + L_COUNT-1
     ID_ME_ADDPOI0 = 450,  // place/exit/transit/btr/spawn/door (0..5)
-    ID_ME_DELPIN = 470, ID_TE_DEL = 471, ID_TE_MOVE = 472, ID_TE_SPLIT = 473, ID_TE_JOIN = 474, ID_TE_DELSEG = 475, ID_TE_UNDO = 476,   // v0.5.9 track editing
+    ID_ME_MOVE = 477, ID_ME_DELPIN = 470, ID_TE_DEL = 471, ID_TE_MOVE = 472, ID_TE_SPLIT = 473, ID_TE_JOIN = 474, ID_TE_DELSEG = 475, ID_TE_UNDO = 476,   // v0.5.9 track editing
     ID_MAP_SAVE = 160, ID_MAP_SAVEAS = 161, ID_MAP_EXPORT = 162, ID_MAP_BACKUP = 163, ID_MAP_RESET = 164, ID_MAP_OPEN = 165, ID_MAP_OPENEXP = 166
 };
 enum { ME_NAME = 501, ME_CAT = 502, ME_FLOOR = 503, ME_BODY = 504, ME_SAVE = 505, ME_CANCEL = 506, ME_DELETE = 507, ME_LBL = 508, ME_SOURCE = 509, ME_SRCLBL = 510 };
@@ -60,17 +60,17 @@ static std::wstring BackupOwnMapData(const wchar_t* reason) {
     n += MeCopyDirJson(OwnLootDir(), dir + L"\\loot");
     n += MeCopyDirJson(OwnPoiDir(), dir + L"\\poi");
     n += MeCopyDirJson(OwnNotesDir(), dir + L"\\notes");
+    n += MeCopyDirJson(LootEditsDir(), dir + L"\\lootedits");
     { FILE* f = _wfopen((dir + L"\\info.txt").c_str(), L"w, ccs=UTF-8");
       if (f) { fwprintf(f, L"reason=%ls\nbacked_up=%ls\nfiles=%d\n; restore: copy loot/poi/notes JSON back into data\\ while Mini Map Quest is closed\n", reason ? reason : L"", MeStamp().c_str(), n); fclose(f); } }
     Log(L"map-data backup (%ls): %d file(s) -> %ls", reason ? reason : L"", n, dir.c_str());
     return dir;
 }
 
-static bool EnsureOwnLoot(MapDef& m, std::wstring* err) {
-    if (m.ownLoot) return true;
-    if (!SaveOwnLoot(m, err)) return false;
-    m.ownLoot = true; m.ptsY = true; return true;
+static bool EnsureOwnLoot(MapDef& m, std::wstring* err) {   // loot edits go to the small data\\lootedits override; only a map that already has a full own-loot file keeps writing that
+    (void)err; m.ptsY = true; return true;
 }
+static std::wstring LootAuthor() { std::wstring n = IniGet(g_ini, L"share", L"name", L""); return n.empty() ? std::wstring(L"You") : n; }
 static bool EnsureOwnPoi(MapDef& m, std::wstring* err) {
     if (m.ownPoi) return true;
     if (!SaveOwnPoi(m, err)) return false;
@@ -78,10 +78,7 @@ static bool EnsureOwnPoi(MapDef& m, std::wstring* err) {
 }
 static bool PersistMapEdits(MapDef& m, std::wstring* err) {
     std::wstring e;
-    if (m.ownLoot || !m.pts.empty()) {
-        if (!EnsureOwnLoot(m, &e)) { if (err) *err = e; return false; }
-        if (!SaveOwnLoot(m, &e)) { if (err) *err = e; return false; }
-    }
+    if (!SaveLootAny(m, &e)) { if (err) *err = e; return false; }
     if (m.ownPoi) {
         if (!SaveOwnPoi(m, &e)) { if (err) *err = e; return false; }
     }
@@ -212,7 +209,7 @@ static LRESULT CALLBACK MeEditProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_CREATE: {
         st = (MeEdit*)((CREATESTRUCTW*)l)->lpCreateParams; SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)st); g_meSt = st;
-        QCtl(h, L"STATIC", st->kind == ME_LOOT ? L"Loot spot" : st->kind == ME_POI ? L"POI / door" : L"User note", 0, ME_LBL);
+        QCtl(h, L"STATIC", st->kind == ME_LOOT ? (st->isNew ? L"Loot found: what is it, which category, which floor" : L"Loot spot") : st->kind == ME_POI ? L"POI / door" : L"User note", 0, ME_LBL);
         QCtl(h, L"EDIT", st->title.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, ME_NAME, WS_EX_CLIENTEDGE);
         QCtl(h, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, ME_CAT);
         QCtl(h, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, ME_FLOOR);
@@ -298,7 +295,7 @@ static void MeApplyResult(MeEdit& st) {
     if (st.del) {
         if (st.kind == ME_LOOT && st.idx >= 0 && st.idx < (int)m->pts.size()) {
             if (!EnsureOwnLoot(*m, &err)) { MeInfo(g_hwnd, L"Could not create own loot file: " + err); return; }
-            m->pts.erase(m->pts.begin() + st.idx); SaveOwnLoot(*m, &err);
+            m->pts.erase(m->pts.begin() + st.idx); SaveLootAny(*m, &err);
         } else if (st.kind == ME_POI && st.idx >= 0 && st.idx < (int)m->pois.size()) {
             if (!EnsureOwnPoi(*m, &err)) { MeInfo(g_hwnd, L"Could not create own POI file: " + err); return; }
             m->pois.erase(m->pois.begin() + st.idx); SaveOwnPoi(*m, &err);
@@ -310,12 +307,13 @@ static void MeApplyResult(MeEdit& st) {
     if (st.kind == ME_LOOT) {
         if (!EnsureOwnLoot(*m, &err)) { MeInfo(g_hwnd, L"Could not create own loot file: " + err); return; }
         if (st.isNew) {
-            LPoint p; p.layer = st.layer; p.x = st.x; p.z = st.z; p.y = st.y; p.fl = st.fl; p.text = st.title; p.card = st.text; p.source = st.source;
-            m->pts.push_back(p); m->ptsY = true;
+            LPoint p; p.layer = st.layer; p.x = st.x; p.z = st.z; p.y = st.y; p.fl = st.fl; p.text = st.title.empty() ? std::wstring(LTITLE[st.layer]) : st.title; p.card = st.text; p.source = st.source;
+            p.author = LootAuthor(); p.whenMs = NowMs(); m->pts.push_back(p); m->ptsY = true;
         } else if (st.idx >= 0 && st.idx < (int)m->pts.size()) {
-            auto& p = m->pts[st.idx]; p.layer = st.layer; p.fl = st.fl; p.text = st.title; p.card = st.text; p.source = st.source;
+            auto& p = m->pts[st.idx]; p.layer = st.layer; p.fl = st.fl; p.text = st.title.empty() ? std::wstring(LTITLE[st.layer]) : st.title; p.card = st.text; p.source = st.source;
+            p.author = LootAuthor(); p.whenMs = NowMs(); p.fresh = false;
         }
-        SaveOwnLoot(*m, &err);
+        SaveLootAny(*m, &err);
     } else if (st.kind == ME_POI) {
         if (!EnsureOwnPoi(*m, &err)) { MeInfo(g_hwnd, L"Could not create own POI file: " + err); return; }
         if (st.isNew) {
@@ -341,9 +339,49 @@ static void MeApplyResult(MeEdit& st) {
 
 static void MapEditOpen(MeEdit st) {
     if (!MeRunDialog(g_hwnd, st)) return;
+    if (st.kind == ME_LOOT && st.isNew && !st.del) g_lastAddLayer = std::clamp(st.layer, 0, (int)L_COUNT - 1);
     if (st.team) { TeamApplyEdit(st); return; }   // v0.6.3: team items never touch own or built-in data
     MeApplyResult(st);
 }
+
+// ================================================================ loot edits UI (Loot menu > Add loot found / Reset; right-click a spot > Move)
+static void LootEditToggle() {
+    g_lootAdd = !g_lootAdd; g_menu = 0; WatchOutside();
+    Notice(g_lootAdd ? L"Add loot found: click the map where you found it (Esc stops)" : L"Add loot found: off"); Present(); }
+static bool LootAddClick(int x, int y) {   // WM_LBUTTONUP on the map (no drag) while add mode is on: type what you found, pick a category, saved on the current floor
+    MapDef* m = FindMap(CurMap()); if (!g_lootAdd || !m || !m->img || g_collapsed) return false;
+    if (x < g_vMx || y < g_vMy || x >= g_vMx + g_vMw || y >= g_vMy + g_vMh) return false;
+    double wx = 0, wz = 0; if (!ScreenToWorld(m, (float)x, (float)y, wx, wz)) return false;
+    MeEdit st; st.m = m; st.kind = ME_LOOT; st.isNew = true; st.x = wx; st.z = wz; st.y = 0; st.fl = CurFloor(m); st.layer = g_lastAddLayer; st.team = TeamTargetOn();
+    MapEditOpen(st); return true; }
+static bool LootMoveClick(int sx, int sy) {   // the next left click after right-click > Move this loot spot
+    if (g_lootMove < 0) return false; MapDef* m = FindMap(CurMap()); int i = g_lootMove; g_lootMove = -1;
+    if (!m || m->key != g_lootMoveMap || i >= (int)m->pts.size() || sx < g_vMx || sy < g_vMy || sx >= g_vMx + g_vMw || sy >= g_vMy + g_vMh) { Notice(L"move cancelled"); Present(); return true; }
+    double x, z; if (!ScreenToWorld(m, (float)sx, (float)sy, x, z)) return true;
+    LPoint& p = m->pts[i]; p.x = x; p.z = z; p.author = LootAuthor(); p.whenMs = NowMs(); p.fresh = false;
+    std::wstring err; SaveLootAny(*m, &err); if (!err.empty()) MeInfo(g_hwnd, L"Save warning: " + err); Notice(L"loot spot moved"); Present(); return true; }
+static bool LootEditKey(WPARAM w) {
+    if (w != VK_ESCAPE) return false;
+    if (g_lootMove >= 0) { g_lootMove = -1; Notice(L"move cancelled"); Present(); return true; }
+    if (g_lootAdd) { g_lootAdd = false; Notice(L"Add loot found: off"); Present(); return true; }
+    return false; }
+static void LootEditDraw(Graphics& g, MapDef* m) {
+    if (!m) return;
+    if (g_lootAdd) Text(g, L"ADD LOOT FOUND: click the spot on the map  (Esc stops)", (float)g_vMx + 10, (float)g_vMy + 8, 12.f, Color(255, 120, 230, 150), true);
+    for (auto& p : m->pts) { if (!p.fresh) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue;
+        double u, v; ToImg(*m, p.x, p.z, u, v); float x = (float)(g_vMx + (u - g_vU0) * g_vSc), y = (float)(g_vMy + (v - g_vV0) * g_vSc);
+        if (x < g_vMx - 20 || y < g_vMy - 20 || x > g_vMx + g_vMw + 20 || y > g_vMy + g_vMh + 20) continue;
+        Pen pp(Color(255, 255, 90, 210), 2.f); g.DrawEllipse(&pp, x - 11, y - 11, 22.f, 22.f); Text(g, L"new", x + 12, y - 18, 10.f, Color(255, 255, 140, 225), true); }
+    if (g_lootMove >= 0 && g_lootMove < (int)m->pts.size() && m->key == g_lootMoveMap) { auto& p = m->pts[g_lootMove]; double u, v; ToImg(*m, p.x, p.z, u, v);
+        float x = (float)(g_vMx + (u - g_vU0) * g_vSc), y = (float)(g_vMy + (v - g_vV0) * g_vSc); Pen pp(Color(255, 255, 160, 40), 2.5f); g.DrawEllipse(&pp, x - 10, y - 10, 20.f, 20.f);
+        Text(g, L"click the new spot (Esc cancels)", x + 12, y - 20, 11.f, Color(255, 255, 200, 90), true); } }
+static void LootEditReset() {
+    MapDef* m = FindMap(CurMap()); if (!m) return; g_menu = 0;
+    if (m->ownLoot) { MeInfo(g_hwnd, L"This map uses your own full loot file (data\\loot). Use the tray's Reset map data to stock for it."); return; }
+    int n = LootEditCount(*m); if (!n) { Notice(L"no loot edits on this map"); Present(); return; }
+    if (!MeAsk(g_hwnd, L"Reset your loot edits on " + m->title + L"?\n\n" + std::to_wstring(n) + L" change(s) go: spots you added, moved, renamed or deleted. The shipped loot comes back.\nA copy of the edits file is kept in data_backups.")) return;
+    std::wstring bd = OwnDataBackupRoot() + L"\\lootedits_" + MeStamp(); QMkDirs(bd); MeCopyFile(LootEditsFile(m->key), bd + L"\\" + m->key + L".json");
+    LootEditsClear(*m); g_lootMove = -1; Notice(L"loot edits reset on " + m->title); Present(); }
 
 // ================================================================ v0.5.9 track (trace) editing
 // Right-click a track point: delete it, move it (next left-click on the map places it, Esc cancels), split the line there, join it to
@@ -358,13 +396,16 @@ static int TrkSegStart(int i) { while (i > 0 && g_trk[i - 1].seg == g_trk[i].seg
 static int TrkSegEnd(int i) { while (i + 1 < (int)g_trk.size() && g_trk[i + 1].seg == g_trk[i].seg) i++; return i; }
 static bool TrackUndo() { if (g_trkUndo.empty()) { Notice(L"nothing to undo on the track"); return false; } g_trk = g_trkUndo.back(); g_trkUndo.pop_back(); g_trkMove = -1; TrkEditDone(L"track edit undone (" + std::to_wstring(g_trk.size()) + L" points)"); return true; }
 static bool TrackEditClick(int sx, int sy) {   // WM_LBUTTONDOWN on the map window while a point is being moved
+    if (LootMoveClick(sx, sy)) return true;
     if (g_trkMove < 0) return false; MapDef* m = FindMap(CurMap()); int i = g_trkMove; g_trkMove = -1;
     if (!m || m->key != g_pinsMap || i >= (int)g_trk.size() || sx < g_vMx || sy < g_vMy || sx >= g_vMx + g_vMw || sy >= g_vMy + g_vMh) { Notice(L"move cancelled"); Present(); return true; }
     double x, z; if (!ScreenToWorld(m, (float)sx, (float)sy, x, z)) return true; TrkEditBegin(L"move point"); g_trk[i].x = x; g_trk[i].z = z; TrkEditDone(L"track point " + std::to_wstring(i + 1) + L" moved"); return true; }
 static bool TrackEditKey(WPARAM w) {
+    if (LootEditKey(w)) return true;
     if (w == VK_ESCAPE && g_trkMove >= 0) { g_trkMove = -1; Notice(L"move cancelled"); Present(); return true; }
     if (w == 'Z' && (GetKeyState(VK_CONTROL) & 0x8000) && !g_trkUndo.empty()) { TrackUndo(); return true; } return false; }
 static void TrackEditDraw(Graphics& g, MapDef* m) {   // the point being moved: orange ring + hint
+    LootEditDraw(g, m);
     if (g_trkMove < 0 || !m || m->key != g_pinsMap || g_trkMove >= (int)g_trk.size()) return; double u, v; ToImg(*m, g_trk[g_trkMove].x, g_trk[g_trkMove].z, u, v);
     float x = (float)(g_vMx + (u - g_vU0) * g_vSc), y = (float)(g_vMy + (v - g_vV0) * g_vSc); Pen p(Color(255, 255, 160, 40), 2.5f); g.DrawEllipse(&p, x - 9, y - 9, 18.f, 18.f);
     Text(g, L"click the new spot (Esc cancels)", x + 12, y - 20, 11.f, Color(255, 255, 200, 90), true); }
@@ -389,6 +430,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     if (hit.kind == ME_LOOT || hit.kind == ME_POI || hit.kind == ME_NOTE) {
         AppendMenuW(menu, MF_STRING, ID_ME_EDIT, hit.kind == ME_NOTE ? L"Edit note..." : hit.kind == ME_LOOT ? L"Edit loot..." : L"Edit POI / door...");
         AppendMenuW(menu, MF_STRING, ID_ME_DEL, L"Delete...");
+        if (hit.kind == ME_LOOT) AppendMenuW(menu, MF_STRING, ID_ME_MOVE, L"Move this loot spot (then click the new spot)");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     } else if (hit.kind == ME_PIN) {
         AppendMenuW(menu, MF_STRING, ID_ME_DELPIN, L"Delete this raid pin...");
@@ -434,6 +476,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     if (cmd == ID_MP_PING) { MpPingAt(m, wx, wz); return; }   // v0.6.1
     if (TeamMenuCmd(cmd, m, wx, wz, hit)) return;   // v0.6.3
     if (cmd >= ID_TE_DEL && cmd <= ID_TE_UNDO) { TrackEditCmd(cmd, hit.kind == ME_TRK ? hit.idx : -1); return; }   // v0.5.9
+    if (cmd == ID_ME_MOVE && hit.kind == ME_LOOT) { g_lootMove = hit.idx; g_lootMoveMap = m->key; g_menu = 0; Notice(L"click the new spot for this loot spot (Esc cancels)"); Present(); return; }
     if (cmd == ID_ME_EDIT && hit.kind != ME_NONE && hit.kind != ME_PIN && hit.kind != ME_TRK) {
         MeEdit st; st.m = m; st.kind = hit.kind; st.idx = hit.idx; st.isNew = false; st.x = hit.x; st.z = hit.z; st.fl = curFl;
         if (hit.kind == ME_LOOT) { auto& p = m->pts[hit.idx]; st.layer = p.layer; st.fl = p.fl; st.title = p.text; st.text = p.card; st.y = p.y; st.source = p.source; }
@@ -514,6 +557,7 @@ static bool MapEditTrayCmd(int id) {
         DeleteFileW(OwnLootFile(m->key).c_str());
         DeleteFileW(OwnPoiFile(m->key).c_str());
         DeleteFileW(OwnNotesFile(m->key).c_str());
+        DeleteFileW(LootEditsFile(m->key).c_str());
         // reload stock by re-reading layers/poi from maps\ (notes cleared)
         m->ownLoot = false; m->ownPoi = false; m->notes.clear(); m->pts.clear(); m->pois.clear(); m->ptsY = false;
         std::wstring md = g_dir + L"\\maps"; std::string s;
@@ -526,7 +570,7 @@ static bool MapEditTrayCmd(int id) {
                     if (li < 0) continue; std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
                     std::string card; size_t tab = t.find('\t'); if (tab != std::string::npos) { card = t.substr(tab + 1); t = t.substr(0, tab); while (!t.empty() && t.back() == ' ') t.pop_back(); }
                     for (size_t q = 0; (q = card.find("\\n", q)) != std::string::npos;) card.replace(q, 2, "\n");
-                    m->pts.push_back({li, x, z, y, Utf8(t), Utf8(StripPrices(card))});
+                    m->pts.push_back({li, x, z, y, Utf8(t), Utf8(card)});
                 } }
         }
         if (ReadAll(md + L"\\" + m->key + L".poi.txt", s)) {
@@ -544,7 +588,7 @@ static bool MapEditTrayCmd(int id) {
         }
         for (auto& p : m->pts) if (fabs(p.y) > 0.01) { m->ptsY = true; break; }
         if (m->ptsY) for (auto& p : m->pts) p.fl = FloorAt(*m, p.x, p.y, p.z);
-        AssignDoorFloors(*m);
+        AssignDoorFloors(*m); m->basePts = m->pts;
         Notice(L"map data reset to stock for " + m->title); Present(); return true;
     }
     if (id == ID_MAP_SAVE) {

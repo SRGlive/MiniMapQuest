@@ -191,6 +191,12 @@ the numpad; a map view is shown; check MiniMapQuest.log for 'hotkey' lines. Only
 Where is the log? Tray > Open log. When it grows over 4 MB it is moved (not deleted) to the logs
 folder at start.
 
+## 6b. Adding what you found (Loot menu)
+- **Add loot found**: switch it on, click the map where you found it, type the item (free text), pick a basic category. It is saved on the floor you are looking at. Esc stops. Right-click a loot spot to edit, move (then click the new spot), rename, change category or floor, or delete it.
+- Your edits live in a small file, data\\lootedits\\<map>.json, merged over the shipped loot every time the map loads; the shipped pack is never touched, so pack updates still arrive. **Reset loot edits** removes them (a copy goes to data_backups). Export map data to zip includes them; Import merges them.
+- **Back up loot layer...** writes one small .mmqloot file (your edits, plus the team loot layer while you are in a room, each with author and time). **Sync with friend's loot...** merges a friend's file into yours: the same spot found twice is matched, the newest edit wins and keeps its author, new spots are ringed until your next sync. Send the file over Discord; it holds only loot spots.
+- In a multiplayer room, loot edits sync live (author shown, last edit wins). When you connect, MMQ also asks each friend for the edits they made since your last sync with them and merges them automatically; a short toast says "Synced N loot spots from <name>". Only edits newer than the last sync are sent. **Share my loot edits to team** pushes your solo spots into the team layer.
+
 ## 7. Multiplayer (friends on the map)
 Start a room. Tray > Multiplayer > 'Create a room'. MMQ makes a code like E-ABCD-EFGH-JKMN and
 copies it to the clipboard. Send it to your friends yourself (Discord, text). Join. Tray >
@@ -253,10 +259,12 @@ MiniMapQuest.log         Log (Tray > Open log)
 ```
 
 ## 9. Data sources and credits
-Map data (map images, extracts, transits, spawns, loot containers, loose-loot spawns, locked doors,
-floors, quests) comes from the tarkov.dev community project (github.com/the-hideout/tarkov-dev, MIT;
-data from tarkov-api / tarkov-data-manager, GPL-3.0; map art by Shebuka, CC BY-NC-SA 4.0, non-
-commercial use only). See
-THIRD_PARTY_NOTICES.md. Mini Map Quest is an unofficial fan tool and is not affiliated with or
+The map data is built from tarkov.dev's public data and the sources it names. Map art of ten maps: Shebuka and the contributors of
+github.com/the-hideout/tarkov-dev-svg-maps, CC BY-NC-SA 4.0 (non-commercial, share-alike). The Lab and The Labyrinth art, and the
+quest lists: licence unknown, included in good faith. Map definitions: the-hideout/tarkov-dev, MIT. Loot, spawn and extract data:
+tarkov.dev including Single Player Tarkov (SPT), CC BY-NC-SA 4.0. Personal, non-commercial use only. Full credits and licences:
+THIRD_PARTY_NOTICES.md and MAPDATA_LICENSE.txt (inside the map-data pack). Mini Map Quest is an unofficial fan tool and is not affiliated with or
 endorsed by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited.
+
+Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the Valuable, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Per-item lists and spawn chances were removed. Spots you add yourself need no credit.
 
