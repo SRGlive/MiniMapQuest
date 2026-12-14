@@ -13,6 +13,7 @@
 #include <shellapi.h>
 #include <tlhelp32.h>
 #include <shlobj.h>
+#include <shobjidl.h>
 #include <commdlg.h>
 #include <objidl.h>
 #include <gdiplus.h>

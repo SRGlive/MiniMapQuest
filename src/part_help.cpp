@@ -96,7 +96,7 @@ static std::wstring HelpText() {
     L_(L"");
     L_(pub ? L"6. FILES AND TROUBLESHOOTING" : L"5. FILES AND TROUBLESHOOTING");
     L_(L"- MiniMapQuest.ini: all settings (exit MMQ before editing). MiniMapQuest.log: what MMQ did (tray > Open log). pins\\ and tracks\\: your pins and routes. data\\: quests, your own notes and the team layer. maps\\: map images and data.");
-    L_(L"- Wrong map / no map: Map button > pick it. No pins or route: Markers must be Tracks or Pins (not Off), and [tarkov] screenshots in the ini must point at your Tarkov Screenshots folder (default Documents\\Escape from Tarkov\\Screenshots).");
+    L_(L"- Wrong map / no map: Map button > pick it. No pins or route: Markers must be Tracks or Pins (not Off). Tray > Set Tarkov Screenshots folder if the shots are not picked up.");
     L_(L"- The window opens behind others: tray icon > Show map. Off-screen on a multi-monitor setup: tray icon > Reset window position.");
     L_(L"- Multiplayer off switch: Multiplayer menu > untick Allow multiplayer (uses the network). Privacy details: PRIVACY.md.");
     L_(L"- UNINSTALL: close MMQ (tray icon > Exit), then delete its folder. MMQ installs nothing, writes no registry keys, adds no startup entry, service or scheduled task. Your pins/notes live in that folder too (copy data\\ and pins\\ first if you want them).");
