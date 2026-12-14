@@ -30,5 +30,5 @@ This project is not endorsed by the tarkov.dev maintainers. The maintainers of t
 contains no game logos, art, audio or models.
 
 ## Services MMQ can connect to (only on your request)
-GitHub (map-data download), EMQX public broker `broker.emqx.io` and HiveMQ public broker `broker.hivemq.com` (multiplayer). They are third-party services
+GitHub (map-data download), tarkov.dev (`api.tarkov.dev` and, if that GraphQL endpoint is unavailable, `json.tarkov.dev`) for a quest refresh you click, and the EMQX public broker `broker.emqx.io` and HiveMQ public broker `broker.hivemq.com` (multiplayer). They are third-party services
 with their own terms and privacy policies (see PRIVACY.md); they are not operated by this project.

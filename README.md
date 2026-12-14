@@ -62,7 +62,8 @@ Free code signing provided by [SignPath.io](https://signpath.io), certificate by
 
 Mini Map Quest has no accounts, no telemetry, no analytics, no ads and no update checks. It transfers information to other
 networked systems only when you ask for it: (1) the map-data download you approve on first run (a plain HTTPS download from the
-project's GitHub release page), and (2) multiplayer, only after you create or join a room: your chosen display name, map, position
+project's GitHub release page), (2) Update quests, only after you click it (a download of the public quest list from tarkov.dev;
+your progress stays on this PC), and (3) multiplayer, only after you create or join a room: your chosen display name, map, position
 and route, pings and team-layer edits, end-to-end encrypted with a key made from the room code, sent through a free public MQTT broker
 (EMQX or HiveMQ; they can see your IP address and message timing). Multiplayer can be switched off completely (first-run notice, or
 Multiplayer menu > *Allow multiplayer*). Details and third-party policies: [PRIVACY.md](PRIVACY.md).

@@ -1997,7 +1997,7 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_QREFRESH = 227 };
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_SHOW, L"Show map");
@@ -2005,6 +2005,7 @@ static void TrayMenu() {
     AppendMenuW(m, MF_STRING, ID_GETSTARTED, L"Getting started / Help window");   // v0.6.7
     AppendMenuW(m, MF_STRING, ID_HELP, L"Help overlay (keys and features)\tF1");
     AppendMenuW(m, MF_STRING, ID_QUESTS, L"Quest manager (PvE / PvP / PvP Seasonal)...");
+    AppendMenuW(m, MF_STRING, ID_QREFRESH, L"Update quests from tarkov.dev");
     AppendMenuW(m, MF_STRING, ID_QLINES, L"Quest lines: refresh (stub, no download yet)");
     MpTrayAppend(m);   // v0.6.1
     if (QuestViewActive()) AppendMenuW(m, MF_STRING, ID_QCLEAR, L"Clear quest highlight on the map");
@@ -2444,12 +2445,14 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (id == ID_LOG) ShellExecuteW(nullptr, L"open", g_log.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
         else if (id == ID_EXIT) ExitApp();
         else if (id == ID_QUESTS) QuestOpen(-1);
+        else if (id == ID_QREFRESH) QuestRefreshStart();
         else if (id == ID_QCLEAR) QuestViewEnd(L"tray / menu", true);
         else if (id >= B_MMAP0 && id <= B_MMAP0 + 32) OnButton(id);   // v0.5.6: allow WM_COMMAND map picks (automation / tests)
         else if (MapEditTrayCmd(id)) { }
         else FloorMenuCmd(id);
         return 0; }
     case WM_APP + 60: case WM_APP + 61: MpOnAppMsg(msg); return 0;   // v0.6.1 multiplayer: messages in / connection state
+    case WM_APP + 70: QuestRefreshOnMsg(w, l); return 0;   // tarkov.dev quest refresh finished (or a progress line)
     case WM_TIMER:
         if (w == 30) { MpOnTimer(); return 0; }
         if (w == 31) { KillTimer(h, 31); WinOnDisplayChange(); return 0; }
@@ -2723,6 +2726,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--menu-selftest") == 0) { g_noPinWrites = true; int r = MenuSelfTest(argv[2], argc >= 4 ? argv[3] : L"streets-of-tarkov"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 6 && wcscmp(argv[1], L"--render-quest") == 0) { g_noPinWrites = true; int r = QuestRenderCli(argc, argv); GdiplusShutdown(gtok); return r; }   // --render-quest <pve|pvp|pvp_season> <taskId|name> <out.png> <width> [map=] [zoom=]
     if (argc >= 2 && wcscmp(argv[1], L"--quest-selftest") == 0) { g_noPinWrites = true; int r = QuestSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 2 && wcscmp(argv[1], L"--quest-refresh-selftest") == 0) { g_noPinWrites = true; int r = QuestRefreshSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\refresh-selftest"); GdiplusShutdown(gtok); return r; }
+    if (argc >= 2 && wcscmp(argv[1], L"--quest-refresh-live") == 0) { g_noPinWrites = true; int r = QuestRefreshLive(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\refresh-live"); GdiplusShutdown(gtok); return r; }
     if (argc >= 3 && wcscmp(argv[1], L"--floor-selftest") == 0) { g_noPinWrites = true; std::wstring od = argv[2]; CreateDirectoryW(od.c_str(), nullptr); std::wstring dd = od + L"\\data"; CreateDirectoryW(dd.c_str(), nullptr);
         for (const wchar_t* fn : {L"quests_pve.json", L"quests_pvp.json", L"quests_pvp_season.json", L"quest_locations_pve.json", L"quest_locations_pvp.json", L"quest_locations_pvp_season.json"}) CopyFileW((g_dir + L"\\data\\quests\\" + fn).c_str(), (dd + L"\\" + fn).c_str(), FALSE);
         g_qDataOverride = dd; int r = FloorSelfTest(od); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // --floor-selftest <outdir>

@@ -105,6 +105,15 @@ Quest manager (Quests button or tray): PvE, PvP and PvP Seasonal tabs, objective
 map. The details pane shows the quest line; 'Lines...' lists quests by line. Until line data exists
 every quest is grouped as '(no line data)'.
 
+Update quests (the button in that window, or tray > Update quests from tarkov.dev) checks tarkov.dev
+only when you click it. MMQ asks api.tarkov.dev for the quest list and, if that GraphQL endpoint is
+unavailable, reads the same public lists from json.tarkov.dev (PvE, PvP and PvP Seasonal, including
+season tasks). New quests are added and changed descriptions are updated. Your completed quests,
+ticked objectives, notes and anything you typed by hand stay. Spots you already have stay when the
+download has no position for them. The result is shown in the quest window and in the log. The time
+of the last successful check is [quests] last_refresh in MiniMapQuest.ini. Nothing is sent on a
+timer, and your progress is not uploaded.
+
 OBS mode is on out of the box: the windows are plain so OBS Window Capture can see them. Tray >
 'OBS mode' turns it off. `[overlay] opacity` and `[mini] opacity` apply only while it is off.
 `[ingame] opacity` is the same for the in-game map.
@@ -235,7 +244,7 @@ yet.
 ```
 MiniMapQuest.ini         All settings
 pins\                    Pins, tracks, party.txt, pin backups
-data\quests\             Quest files (PvE / PvP / Seasonal), quest_lines.json
+data\quests\             Quest files (PvE / PvP / Seasonal), locations, quest_lines.json
 tracks\                  Saved tracks (CSV + PNG)
 data\team\               Team map layer per room (shared edits)
 maps\                    Map images and data (downloaded on first run, see MAPDATA.md)

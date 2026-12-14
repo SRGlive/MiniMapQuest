@@ -1,9 +1,9 @@
-// ================================================================ Mini Map Quest: quest manager (foundation build, manual entry only)
+// ================================================================ Mini Map Quest: quest manager
 // Three fixed categories, in this order: PvE | PvP | PvP Seasonal. One JSON file per category in <app>\data\quests\.
 // Automatic backup of the category file before every destructive action (delete, clear tab).
-// Later (not built yet): tarkov.dev task import (fills taskId / objective taskObjectiveId, source="tarkov.dev") and
-// notifications.log auto-detection (source="log": type 10 started -> active, 11 failed, 12 finished -> done, by taskId).
-// The map overlay does not read any of this yet.
+// Update quests (part_qrefresh.cpp) fills taskId / objective taskObjectiveId from tarkov.dev, source="tarkov.dev",
+// and never clears status, notes, completed or a ticked objective. Log auto-detection is not built
+// (source="log": type 10 started -> active, 11 failed, 12 finished -> done, by taskId).
 #include <commctrl.h>
 #include <functional>
 static int QuestMapSelfTest(const std::wstring& outdir, const std::function<void(bool, const std::wstring&)>& check);   // part_qview.cpp
@@ -181,8 +181,10 @@ static std::wstring QBackup(int c, const wchar_t* reason) {
 
 // ---------------------------------------------------------------- quest manager window
 static std::wstring QLineOf(const std::wstring& questName, const std::wstring& trader); static std::wstring QLinesSummary(int tab);   // part_stubs.cpp (v0.6.0)
+static void QuestRefreshStart(); static void QuestRefreshOnMsg(WPARAM kind, LPARAM lp); static bool QuestRefreshBusy(); static std::wstring QuestRefreshBannerText(); static std::wstring QuestRefreshMetaLine(const Quest& q);   // part_qrefresh.cpp
+static int QuestRefreshSelfTest(const std::wstring& outdir); static int QuestRefreshLive(const std::wstring& outdir);
 enum { QC_TAB = 2001, QC_SEARCH, QC_FSTATUS, QC_FTRADER, QC_FMAP, QC_LIST, QC_OBJS, QC_NOTES, QC_ADD, QC_EDIT, QC_DEL, QC_DONE, QC_CLEAR, QC_FOLDER, QC_ONTOP, QC_SB,
-       QC_L1, QC_L2, QC_L3, QC_L4, QC_L5, QC_L6, QC_HELP, QC_SHOWMAP, QC_CLEARMAP, QC_FOLLOW, QC_LINES };
+       QC_L1, QC_L2, QC_L3, QC_L4, QC_L5, QC_L6, QC_HELP, QC_SHOWMAP, QC_CLEARMAP, QC_FOLLOW, QC_LINES, QC_REFRESH, QC_BANNER };
 enum { QM_SHOW = 2300, QM_CLEAR, QM_EDIT, QM_DONE, QM_DEL, QM_MAP0 = 2320 };   // list context menu
 enum { QE_NAME = 2101, QE_TRADER, QE_MAP, QE_STATUS, QE_OBJS, QE_OBJTXT, QE_OADD, QE_OUPD, QE_ODEL, QE_OUP, QE_ODOWN, QE_NOTES, QE_SAVE, QE_CANCEL,
        QE_L1, QE_L2, QE_L3, QE_L4, QE_L5, QE_L6, QE_L7 };
@@ -253,13 +255,17 @@ static void QUpdateDetail() {
     std::wstring d; if (q) { d = q->name + L"\r\n" + (q->trader.empty() ? L"-" : q->trader) + L"  |  " + (q->map.empty() ? L"-" : q->map) + L"  |  " + QSTATUSL[QStatusIdx(q->status)];
         if (!q->completed.empty()) { std::wstring cd = q->completed.substr(0, 16); for (auto& ch : cd) if (ch == L'T') ch = L' '; d += L"  (completed " + cd + L")"; }
         d += L"\r\n" + QuestMapSummary(g_qTab, sel[0]);
+        d += QuestRefreshMetaLine(*q);
         d += L"\r\nQuest line: " + QLineOf(q->name, q->trader);   // v0.6.0 (stub data: "(no line data)" until quest_lines.json exists)
         d += L"\r\n\r\n" + (q->notes.empty() ? std::wstring(L"(no notes)") : QCrLf(q->notes)); }
     SetWindowTextW(nt, d.c_str());
     bool allDone = !sel.empty(); for (int i : sel) if (QStatusIdx(g_qc[g_qTab].q[i].status) != 3) allDone = false;
+    bool busy = QuestRefreshBusy();
     SetWindowTextW(GetDlgItem(g_qHwnd, QC_DONE), allDone ? L"Reopen" : L"Mark complete");
-    EnableWindow(GetDlgItem(g_qHwnd, QC_EDIT), sel.size() == 1); EnableWindow(GetDlgItem(g_qHwnd, QC_DEL), !sel.empty()); EnableWindow(GetDlgItem(g_qHwnd, QC_DONE), !sel.empty());
-    EnableWindow(GetDlgItem(g_qHwnd, QC_CLEAR), !g_qc[g_qTab].q.empty()); EnableWindow(GetDlgItem(g_qHwnd, QC_SHOWMAP), sel.size() == 1); EnableWindow(GetDlgItem(g_qHwnd, QC_CLEARMAP), QuestViewActive()); }
+    SetWindowTextW(GetDlgItem(g_qHwnd, QC_REFRESH), busy ? L"Updating…" : L"Update quests");
+    EnableWindow(GetDlgItem(g_qHwnd, QC_ADD), !busy); EnableWindow(GetDlgItem(g_qHwnd, QC_EDIT), !busy && sel.size() == 1); EnableWindow(GetDlgItem(g_qHwnd, QC_DEL), !busy && !sel.empty()); EnableWindow(GetDlgItem(g_qHwnd, QC_DONE), !busy && !sel.empty());
+    EnableWindow(GetDlgItem(g_qHwnd, QC_CLEAR), !busy && !g_qc[g_qTab].q.empty()); EnableWindow(GetDlgItem(g_qHwnd, QC_REFRESH), !busy);
+    EnableWindow(GetDlgItem(g_qHwnd, QC_SHOWMAP), sel.size() == 1); EnableWindow(GetDlgItem(g_qHwnd, QC_CLEARMAP), QuestViewActive()); }
 static void QUpdateMapButtons() { if (g_qHwnd) EnableWindow(GetDlgItem(g_qHwnd, QC_CLEARMAP), QuestViewActive()); }
 static bool g_qTestFollow = false;   // self test: the list follows the map only where the test wants it
 static bool QFollow() { if (g_qTest && !g_qTestFollow) return false; return g_qHwnd && SendMessageW(GetDlgItem(g_qHwnd, QC_FOLLOW), BM_GETCHECK, 0, 0) == BST_CHECKED; }
@@ -353,25 +359,25 @@ static bool QEditQuest(HWND owner, int cat, Quest& q, bool isNew) {
     EnableWindow(owner, TRUE); g_qEditHwnd = nullptr; DestroyWindow(h); SetForegroundWindow(owner);
     if (st.ok) { st.q.updated = QNow(); q = st.q; } return st.ok; }
 
-static void QDoAdd() { if (g_qEditHwnd) return; Quest q; q.id = QNewId(L"local-"); q.created = QNow(); q.extra = JV::Obj(); int c = g_qTab;
+static void QDoAdd() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } if (g_qEditHwnd) return; Quest q; q.id = QNewId(L"local-"); q.created = QNow(); q.extra = JV::Obj(); int c = g_qTab;
     if (!QEditQuest(g_qHwnd, c, q, true)) return; g_qc[c].q.push_back(q); if (!QSave(c)) QInfo(g_qHwnd, L"Could not save " + QFile(c) + L" (see the log).");
     Log(L"quests: added \"%ls\" to %ls", q.name.c_str(), g_qc[c].label); QRefreshFilters(); QRefreshList({q.id}); }
-static void QDoEdit() { if (g_qEditHwnd) return; auto sel = QSelected(); if (sel.size() != 1) return; int c = g_qTab; Quest q = g_qc[c].q[sel[0]]; std::wstring id = q.id;
+static void QDoEdit() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } if (g_qEditHwnd) return; auto sel = QSelected(); if (sel.size() != 1) return; int c = g_qTab; Quest q = g_qc[c].q[sel[0]]; std::wstring id = q.id;
     if (!QEditQuest(g_qHwnd, c, q, false)) return; if (Quest* p = QById(c, id)) *p = q; if (!QSave(c)) QInfo(g_qHwnd, L"Could not save " + QFile(c) + L" (see the log).");
     Log(L"quests: edited \"%ls\" (%ls)", q.name.c_str(), g_qc[c].label); QRefreshFilters(); QRefreshList({id}); }
-static void QDoDelete() { auto sel = QSelected(); if (sel.empty()) return; int c = g_qTab; std::wstring names;
+static void QDoDelete() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } auto sel = QSelected(); if (sel.empty()) return; int c = g_qTab; std::wstring names;
     for (size_t i = 0; i < sel.size() && i < 8; i++) names += L"\n  - " + g_qc[c].q[sel[i]].name; if (sel.size() > 8) names += L"\n  ...";
     if (!QAsk(g_qHwnd, L"Delete " + std::to_wstring(sel.size()) + L" quest(s) from the " + g_qc[c].label + L" tab?" + names + L"\n\nA backup of " + g_qc[c].file + L" is saved first.")) return;
     std::wstring b = QBackup(c, L"before_delete"); if (b.empty() && !QAsk(g_qHwnd, L"The backup could not be written. Delete anyway?")) return;
     std::vector<std::wstring> ids; for (int i : sel) ids.push_back(g_qc[c].q[i].id); auto& Q = g_qc[c].q;
     Q.erase(std::remove_if(Q.begin(), Q.end(), [&](const Quest& q) { return std::find(ids.begin(), ids.end(), q.id) != ids.end(); }), Q.end());
     QSave(c); Log(L"quests: deleted %d from %ls", (int)ids.size(), g_qc[c].label); g_qFill = true; ListView_DeleteAllItems(GetDlgItem(g_qHwnd, QC_LIST)); g_qFill = false; QRefreshFilters(); QRefreshList(); }
-static void QDoToggleDone() { auto sel = QSelected(); if (sel.empty()) return; int c = g_qTab; bool allDone = true; for (int i : sel) if (QStatusIdx(g_qc[c].q[i].status) != 3) allDone = false;
+static void QDoToggleDone() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } auto sel = QSelected(); if (sel.empty()) return; int c = g_qTab; bool allDone = true; for (int i : sel) if (QStatusIdx(g_qc[c].q[i].status) != 3) allDone = false;
     std::vector<std::wstring> ids; std::wstring now = QNow();
     for (int i : sel) { Quest& q = g_qc[c].q[i]; ids.push_back(q.id);
         if (allDone) { q.status = L"active"; q.completed.clear(); } else { q.status = L"done"; q.completed = now; for (auto& o : q.objs) o.done = true; } q.updated = now; }
     QSave(c); Log(L"quests: %ls %d quest(s) in %ls", allDone ? L"reopened" : L"completed", (int)ids.size(), g_qc[c].label); QRefreshList(ids); }
-static void QDoClear() { int c = g_qTab; if (g_qc[c].q.empty()) return;
+static void QDoClear() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } int c = g_qTab; if (g_qc[c].q.empty()) return;
     if (!QAsk(g_qHwnd, L"Remove ALL " + std::to_wstring(g_qc[c].q.size()) + L" quests from the " + g_qc[c].label + L" tab?\n\nThe other tabs are not touched. A backup of " + g_qc[c].file + L" is saved first.")) return;
     std::wstring b = QBackup(c, L"before_clear"); if (b.empty() && !QAsk(g_qHwnd, L"The backup could not be written. Clear anyway?")) return;
     g_qc[c].q.clear(); QSave(c); Log(L"quests: cleared %ls", g_qc[c].label); g_qFill = true; ListView_DeleteAllItems(GetDlgItem(g_qHwnd, QC_LIST)); g_qFill = false; QRefreshFilters(); QRefreshList(); }
@@ -386,7 +392,8 @@ static void QLayout() {
     mv(QC_L2, x, y + QS(4), QS(46), QS(18)); x += QS(46); mv(QC_FSTATUS, x, y, QS(110), QS(300)); x += QS(118);
     mv(QC_L3, x, y + QS(4), QS(48), QS(18)); x += QS(48); mv(QC_FTRADER, x, y, QS(130), QS(300)); x += QS(138);
     mv(QC_L4, x, y + QS(4), QS(34), QS(18)); x += QS(34); mv(QC_FMAP, x, y, std::max(QS(100), W - m - x), QS(300));
-    y += eh + QS(8); int sbh = QS(22), by = H - sbh - QS(6) - bh, lw = (W - 3 * m) * 60 / 100, rx = m + lw + m, rw = W - m - rx, mh = by - QS(8) - y;
+    y += eh + QS(6); mv(QC_BANNER, m, y + QS(2), std::max(QS(80), W - 2 * m - QS(132)), QS(22)); mv(QC_REFRESH, W - m - QS(124), y, QS(124), bh); y += bh + QS(6);
+    int sbh = QS(22), by = H - sbh - QS(6) - bh, lw = (W - 3 * m) * 60 / 100, rx = m + lw + m, rw = W - m - rx, mh = by - QS(8) - y;
     mv(QC_LIST, m, y, lw, mh);
     mv(QC_SHOWMAP, rx, y, QS(104), bh); mv(QC_CLEARMAP, rx + QS(110), y, QS(84), bh); mv(QC_FOLLOW, rx + QS(204), y + QS(4), std::max(QS(40), rw - QS(204)), QS(20));
     int ry = y + bh + QS(6), rh = mh - bh - QS(6);
@@ -422,6 +429,9 @@ static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         QCtl(h, L"STATIC", L"Click = show on map | double-click / Enter edit | right-click menu | Esc clear map | Ctrl+N add | Del | Ctrl+D complete | Ctrl+Tab", SS_ENDELLIPSIS, QC_HELP);
         QCtl(h, L"BUTTON", L"Show on map", WS_TABSTOP, QC_SHOWMAP); QCtl(h, L"BUTTON", L"Clear map", WS_TABSTOP, QC_CLEARMAP);
         HWND fo = QCtl(h, L"BUTTON", L"Jump to the map when I click a quest", WS_TABSTOP | BS_AUTOCHECKBOX, QC_FOLLOW); if (IniD(L"quests", L"follow_map", 1) != 0) SendMessageW(fo, BM_SETCHECK, BST_CHECKED, 0);
+        QCtl(h, L"STATIC", L"", SS_ENDELLIPSIS | SS_CENTERIMAGE | SS_SUNKEN, QC_BANNER);
+        QCtl(h, L"BUTTON", L"Update quests", WS_TABSTOP, QC_REFRESH);
+        SetWindowTextW(GetDlgItem(h, QC_BANNER), QuestRefreshBusy() ? L"Checking tarkov.dev for new quests…" : QuestRefreshBannerText().c_str());
         QCtl(h, L"STATIC", L"", SS_ENDELLIPSIS | SS_SUNKEN | SS_CENTERIMAGE, QC_SB);
         QSetFonts(h); QLayout(); return 0; }
     case WM_SIZE: if (w != SIZE_MINIMIZED) QLayout(); return 0;
@@ -459,6 +469,7 @@ static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (nh->idFrom == QC_OBJS && nh->code == LVN_ITEMCHANGED && !g_qFill) { NMLISTVIEW* nv = (NMLISTVIEW*)l;   // objective ticked / unticked in the side panel -> saved at once
             if ((nv->uChanged & LVIF_STATE) && ((nv->uNewState ^ nv->uOldState) & LVIS_STATEIMAGEMASK) && (nv->uOldState & LVIS_STATEIMAGEMASK)) { auto sel = QSelected(); if (sel.empty()) return 0;
                 Quest& q = g_qc[g_qTab].q[sel[0]]; int oi = nv->iItem; if (oi < 0 || oi >= (int)q.objs.size()) return 0; bool d = ((nv->uNewState & LVIS_STATEIMAGEMASK) >> 12) == 2;
+                if (QuestRefreshBusy()) return 0;
                 if (q.objs[oi].done != d) { q.objs[oi].done = d; q.updated = QNow(); QSave(g_qTab); Log(L"quests: objective %d of \"%ls\" -> %ls", oi + 1, q.name.c_str(), d ? L"done" : L"open"); PostMessageW(h, WM_APP + 51, 0, 0); } }
             return 0; }
         return 0; }
@@ -477,10 +488,12 @@ static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (id == QC_FOLLOW) { bool on = QFollow(); IniSet(L"quests", L"follow_map", on ? L"1" : L"0"); return 0; }
         if (id == QC_ADD) QDoAdd(); else if (id == QC_EDIT) QDoEdit(); else if (id == QC_DEL) QDoDelete(); else if (id == QC_DONE) QDoToggleDone(); else if (id == QC_CLEAR) QDoClear();
         else if (id == QC_LINES) MessageBoxW(h, QLinesSummary(g_qTab).c_str(), L"Mini Map Quest - Quest lines", MB_OK | MB_ICONINFORMATION);   // v0.6.0
+        else if (id == QC_REFRESH) QuestRefreshStart();
         else if (id == QC_FOLDER) { QMkDirs(QDataDir()); ShellExecuteW(h, L"open", QDataDir().c_str(), nullptr, nullptr, SW_SHOWNORMAL); }
         else if (id == QC_ONTOP) { bool on = SendMessageW(GetDlgItem(h, QC_ONTOP), BM_GETCHECK, 0, 0) == BST_CHECKED; SetWindowPos(h, on ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE); IniSet(L"quests", L"on_top", on ? L"1" : L"0"); }
         return 0; }
     case WM_CLOSE: if (g_qEditHwnd) return 0; QSavePos(); DestroyWindow(h); return 0;
+    case WM_APP + 70: QuestRefreshOnMsg(w, l); return 0;
     case WM_DESTROY: Log(L"quests: manager closed"); g_qHwnd = nullptr; return 0;
     }
     return DefWindowProcW(h, msg, w, l); }
