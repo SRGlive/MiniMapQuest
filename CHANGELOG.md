@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.7
+- Item prices removed everywhere (map pack, app, docs, release zips).
+- Notices and licences: LICENSE and THIRD_PARTY_NOTICES.md ship in every release zip; MAPDATA_LICENSE.txt ships with the map data; Help links the credits.
+- Loot stripped to basics: location, simple name, category and floor.
+- Loot Edit section: add, edit, move, rename, change category or floor, delete loot spots; stored as an override in data\lootedits, with Export / Import and Reset loot edits.
+- Loose-loot type tags: each loose-loot spot can be tagged Provisions (food & water), Tech, Valuables, Medical, Weapon parts, Ammo, Keys, Barter or Other. The Type dropdown sits under the category in the loot Add / Edit dialog. The Loot menu has a "Loose loot type" filter with counts. Tags are pre-filled from tarkov.dev loot categories (only the type is stored, in maps\<map>.loottypes.txt) and travel with the override file, Export / Import, .mmqloot files and team sync.
+- Loot sync: live team-layer sync, automatic catch-up when you connect, and the .mmqloot backup / sync file for offline friends.
+- Map data: download on first run, Import map data from zip, Export map data to zip.
+- Menu fix: toolbar menus open just above the bottom bar and scroll when taller than the space above it.
+
 ## 0.7.0 - first open-source release (unreleased draft)
 - Item value figures (the market numbers that used to sit in loot info cards) are gone completely: nothing in the map pack, the app, the docs or the release zips carries them any more.
 - Loot data stripped to basics: location, simple name, category and floor. Per-item lists and spawn chances are gone; every loot menu, filter, floor and hover still works.

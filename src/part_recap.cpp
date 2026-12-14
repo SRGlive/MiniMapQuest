@@ -3,14 +3,22 @@
 // ================================================================ v0.6.5 / v0.6.6 optional add-on: raid recap + manual "Clear screenshots..."
 // The add-on is a PowerShell script (addons\RaidRecap\RaidRecap.ps1) that MMQ starts hidden, at Idle priority, ONLY when [recap] enabled=1
 // and a raid backup was just made (new raid / Clear pins). It never starts at boot; there is no scheduled task and no watcher.
+#ifdef MMQ_PRIVATE
+// Output goes to [recap] out_root\<raid>\ (default <MMQ folder>\recaps). Nothing under "VIDEO SHOTZ" or "!EFT\Screenshots" is ever written.
+#else
 // Output goes to [recap] out_root\<raid>\ (default <MMQ folder>\recaps). Nothing under "Protected Videos" or "Protected\Screenshots" is ever written.
+#endif
 enum { ID_RC_ENABLE = 4100, ID_RC_OUT_VIDEO, ID_RC_OUT_SHOTS, ID_RC_OUT_BOTH, ID_RC_MAP_OFF, ID_RC_MAP_MIN, ID_RC_MAP_CUR, ID_RC_MAP_PRESET, ID_RC_SAVEPRESET, ID_RC_OPEN, ID_RC_NOW, ID_RC_STATUS, ID_RC_CLEARSHOTS = 4120 };
 static std::vector<HANDLE> g_rcProcs; static bool g_rcSkipOnce = false;
 static std::wstring RcLowerNorm(const std::wstring& p) { wchar_t b[2048]; DWORD n = GetFullPathNameW(p.c_str(), 2048, b, nullptr); std::wstring s = n && n < 2048 ? std::wstring(b, n) : p;
     if (s.compare(0, 4, L"\\\\?\\") == 0) s = s.substr(4); for (auto& c : s) { c = towlower(c); if (c == L'/') c = L'\\'; } while (s.size() > 3 && s.back() == L'\\') s.pop_back(); return s; }
 // true = this path is somewhere we must never write to / delete from
 static bool RcForbidden(const std::wstring& path) { std::wstring s = RcLowerNorm(path) + L"\\";
+#ifdef MMQ_PRIVATE
+    if (s.rfind(L"d:\\!eft\\", 0) == 0) return true; return s.find(L"\\video shotz\\") != std::wstring::npos || s.find(L"\\!eft\\screenshots\\") != std::wstring::npos; }
+#else
     if (s.rfind(L"d:\\protected\\", 0) == 0) return true; return s.find(L"\\protected videos\\") != std::wstring::npos || s.find(L"\\protected\\screenshots\\") != std::wstring::npos; }
+#endif
 // the real folder behind junctions / symlinks
 static std::wstring RcFinalPath(const std::wstring& dir) {
     HANDLE h = CreateFileW(dir.c_str(), 0, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr); if (h == INVALID_HANDLE_VALUE) return L"";
@@ -21,10 +29,18 @@ static bool ClearShotsFolderOk(const std::wstring& dir, std::wstring* why) {
     if (dir.empty()) return no(L"no screenshot folder is configured ([tarkov] screenshots in MiniMapQuest.ini)");
     std::wstring s = RcLowerNorm(dir); if (s.size() < 4 || s[1] != L':' || s[2] != L'\\') return no(L"the screenshot folder is not a full drive path");
     size_t depth = 0; for (wchar_t c : s) if (c == L'\\') depth++; if (depth < 2) return no(L"the screenshot folder is a drive root - refused");
+#ifdef MMQ_PRIVATE
+    if (RcForbidden(s)) return no(L"the folder is under D:\\!EFT (your own video / screenshot storage) - refused");
+#else
     if (RcForbidden(s)) return no(L"the folder is under D:\\Protected (a protected folder) - refused");
+#endif
     DWORD a = GetFileAttributesW(dir.c_str()); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return no(L"the screenshot folder does not exist");
     std::wstring fin = RcFinalPath(dir); if (fin.empty()) return no(L"cannot resolve the screenshot folder");
+#ifdef MMQ_PRIVATE
+    if (RcForbidden(fin)) return no(L"the folder is a link to somewhere under D:\\!EFT - refused");
+#else
     if (RcForbidden(fin)) return no(L"the folder is a link to somewhere under D:\\Protected - refused");
+#endif
     return true; }
 struct ShotFile { std::wstring path; ULONGLONG size = 0; };
 // only direct children of the folder: .png / .jpg / .jpeg, no sub-folders, no links
@@ -77,10 +93,24 @@ static void RecapApplyFilter(const std::wstring& flt) {
 static bool RcLaunch(const std::wstring& dir, bool expectSummary, std::wstring* why = nullptr) {
     auto no = [&](const std::wstring& w) { if (why) *why = w; Log(L"recap: not started for %ls - %ls", dir.c_str(), w.c_str()); return false; };
     if (!RcInstalled()) return no(L"add-on files missing (" + RcScript() + L")");
+#ifdef MMQ_PRIVATE
+    std::wstring out = RcOutRoot(); if (RcForbidden(out)) return no(L"out_root is under VIDEO SHOTZ / !EFT\\Screenshots - refused");
+#else
     std::wstring out = RcOutRoot(); if (RcForbidden(out)) return no(L"out_root is under Protected Videos / Protected\\Screenshots - refused");
+#endif
     if (g_rc.output != L"shots" && RcFfmpeg().empty()) { if (g_rc.output == L"video") return no(L"ffmpeg.exe not found (set [recap] ffmpeg= or switch the output to screenshots)"); }
     if (!DirExists(out)) { if (out.compare(0, g_dir.size(), g_dir) == 0) QMkDirs(out); else return no(L"out_root " + out + L" is not available"); }
+#ifdef MMQ_PRIVATE
+    wchar_t sys[MAX_PATH]; GetSystemDirectoryW(sys, MAX_PATH); std::wstring ps = std::wstring(sys) + L"\\WindowsPowerShell\\v1.0\\powershell.exe";
+    std::wstring ff = RcFfmpeg(); std::wstring cl = L"\"" + ps + L"\" -NoProfile -NonInteractive -ExecutionPolicy Bypass -WindowStyle Hidden -File \"" + RcScript() + L"\" -BackupDir \"" + dir + L"\" -OutRoot \"" + out + L"\" -Output " + g_rc.output;
+    if (g_rc.output != L"shots") cl += L" -Style clean";   // private build: pictures-only recap (3 s per screenshot, 1 s crossfades)
+    if (!ff.empty() && !g_rc.ffmpeg.empty()) cl += L" -Ffmpeg \"" + ff + L"\""; if (expectSummary) cl += L" -ExpectSummary";
+    STARTUPINFOW si = {sizeof si}; PROCESS_INFORMATION pi = {}; std::vector<wchar_t> buf(cl.begin(), cl.end()); buf.push_back(0);
+    if (!CreateProcessW(ps.c_str(), buf.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | IDLE_PRIORITY_CLASS, nullptr, RcAddonDir().c_str(), &si, &pi)) return no(L"could not start PowerShell (error " + std::to_wstring(GetLastError()) + L")");
+    CloseHandle(pi.hThread); g_rcProcs.push_back(pi.hProcess); Log(L"recap: started for %ls -> %ls (output %ls)", dir.c_str(), out.c_str(), g_rc.output.c_str()); return true; }
+#else
     return no(L"the Raid recap add-on is not part of the open-source build"); }   // v0.7.0: no PowerShell is started by this build
+#endif
 static bool RcStartSummary(const std::wstring& dir, const std::wstring& k, const std::wstring& caption) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH);
     std::wstring cl = L"\"" + std::wstring(exe) + L"\" --overview-full " + k + L" \"" + dir + L"\" \"" + caption + L"\" " + RcFilterSpec(g_rc.summary);
@@ -105,7 +135,7 @@ static std::wstring RcStatusText() {
     std::wstring t = g_rc.enabled ? L"ON" : L"off"; if (!RcInstalled()) return L"Add-on files not found in addons\\RaidRecap - cannot be turned on";
     std::wstring ff = RcFfmpeg(); t += L"   output " + RcOutRoot(); if (g_rc.output != L"shots") t += ff.empty() ? L"   (ffmpeg.exe not found - needed for the video)" : L"   ffmpeg ok"; if (RecapBusy()) t += L"   (rendering now)"; return t; }
 static void RecapTrayAppend(HMENU m) {
-#ifdef MMQ_OSS
+#if defined(MMQ_OSS) && !defined(MMQ_PRIVATE)
     (void)m; return;   // v0.7.0: the Raid recap add-on is not part of the open-source build (no menu entry)
 #endif
     HMENU o = CreatePopupMenu(), r = CreatePopupMenu(); bool inst = RcInstalled();
@@ -169,13 +199,23 @@ static int ClearShotsSelfTest(const std::wstring& dir) {
     std::vector<ShotFile> v = ClearShotsList(shots); ULONGLONG tot = 0; for (auto& s : v) tot += s.size;
     C(v.size() == 4 && tot == 20, L"lists only .png/.jpg/.jpeg directly in the folder (4 files, 20 bytes): " + std::to_wstring(v.size()) + L" / " + std::to_wstring(tot));
     std::wstring why;
+#ifdef MMQ_PRIVATE
+    bool r0 = ClearShotsFolderOk(L"D:\\!EFT\\Screenshots", &why); C(!r0 && !why.empty(), L"refuses D:\\!EFT\\Screenshots: " + why); C(!ClearShotsFolderOk(L"d:\\!eft", &why), L"refuses D:\\!EFT itself (any case)");
+    C(!ClearShotsFolderOk(L"D:/!EFT/sub/../Screenshots", &why), L"refuses D:\\!EFT written with / and ..");
+    C(!ClearShotsFolderOk(L"D:\\!EFT\\VIDEO SHOTZ", &why) && !ClearShotsFolderOk(L"E:\\x\\VIDEO SHOTZ\\a", &why), L"refuses VIDEO SHOTZ anywhere");
+#else
     bool r0 = ClearShotsFolderOk(L"D:\\Protected\\Screenshots", &why); C(!r0 && !why.empty(), L"refuses D:\\Protected\\Screenshots: " + why); C(!ClearShotsFolderOk(L"d:\\protected", &why), L"refuses D:\\Protected itself (any case)");
     C(!ClearShotsFolderOk(L"D:/Protected/sub/../Screenshots", &why), L"refuses D:\\Protected written with / and ..");
     C(!ClearShotsFolderOk(L"D:\\Protected\\Protected Videos", &why) && !ClearShotsFolderOk(L"E:\\x\\Protected Videos\\a", &why), L"refuses Protected Videos anywhere");
+#endif
     C(!ClearShotsFolderOk(L"C:\\", &why) && !ClearShotsFolderOk(L"", &why) && !ClearShotsFolderOk(L"Screenshots", &why), L"refuses a drive root, an empty and a relative path");
     C(!ClearShotsFolderOk(root + L"\\does_not_exist", &why), L"refuses a folder that does not exist"); why.clear(); bool okf = ClearShotsFolderOk(shots, &why); C(okf, L"accepts the temp screenshot folder: " + why);
     std::wstring jn = root + L"\\junc"; std::wstring cmd = L"cmd /c mklink /J \"" + jn + L"\" \"" + other + L"\" >nul"; _wsystem(cmd.c_str());
+#ifdef MMQ_PRIVATE
+    if (GetFileAttributesW(jn.c_str()) != INVALID_FILE_ATTRIBUTES) { std::wstring fp = RcFinalPath(jn); C(fp.size() > 5 && fp.find(L"\\other") != std::wstring::npos, L"a junction resolves to its real folder (so a link into D:\\!EFT would be refused): " + fp); } else C(true, L"(junction not creatable here - skipped)");
+#else
     if (GetFileAttributesW(jn.c_str()) != INVALID_FILE_ATTRIBUTES) { std::wstring fp = RcFinalPath(jn); C(fp.size() > 5 && fp.find(L"\\other") != std::wstring::npos, L"a junction resolves to its real folder (so a link into D:\\Protected would be refused): " + fp); } else C(true, L"(junction not creatable here - skipped)");
+#endif
     HANDLE mx = CreateMutexW(nullptr, FALSE, L"Local\\RaidPlayByPlay_Render"); C(RecapBusy(), L"detects a running recap render (RaidPlayByPlay_Render mutex)"); if (mx) CloseHandle(mx); C(!RecapBusy(), L"not busy when no render runs");
     int n = 0; bool ok = ClearShotsDelete(v, false, n);
     C(ok && n == 4 && GetFileAttributesW((shots + L"\\a.png").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((shots + L"\\E.PNG").c_str()) == INVALID_FILE_ATTRIBUTES, L"the 4 images were deleted (temp folder, no Recycle Bin used in the test)");
@@ -191,9 +231,27 @@ static int RecapSelfTest(const std::wstring& dir) {
     C(IniGet(g_ini, L"recap", L"enabled", L"?") == L"0", L"defaults are written to the ini once ([recap] enabled=0)"); C(RcOutRoot() == g_dir + L"\\recaps", L"default output folder is inside the MMQ folder (relative, works on any PC)");
     C(!RcInstalled(), L"no add-on files -> cannot be switched on / started"); std::wstring why; bool l1 = RcLaunch(g_dir + L"\\pin_backups\\x", false, &why); C(!l1 && !why.empty(), L"start refused without add-on files: " + why);
     g_rc.enabled = false; RecapOnBackup(g_dir + L"\\pin_backups\\x", L"customs", L"c", L"Clear pins"); C(g_rcProcs.empty(), L"with the add-on off a raid backup starts nothing");
+#ifdef MMQ_PRIVATE
+    C(RcForbidden(L"D:\\!EFT\\VIDEO SHOTZ\\raid1") && RcForbidden(L"D:\\!EFT\\Screenshots") && RcForbidden(L"E:\\!EFT\\Screenshots\\a") && !RcForbidden(L"D:\\Other\\recaps"), L"out_root under VIDEO SHOTZ / !EFT\\Screenshots is forbidden");
+    g_rc.outRoot = L"D:\\!EFT\\VIDEO SHOTZ"; QMkDirs(RcAddonDir()); { FILE* g = _wfopen(RcScript().c_str(), L"wb"); if (g) { fputs("# test", g); fclose(g); } }
+    why.clear(); bool l2 = RcLaunch(g_dir + L"\\pin_backups\\x", false, &why); C(RcInstalled() && !l2 && why.find(L"VIDEO SHOTZ") != std::wstring::npos, L"start refused for out_root under VIDEO SHOTZ: " + why); g_rc.outRoot.clear();
+    { g_rc.output = L"shots"; g_rc.outRoot.clear(); std::wstring marker = g_dir + L"\\launched.txt"; DeleteFileW(marker.c_str());   // fake add-on script: records its arguments, proves MMQ starts it hidden with the right switches
+      FILE* g = _wfopen(RcScript().c_str(), L"wb"); if (g) { fputs("param([string]$BackupDir,[string]$OutRoot,[string]$Output,[switch]$ExpectSummary,[string]$Ffmpeg) \"$BackupDir|$OutRoot|$Output|$ExpectSummary\" | Set-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))) 'launched.txt')", g); fclose(g); }
+      why.clear(); bool l3 = RcLaunch(g_dir + L"\\pin_backups\\Customs_x", true, &why); C(l3 && g_rcProcs.size() == 1, L"add-on starts (hidden powershell) when asked: " + why);
+      if (l3) { WaitForSingleObject(g_rcProcs[0], 30000); std::string raw; bool got = ReadAll(marker, raw); std::wstring w = Utf8(raw); C(got && w.find(L"pin_backups\\Customs_x|") != std::wstring::npos && w.find(L"\\recaps|shots|True") != std::wstring::npos, L"it received -BackupDir, -OutRoot (default recaps folder inside MMQ), -Output shots, -ExpectSummary: " + w); RecapBusy(); }
+      C(DirExists(g_dir + L"\\recaps"), L"the default recap folder is created inside the MMQ folder"); g_rc.output = L"video"; }
+#else
     C(RcForbidden(L"D:\\Protected\\Protected Videos\\raid1") && RcForbidden(L"D:\\Protected\\Screenshots") && RcForbidden(L"E:\\Protected\\Screenshots\\a") && !RcForbidden(L"D:\\Other\\recaps"), L"out_root under Protected Videos / Protected\\Screenshots is forbidden");
     g_rc.outRoot = L"D:\\Protected\\Protected Videos"; QMkDirs(RcAddonDir()); { FILE* g = _wfopen(RcScript().c_str(), L"wb"); if (g) { fputs("# test", g); fclose(g); } }
     why.clear(); bool l2 = RcLaunch(g_dir + L"\\pin_backups\\x", false, &why); C(RcInstalled() && !l2 && why.find(L"Protected Videos") != std::wstring::npos, L"start refused for out_root under Protected Videos: " + why); g_rc.outRoot.clear();
+#ifdef MMQ_PRIVATE
+    { g_rc.output = L"shots"; g_rc.outRoot.clear(); std::wstring marker = g_dir + L"\\launched.txt"; DeleteFileW(marker.c_str());   // fake add-on script: records its arguments, proves MMQ starts it hidden with the right switches
+      FILE* g = _wfopen(RcScript().c_str(), L"wb"); if (g) { fputs("param([string]$BackupDir,[string]$OutRoot,[string]$Output,[switch]$ExpectSummary,[string]$Ffmpeg) \"$BackupDir|$OutRoot|$Output|$ExpectSummary\" | Set-Content -LiteralPath (Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $MyInvocation.MyCommand.Path))) 'launched.txt')", g); fclose(g); }
+      why.clear(); bool l3 = RcLaunch(g_dir + L"\\pin_backups\\Customs_x", true, &why); C(l3 && g_rcProcs.size() == 1, L"add-on starts (hidden powershell) when asked: " + why);
+      if (l3) { WaitForSingleObject(g_rcProcs[0], 30000); std::string raw; bool got = ReadAll(marker, raw); std::wstring w = Utf8(raw); C(got && w.find(L"pin_backups\\Customs_x|") != std::wstring::npos && w.find(L"\\recaps|shots|True") != std::wstring::npos, L"it received -BackupDir, -OutRoot (default recaps folder inside MMQ), -Output shots, -ExpectSummary: " + w); RecapBusy(); }
+      C(DirExists(g_dir + L"\\recaps"), L"the default recap folder is created inside the MMQ folder"); g_rc.output = L"video"; }
+#endif
+#endif
     std::wstring mn = RcFilterSpec(L"minimal"); int a = -1, p = -1, l = -1; swscanf(mn.c_str(), L"flt=minimal,%d,%d,%d", &a, &p, &l);
     C(a == 0 && p == (1 | 2 | 8) && l == ((1 << LY_TRACK) | (1 << LY_POI) | (1 << LY_EXTRACTS)), L"minimal filter = route + POI labels + extracts only, no loot, no spawns, no pins: " + mn);
     g_layers = 5; g_poi = 77; g_ly[LY_LOOT].on = false; g_ly[LY_QUESTS].on = true; std::wstring cu = RcFilterSpec(L"current"); swscanf(cu.c_str(), L"flt=current,%d,%d,%d", &a, &p, &l);

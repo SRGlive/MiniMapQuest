@@ -1,6 +1,6 @@
 # Privacy policy - Mini Map Quest
 
-Last updated: 2026-12-13 (version 0.7.0)
+Last updated: 2026-12-13 (version 0.7.7)
 
 **Short version:** Mini Map Quest (MMQ) has no accounts, no telemetry, no analytics, no ads, no crash reporting and no update checks.
 It does not transfer any information to other networked systems unless you specifically ask for it: the one-time map-data download you

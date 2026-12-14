@@ -13,13 +13,14 @@ enum {
     ID_ME_MOVE = 477, ID_ME_DELPIN = 470, ID_TE_DEL = 471, ID_TE_MOVE = 472, ID_TE_SPLIT = 473, ID_TE_JOIN = 474, ID_TE_DELSEG = 475, ID_TE_UNDO = 476,   // v0.5.9 track editing
     ID_MAP_SAVE = 160, ID_MAP_SAVEAS = 161, ID_MAP_EXPORT = 162, ID_MAP_BACKUP = 163, ID_MAP_RESET = 164, ID_MAP_OPEN = 165, ID_MAP_OPENEXP = 166
 };
-enum { ME_NAME = 501, ME_CAT = 502, ME_FLOOR = 503, ME_BODY = 504, ME_SAVE = 505, ME_CANCEL = 506, ME_DELETE = 507, ME_LBL = 508, ME_SOURCE = 509, ME_SRCLBL = 510 };
+enum { ME_NAME = 501, ME_CAT = 502, ME_FLOOR = 503, ME_BODY = 504, ME_SAVE = 505, ME_CANCEL = 506, ME_DELETE = 507, ME_LBL = 508, ME_SOURCE = 509, ME_SRCLBL = 510, ME_TYPE = 511, ME_TYPELBL = 512 };   // ME_TYPE: loose-loot type dropdown (v0.7.7)
 
 struct MeEdit {
     int kind = ME_NONE; int idx = -1; bool isNew = false, ok = false, del = false;
     MapDef* m = nullptr;
     double x = 0, z = 0, y = 0; int fl = -1, layer = L_CACHE, poiKind = P_DOOR, poiTier = 0;
     std::wstring title, text, source;   // source = optional loot JSON "source" (tarkov.dev / …)
+    int ltype = -1;   // loose-loot type tag (LT_*), -1 = not set
     bool team = false; std::wstring teamId; int teamCat = 0;   // v0.6.3: item of the shared team layer (part_team.cpp)
 };
 static void TeamApplyEdit(MeEdit& st); static bool TeamTargetOn(); static void TeamMenuTop(HMENU menu, MapDef* m, int sx, int sy); static void TeamMenuMid(HMENU menu, bool builtinHit);
@@ -105,7 +106,7 @@ static MeHit MapEditHit(MapDef* m, float sx, float sy) {
     }
     for (int i = 0; i < (int)m->pts.size(); i++) {
         auto& p = m->pts[i]; if (!((g_layers >> p.layer) & 1) && g_layers != 0) { /* still allow hit when layer off? skip */ }
-        if (!((g_layers >> p.layer) & 1)) continue;
+        if (!((g_layers >> p.layer) & 1) || !TypeOk(p)) continue;
         if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue;
         double d = Dist(p.x, p.z); if (d < best) { best = d; h = {ME_LOOT, i, p.x, p.z}; }
     }
@@ -196,6 +197,8 @@ static void MeLayout(HWND h) {
     mv(ME_LBL, m, y, W - 2 * m, 18); y += 22;
     mv(ME_NAME, m, y, W - 2 * m, row); y += row + 8;
     mv(ME_CAT, m, y, (W - 2 * m - 8) / 2, row); mv(ME_FLOOR, m + (W - 2 * m - 8) / 2 + 8, y, (W - 2 * m - 8) / 2, row); y += row + 8;
+    if (loot) { mv(ME_TYPELBL, m, y + 4, 56, 18); mv(ME_TYPE, m + 56, y, W - 2 * m - 56, row); y += row + 8; }
+    else { mv(ME_TYPELBL, 0, 0, 0, 0); mv(ME_TYPE, 0, 0, 0, 0); }
     if (loot) {
         mv(ME_SRCLBL, m, y, 56, 18); mv(ME_SOURCE, m + 56, y - 2, W - 2 * m - 56, row); y += row + 8;
     } else {
@@ -215,6 +218,8 @@ static LRESULT CALLBACK MeEditProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         QCtl(h, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, ME_FLOOR);
         QCtl(h, L"STATIC", L"Source", 0, ME_SRCLBL);
         QCtl(h, L"EDIT", st->source.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, ME_SOURCE, WS_EX_CLIENTEDGE);
+        QCtl(h, L"STATIC", L"Type", 0, ME_TYPELBL);
+        QCtl(h, L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, ME_TYPE);
         QCtl(h, L"EDIT", st->text.c_str(), WS_TABSTOP | ES_MULTILINE | ES_AUTOVSCROLL | ES_WANTRETURN | WS_VSCROLL, ME_BODY, WS_EX_CLIENTEDGE);
         QCtl(h, L"BUTTON", L"Save", WS_TABSTOP | BS_DEFPUSHBUTTON, ME_SAVE);
         QCtl(h, L"BUTTON", st->isNew ? L"" : L"Delete", WS_TABSTOP, ME_DELETE);
@@ -224,6 +229,10 @@ static LRESULT CALLBACK MeEditProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (st->kind == ME_LOOT) MeFillCatLoot(GetDlgItem(h, ME_CAT), st->layer);
         else MeFillCatPoi(GetDlgItem(h, ME_CAT), st->poiKind);
         MeFillFloorCombo(GetDlgItem(h, ME_FLOOR), st->m, st->fl);
+        { HWND tc = GetDlgItem(h, ME_TYPE); SendMessageW(tc, CB_ADDSTRING, 0, (LPARAM)L"(not set)"); for (int i = 0; i < LT_COUNT; i++) SendMessageW(tc, CB_ADDSTRING, 0, (LPARAM)LTTITLE[i]);
+          SendMessageW(tc, CB_SETCURSEL, st->ltype >= 0 && st->ltype < LT_COUNT ? st->ltype + 1 : 0, 0);
+        bool showT = st->kind == ME_LOOT; ShowWindow(tc, showT ? SW_SHOW : SW_HIDE); ShowWindow(GetDlgItem(h, ME_TYPELBL), showT ? SW_SHOW : SW_HIDE);
+          }   // the Type dropdown stays usable for every loot category; the type is only stored for loose-loot categories
         SendMessageW(GetDlgItem(h, ME_NAME), EM_SETCUEBANNER, TRUE, (LPARAM)L"Name / title");
         SendMessageW(GetDlgItem(h, ME_SOURCE), EM_SETCUEBANNER, TRUE, (LPARAM)L"Source (tarkov.dev, …)");
         if (st->kind != ME_LOOT) {
@@ -248,6 +257,7 @@ static LRESULT CALLBACK MeEditProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 st->source = QTrim(QGetText(GetDlgItem(h, ME_SOURCE)));
                 int c = (int)SendMessageW(GetDlgItem(h, ME_CAT), CB_GETCURSEL, 0, 0);
                 if (c < 0) c = L_CACHE; st->layer = c;
+                { int t = (int)SendMessageW(GetDlgItem(h, ME_TYPE), CB_GETCURSEL, 0, 0); st->ltype = IsLooseLayer(st->layer) && t > 0 ? t - 1 : (IsLooseLayer(st->layer) ? -1 : st->ltype); }
                 if (st->title.empty()) st->title = LTITLE[st->layer];
             } else if (st->kind == ME_POI) {
                 int c = (int)SendMessageW(GetDlgItem(h, ME_CAT), CB_GETCURSEL, 0, 0);
@@ -274,7 +284,7 @@ static bool MeRunDialog(HWND owner, MeEdit& st) {
     std::wstring title = std::wstring(st.team ? L"Team layer: " : L"") + (st.isNew ? L"Add " : L"Edit ");
     title += st.kind == ME_LOOT ? L"loot" : st.kind == ME_POI ? L"POI / door" : (st.team && st.teamCat == 1 ? L"flag" : L"note");
     title += L" - Mini Map Quest";
-    int w = 440, hh = st.kind == ME_LOOT ? 360 : 320;
+    int w = 440, hh = st.kind == ME_LOOT ? 394 : 320;
     RECT wr; GetWindowRect(owner ? owner : GetDesktopWindow(), &wr);
     int x = wr.left + (wr.right - wr.left - w) / 2, y = wr.top + (wr.bottom - wr.top - hh) / 2;
     HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, L"MiniMapQuestMapEditWnd", title.c_str(),
@@ -308,10 +318,10 @@ static void MeApplyResult(MeEdit& st) {
         if (!EnsureOwnLoot(*m, &err)) { MeInfo(g_hwnd, L"Could not create own loot file: " + err); return; }
         if (st.isNew) {
             LPoint p; p.layer = st.layer; p.x = st.x; p.z = st.z; p.y = st.y; p.fl = st.fl; p.text = st.title.empty() ? std::wstring(LTITLE[st.layer]) : st.title; p.card = st.text; p.source = st.source;
-            p.author = LootAuthor(); p.whenMs = NowMs(); m->pts.push_back(p); m->ptsY = true;
+            p.author = LootAuthor(); p.whenMs = NowMs(); if (IsLooseLayer(p.layer)) p.type = st.ltype; m->pts.push_back(p); m->ptsY = true;
         } else if (st.idx >= 0 && st.idx < (int)m->pts.size()) {
             auto& p = m->pts[st.idx]; p.layer = st.layer; p.fl = st.fl; p.text = st.title.empty() ? std::wstring(LTITLE[st.layer]) : st.title; p.card = st.text; p.source = st.source;
-            p.author = LootAuthor(); p.whenMs = NowMs(); p.fresh = false;
+            p.author = LootAuthor(); p.whenMs = NowMs(); p.fresh = false; if (IsLooseLayer(p.layer)) p.type = st.ltype;
         }
         SaveLootAny(*m, &err);
     } else if (st.kind == ME_POI) {
@@ -479,7 +489,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     if (cmd == ID_ME_MOVE && hit.kind == ME_LOOT) { g_lootMove = hit.idx; g_lootMoveMap = m->key; g_menu = 0; Notice(L"click the new spot for this loot spot (Esc cancels)"); Present(); return; }
     if (cmd == ID_ME_EDIT && hit.kind != ME_NONE && hit.kind != ME_PIN && hit.kind != ME_TRK) {
         MeEdit st; st.m = m; st.kind = hit.kind; st.idx = hit.idx; st.isNew = false; st.x = hit.x; st.z = hit.z; st.fl = curFl;
-        if (hit.kind == ME_LOOT) { auto& p = m->pts[hit.idx]; st.layer = p.layer; st.fl = p.fl; st.title = p.text; st.text = p.card; st.y = p.y; st.source = p.source; }
+        if (hit.kind == ME_LOOT) { auto& p = m->pts[hit.idx]; st.layer = p.layer; st.fl = p.fl; st.title = p.text; st.text = p.card; st.y = p.y; st.source = p.source; st.ltype = p.type; }
         else if (hit.kind == ME_POI) { auto& p = m->pois[hit.idx]; st.poiKind = p.kind; st.fl = p.fl; st.title = p.text; st.y = p.y; }
         else { auto& n = m->notes[hit.idx]; st.fl = n.fl; st.title = n.title; st.text = n.text; st.y = n.y; }
         MapEditOpen(st); return;

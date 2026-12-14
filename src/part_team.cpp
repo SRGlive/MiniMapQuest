@@ -4,14 +4,15 @@
 // Team items live in data\team\<room id>\<map>.json (one file per map) + history.jsonl. Sync = last write wins per item
 // (newest "updated", then author id). Deletes are soft (tombstones) so any change can be restored. Edits made while offline
 // stay in the send queue and are re-offered on reconnect: members swap summaries (id + updated) and send what the other lacks.
-struct TeamItem { std::wstring id, kind, map, title, text, author, aid; int cat = 0, fl = -1; double x = 0, y = 0, z = 0; long long created = 0, updated = 0; int rev = 0; bool deleted = false; };
+struct TeamItem { std::wstring id, kind, map, title, text, author, aid; int cat = 0, fl = -1; double x = 0, y = 0, z = 0; long long created = 0, updated = 0; int rev = 0; bool deleted = false; int ltype = -1; };   // ltype = loose-loot type tag (LT_*), -1 = not set
 static JV TeamToJson(const TeamItem& t) { JV o = JV::Obj(); o.set("id", JV::Str(QU8(t.id))); o.set("kind", JV::Str(QU8(t.kind))); o.set("map", JV::Str(QU8(t.map))); o.set("cat", JV::Num(t.cat)); o.set("fl", JV::Num(t.fl));
     o.set("x", JV::Num(round(t.x * 100) / 100)); o.set("y", JV::Num(round(t.y * 100) / 100)); o.set("z", JV::Num(round(t.z * 100) / 100)); o.set("title", JV::Str(QU8(t.title))); o.set("text", JV::Str(QU8(t.text)));
-    o.set("author", JV::Str(QU8(t.author))); o.set("aid", JV::Str(QU8(t.aid))); o.set("created", JV::Num((double)t.created)); o.set("updated", JV::Num((double)t.updated)); o.set("rev", JV::Num(t.rev)); o.set("del", JV::Bool(t.deleted)); return o; }
+    o.set("author", JV::Str(QU8(t.author))); o.set("aid", JV::Str(QU8(t.aid))); o.set("created", JV::Num((double)t.created)); o.set("updated", JV::Num((double)t.updated)); o.set("rev", JV::Num(t.rev)); o.set("del", JV::Bool(t.deleted)); if (t.ltype >= 0 && t.ltype < LT_COUNT) o.set("ltype", JV::Str(QU8(LTNAME[t.ltype]))); return o; }
 static bool TeamFromJson(const JV& o, TeamItem& t) { if (o.t != JV::OBJ) return false; t = TeamItem(); t.id = JS(o, "id"); t.kind = JS(o, "kind"); t.map = JS(o, "map"); t.cat = (int)JN(o, "cat"); t.fl = (int)JN(o, "fl", -1);
     t.x = JN(o, "x"); t.y = JN(o, "y"); t.z = JN(o, "z"); t.title = JS(o, "title").substr(0, 80); t.text = JS(o, "text").substr(0, 600); t.author = JS(o, "author").substr(0, 24); t.aid = JS(o, "aid");
     t.created = (long long)JN(o, "created"); t.updated = (long long)JN(o, "updated"); t.rev = (int)JN(o, "rev"); const JV* d = o.get("del"); t.deleted = d && d->t == JV::BOOL && d->b;
     if (t.id.empty() || t.id.size() > 40 || t.map.empty() || t.map.size() > 40 || t.map.find_first_of(L"\\/:*?\"<>|.") != std::wstring::npos) return false;
+    t.ltype = LootTypeFromName(JS(o, "ltype"));
     if (t.kind != L"loot" && t.kind != L"poi" && t.kind != L"note") return false; if (t.kind == L"loot") t.cat = std::clamp(t.cat, 0, (int)L_COUNT - 1); if (t.kind == L"poi") t.cat = std::clamp(t.cat, 0, 5); if (t.kind == L"note") t.cat = std::clamp(t.cat, 0, 1); return true; }
 static bool TeamNewer(const TeamItem& a, const TeamItem& b) { return a.updated != b.updated ? a.updated > b.updated : a.aid > b.aid; }   // a beats b
 static bool TeamSame(const TeamItem& a, const TeamItem& b) { return a.updated == b.updated && a.aid == b.aid; }
@@ -142,7 +143,7 @@ static void TeamApplyEdit(MeEdit& st) {   // result of the normal edit window fo
     TeamItem t; if (!st.isNew) { TeamItem* cur = g_team.Find(st.teamId); if (!cur) { Notice(L"Team layer: that item is gone"); return; } t = *cur; }
     if (st.del) { t.deleted = true; g_team.Local(t, L"deleted"); Notice(L"Team item deleted (Recent team changes can restore it)"); MpRefresh(); return; }
     t.map = st.m->key; t.x = st.x; t.z = st.z; t.y = st.y; t.fl = st.fl; t.title = st.title.substr(0, 80); t.text = st.text.substr(0, 600); t.deleted = false;
-    if (st.kind == ME_LOOT) { t.kind = L"loot"; t.cat = st.layer; if (!st.source.empty() && t.text.find(st.source) == std::wstring::npos) t.text = (t.text.empty() ? L"" : t.text + L"\n") + L"source: " + st.source; }
+    if (st.kind == ME_LOOT) { t.kind = L"loot"; t.cat = st.layer; t.ltype = IsLooseLayer(st.layer) ? st.ltype : -1; if (!st.source.empty() && t.text.find(st.source) == std::wstring::npos) t.text = (t.text.empty() ? L"" : t.text + L"\n") + L"source: " + st.source; }
     else if (st.kind == ME_POI) { t.kind = L"poi"; t.cat = st.poiKind; } else { t.kind = L"note"; t.cat = st.teamCat; }
     if (t.title.empty()) t.title = TeamKindText(t);
     g_team.Local(t, L""); Notice(st.isNew ? (g_mp.State() == 2 ? L"Team item added - sent to the room" : L"Team item added - will be sent when the room is back online") : L"Team item saved"); MpRefresh(); }
@@ -202,7 +203,7 @@ static bool TeamMenuCmd(int cmd, MapDef* m, double wx, double wz, const MeHit& h
     if (cmd == ID_TM_HIST) { TeamHistWindow(); return true; }
     if (cmd == ID_TM_DEL) { TeamItem* t = g_team.Find(g_tmHit); if (!t) return true; TeamItem n = *t; n.deleted = true; g_team.Local(n, L"deleted"); Notice(L"Team item deleted (Recent team changes can restore it)"); MpRefresh(); return true; }
     if (cmd == ID_TM_EDIT) { TeamItem* t = g_team.Find(g_tmHit); if (!t) return true; MeEdit st; st.m = m; st.team = true; st.teamId = t->id; st.isNew = false; st.x = t->x; st.z = t->z; st.y = t->y; st.fl = t->fl;
-        st.title = t->title; st.text = t->text; st.teamCat = t->cat; if (t->kind == L"loot") { st.kind = ME_LOOT; st.layer = t->cat; } else if (t->kind == L"poi") { st.kind = ME_POI; st.poiKind = t->cat; } else st.kind = ME_NOTE;
+        st.title = t->title; st.text = t->text; st.teamCat = t->cat; if (t->kind == L"loot") { st.kind = ME_LOOT; st.layer = t->cat; st.ltype = t->ltype; } else if (t->kind == L"poi") { st.kind = ME_POI; st.poiKind = t->cat; } else st.kind = ME_NOTE;
         MapEditOpen(st); return true; }
     if (cmd == ID_TM_FLAG) { MeEdit st; st.m = m; st.team = true; st.isNew = true; st.kind = ME_NOTE; st.teamCat = 1; st.x = hit.x; st.z = hit.z; st.fl = CurFloor(m); std::wstring what;
         if (hit.kind == ME_LOOT && hit.idx >= 0 && hit.idx < (int)m->pts.size()) { what = m->pts[hit.idx].text; st.y = m->pts[hit.idx].y; st.fl = m->pts[hit.idx].fl; }
@@ -390,17 +391,17 @@ static void LootEditShare() {   // Loot menu: send the spots I added alone to th
     int n = 0;
     for (auto& m : g_maps) { if (m.ownLoot) continue; std::vector<int> add, del; LootDiff(m, add, del); bool ch = false;
         for (int i : add) { LPoint& p = m.pts[i]; if (p.method == L"shared") continue;
-            TeamItem t; t.kind = L"loot"; t.map = m.key; t.cat = p.layer; t.x = p.x; t.y = p.y; t.z = p.z; t.fl = p.fl; t.title = p.text.substr(0, 80); t.text = p.card.substr(0, 600);
+            TeamItem t; t.kind = L"loot"; t.map = m.key; t.cat = p.layer; t.x = p.x; t.y = p.y; t.z = p.z; t.fl = p.fl; t.title = p.text.substr(0, 80); t.text = p.card.substr(0, 600); t.ltype = p.type;
             if (g_team.Local(t, L"")) { p.method = L"shared"; n++; ch = true; } }
         if (ch) { std::wstring e; SaveLootAny(m, &e); } }
     Notice(n ? L"Shared " + std::to_wstring(n) + L" loot spot(s) with the team" : L"No unshared loot spots of yours to send"); MpRefresh(); Present(); }
 static JV LootEntryJson(const MapDef& m, const LPoint& p, const std::wstring& author, long long t, bool team) {
     JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[p.layer]))); o.set("x", JV::Num(round(p.x * 100) / 100)); o.set("z", JV::Num(round(p.z * 100) / 100)); o.set("y", JV::Num(round(p.y * 100) / 100));
     o.set("floor", JV::Str(p.fl < 0 || p.fl >= (int)m.floors.size() ? "ground" : QU8(m.floors[p.fl].id))); o.set("name", JV::Str(QU8(p.text)));
-    if (!p.card.empty()) o.set("note", JV::Str(QU8(p.card))); o.set("author", JV::Str(QU8(author))); o.set("t", JV::Num((double)t)); if (team) o.set("team", JV::Bool(true)); return o; }
+    if (!p.card.empty()) o.set("note", JV::Str(QU8(p.card))); o.set("author", JV::Str(QU8(author))); o.set("t", JV::Num((double)t)); if (team) o.set("team", JV::Bool(true)); if (p.type >= 0 && p.type < LT_COUNT) o.set("type", JV::Str(QU8(LTNAME[p.type]))); return o; }
 // Everything of mine worth sharing: loot edits per map (+ team loot items while in a room). Returns the number of entries.
 static int LootLayerBuild(JV& root, bool withTeam = true, long long since = 0) {
-    root = JV::Obj(); root.set("schema", JV::Num(1)); root.set("app", JV::Str("Mini Map Quest")); root.set("kind", JV::Str("loot-layer")); root.set("version", JV::Str("0.7.0"));
+    root = JV::Obj(); root.set("schema", JV::Num(1)); root.set("app", JV::Str("Mini Map Quest")); root.set("kind", JV::Str("loot-layer")); root.set("version", JV::Str(MMQ_VER_A));
     root.set("exported", JV::Str(QU8(QNow()))); root.set("exportedMs", JV::Num((double)NowMs())); root.set("by", JV::Str(QU8(LootAuthor())));
     JV maps = JV::Obj(); int n = 0;
     for (auto& m : g_maps) { JV da = JV::Arr(), aa = JV::Arr();
@@ -408,7 +409,7 @@ static int LootLayerBuild(JV& root, bool withTeam = true, long long since = 0) {
             for (int i : del) { auto& p = m.basePts[i]; JV o = JV::Obj(); o.set("category", JV::Str(QU8(LNAME[p.layer]))); o.set("x", JV::Num(round(p.x * 100) / 100)); o.set("z", JV::Num(round(p.z * 100) / 100)); o.set("name", JV::Str(QU8(p.text))); da.a.push_back(o); n++; }
             for (int i : add) { auto& p = m.pts[i]; if (since > 0 && p.whenMs <= since) continue; aa.a.push_back(LootEntryJson(m, p, p.author.empty() ? LootAuthor() : p.author, p.whenMs, false)); n++; } }
         if (withTeam && TeamActive()) for (auto& kv : g_team.items) { const TeamItem& t = kv.second; if (t.deleted || t.kind != L"loot" || t.map != m.key) continue;
-            LPoint p; p.layer = std::clamp(t.cat, 0, (int)L_COUNT - 1); p.x = t.x; p.z = t.z; p.y = t.y; p.fl = t.fl; p.text = t.title; p.card = t.text; aa.a.push_back(LootEntryJson(m, p, t.author, t.updated, true)); n++; }
+            LPoint p; p.layer = std::clamp(t.cat, 0, (int)L_COUNT - 1); p.x = t.x; p.z = t.z; p.y = t.y; p.fl = t.fl; p.text = t.title; p.card = t.text; p.type = t.ltype; aa.a.push_back(LootEntryJson(m, p, t.author, t.updated, true)); n++; }
         if (aa.a.empty() && da.a.empty()) continue; JV mo = JV::Obj(); mo.set("added", aa); mo.set("deleted", da); maps.set(QU8(m.key), mo); }
     root.set("maps", maps); return n; }
 // Merge a friend's file into my loot edits: same spot (same category, within LOOT_NEAR, same floor) = same entry, the newest edit wins and keeps its author;
@@ -426,14 +427,14 @@ static LootSyncStat LootMergeLayer(const JV& root) {
                 if (shipped) { m->pts.erase(m->pts.begin() + i); st.removed++; ch = true; } break; } }
         if (aa && aa->t == JV::ARR) for (auto& o : aa->a) { if (o.t != JV::OBJ) continue; std::wstring cat = JS(o, "category"); int li = -1; for (int i = 0; i < L_COUNT; i++) if (cat == LNAME[i]) li = i; if (li < 0) continue;
             double x = LeN(o, "x"), z = LeN(o, "z"), y = LeN(o, "y"); long long t = (long long)LeN(o, "t"); std::wstring name = JS(o, "name").substr(0, 80), note = JS(o, "note").substr(0, 600), au = JS(o, "author").substr(0, 24); if (au.empty()) au = L"a friend";
-            int fi = FloorIdToIndex(*m, JS(o, "floor")); if (fi < 0) fi = -1; if (name.empty()) name = LTITLE[li];
+            int fi = FloorIdToIndex(*m, JS(o, "floor")); if (fi < 0) fi = -1; if (name.empty()) name = LTITLE[li]; int ty = LootTypeFromName(JS(o, "type"));
             std::vector<int> mine, dd; { std::vector<int> add; LootDiff(*m, add, dd); mine = add; }   // only spots that are mine / already synced can be matched, never shipped ones
             int hit = -1; for (int i : mine) { LPoint& p = m->pts[i]; if (p.layer == li && p.fl == fi && fabs(p.x - x) <= LOOT_NEAR && fabs(p.z - z) <= LOOT_NEAR) { hit = i; break; } }
             std::wstring card = note; if (card.empty() || card.find(L"Found by ") == std::wstring::npos) card = note + (note.empty() ? L"" : L"\n") + L"Found by " + au + L", " + TeamTime(t);
             if (hit >= 0) { LPoint& p = m->pts[hit];
-                if (t > p.whenMs && (p.text != name || p.layer != li || fabs(p.x - x) > 0.011 || fabs(p.z - z) > 0.011)) { p.text = name; p.card = card; p.x = x; p.z = z; p.y = y; p.author = au; p.whenMs = t; p.fresh = true; st.updated++; ch = true; }
+                if (t > p.whenMs && (p.text != name || p.layer != li || fabs(p.x - x) > 0.011 || fabs(p.z - z) > 0.011 || (ty >= 0 && ty != p.type))) { p.text = name; p.card = card; p.x = x; p.z = z; p.y = y; p.author = au; p.whenMs = t; p.fresh = true; if (ty >= 0) p.type = ty; st.updated++; ch = true; }
                 else { if (t > p.whenMs) { p.whenMs = t; p.author = au; ch = true; } st.same++; } }
-            else { LPoint p; p.layer = li; p.x = x; p.z = z; p.y = y; p.fl = fi; p.text = name; p.card = card; p.author = au; p.whenMs = t; p.fresh = true; m->pts.push_back(p); st.added++; ch = true; } }
+            else { LPoint p; p.layer = li; p.x = x; p.z = z; p.y = y; p.fl = fi; p.text = name; p.card = card; p.author = au; p.whenMs = t; p.fresh = true; p.type = ty; m->pts.push_back(p); st.added++; ch = true; } }
         if (ch) { m->ptsY = true; std::wstring e; SaveLootAny(*m, &e); } }
     return st; }
 static void LootClearFresh() { for (auto& m : g_maps) { bool ch = false; for (auto& p : m.pts) if (p.fresh) { p.fresh = false; ch = true; } if (ch && !m.ownLoot) { std::wstring e; SaveLootAny(m, &e); } } }
@@ -561,6 +562,37 @@ static int LootEditSelfTest(const std::wstring& out) {
     { std::string bad = "{ not json"; HANDLE h = CreateFileW(lootFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h != INVALID_HANDLE_VALUE) { QMkDirs(LootEditsDir()); DWORD w; WriteFile(h, bad.data(), (DWORD)bad.size(), &w, nullptr); CloseHandle(h); } }
     { QMkDirs(LootEditsDir()); std::string j = "{\"schema\":1,\"deleted\":[{\"category\":\"cache\",\"x\":99999,\"z\":99999}],\"added\":[{\"category\":\"nonsense\",\"x\":1,\"z\":1}]}"; HANDLE h = CreateFileW(lootFile.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(h, j.data(), (DWORD)j.size(), &w, nullptr); CloseHandle(h); }
       MapDef t = reload(); C(t.pts.size() == n0, L"a deleted entry that matches nothing and an unknown category change nothing"); }
+    // ---- v0.7.7 loose-loot type tags
+    { int typed = 0, loose = 0, kc = 0, ktyped = 0, contTyped = 0;
+      for (auto& p : m->basePts) { if (IsLooseLayer(p.layer)) { loose++; if (p.type >= 0) typed++; if (p.layer == L_KEY) { kc++; if (p.type == LT_KEYS) ktyped++; } } else if (p.type >= 0) contTyped++; }
+      C(loose > 0 && typed * 10 >= loose * 9, L"type tags: pre-filled from maps\\" + m->key + L".loottypes.txt for " + std::to_wstring(typed) + L" of " + std::to_wstring(loose) + L" loose-loot spots");
+      C(kc == 0 || ktyped * 2 >= kc, L"type tags: key spawns are mostly Keys (" + std::to_wstring(ktyped) + L" of " + std::to_wstring(kc) + L")");
+      C(contTyped == 0, L"type tags: containers carry no type");
+      C(LootTypeFromName(L"tech") == LT_TECH && LootTypeFromName(L"weaponparts") == LT_WPARTS && LootTypeFromName(L"nope") == -1 && LT_COUNT == 9, L"type tags: the nine type names");
+      // add a loose spot with a type, save, reload
+      LootEditsClear(*m); int idx = -1; for (size_t i = 0; i < m->pts.size(); i++) if (m->pts[i].layer == L_LOOSE) { idx = (int)i; break; }
+      { LPoint p; p.layer = L_LOOSE; p.x = m->pts[0].x + 77; p.z = m->pts[0].z + 77; p.fl = -1; p.text = L"Selftest: typed spot"; p.type = LT_TECH; p.author = L"Tester"; p.whenMs = NowMs(); m->pts.push_back(p); }
+      std::wstring e2; SaveLootAny(*m, &e2); MapDef t = reload(); bool got = false; for (auto& p : t.pts) if (p.text == L"Selftest: typed spot" && p.type == LT_TECH) got = true;
+      std::string raw; ReadAll(lootFile, raw); C(got && raw.find("\"type\": \"tech\"") != std::string::npos, L"type tags: an added loose spot keeps its type in data\\lootedits and after reload");
+      // change only the type of a shipped loose spot: counts as an edit, survives reload, reset brings the shipped type back
+      if (idx >= 0) { int shipped = m->pts[idx].type; m->pts[idx].type = shipped == LT_MED ? LT_AMMO : LT_MED; int want = m->pts[idx].type; double sx = m->pts[idx].x, sz = m->pts[idx].z;
+          C(LootEditCount(*m) >= 2, L"type tags: changing only the type of a shipped spot is an edit"); SaveLootAny(*m, &e2); MapDef t2 = reload(); bool ok2 = false;
+          for (auto& p : t2.pts) if (p.layer == L_LOOSE && fabs(p.x - sx) < 0.006 && fabs(p.z - sz) < 0.006 && p.type == want) ok2 = true;
+          C(ok2, L"type tags: the changed type of a shipped spot survives reload");
+          LootEditsClear(*m); bool back = false; for (auto& p : m->pts) if (p.layer == L_LOOSE && fabs(p.x - sx) < 0.006 && fabs(p.z - sz) < 0.006 && p.type == shipped) back = true; C(back, L"type tags: reset brings the shipped type back"); }
+      // type filter
+      LPoint lp; lp.layer = L_LOOSE; lp.type = LT_TECH; LPoint cp; cp.layer = L_CACHE; int save = g_lootTypes;
+      g_lootTypes = LT_ALLMASK & ~(1 << LT_TECH); bool h1 = !TypeOk(lp), h2 = TypeOk(cp); g_lootTypes = LT_ALLMASK; bool h3 = TypeOk(lp); g_lootTypes = save;
+      C(h1 && h2 && h3, L"type filter: unticking Tech hides Tech loose spots, never containers; all ticked shows everything");
+      // .mmqloot carries the type; merging brings it over
+      LootEditsClear(*m); { LPoint p; p.layer = L_LOOSE; p.x = m->pts[0].x - 77; p.z = m->pts[0].z - 77; p.fl = -1; p.text = L"Selftest: friend meds"; p.type = LT_MED; p.author = L"Friend"; p.whenMs = NowMs(); m->pts.push_back(p); }
+      JV lay; LootLayerBuild(lay, false); std::string ls; JWrite(lay, ls, 0); C(ls.find("\"type\":\"medical\"") != std::string::npos || ls.find("\"type\": \"medical\"") != std::string::npos, L"type tags: the .mmqloot loot layer carries the type");
+      LootEditsClear(*m); LootMergeLayer(lay); bool mg = false; for (auto& p : m->pts) if (p.text == L"Selftest: friend meds" && p.type == LT_MED) mg = true;
+      MapDef t3 = reload(); bool mg2 = false; for (auto& p : t3.pts) if (p.text == L"Selftest: friend meds" && p.type == LT_MED) mg2 = true;
+      C(mg && mg2, L"type tags: merging a friend's loot layer brings the type over (and it is saved)");
+      // team item json round trip
+      { TeamItem ti; ti.id = L"t1"; ti.kind = L"loot"; ti.map = L"customs"; ti.cat = L_LOOSE; ti.ltype = LT_PROV; TeamItem to; bool ok = TeamFromJson(TeamToJson(ti), to); C(ok && to.ltype == LT_PROV, L"type tags: a team loot item keeps its type through the team layer JSON"); }
+      LootEditsClear(*m); }
     DeleteFileW(lootFile.c_str());
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }
 

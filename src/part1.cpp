@@ -1,9 +1,10 @@
-// Mini Map Quest 0.7.0 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
+// Mini Map Quest 0.7.7 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
 // It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
 // Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
 #define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
 #define MMQ_OSS 1      // open-source build: no PowerShell add-on, first-run privacy choice, map-data download
-#define MMQ_VER L"0.7.0"   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
+#define MMQ_VER L"0.7.7"
+#define MMQ_VER_A "0.7.7"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -25,6 +26,7 @@
 #include <set>
 #include <map>
 #include <array>
+#include <tuple>
 #include <cstring>
 #include <cmath>
 #include <cstdio>
@@ -71,6 +73,7 @@ struct Label { double x, z; std::wstring text; };
 struct LPoint { int layer; double x, z, y; std::wstring text, card; int fl = -1;   // fl = floor index from y (-1 ground / unknown)
     std::wstring id, source, method; bool needsReview = false; std::vector<std::wstring> plans;   // optional own-loot JSON fields (data\\loot)
     std::wstring author; long long whenMs = 0; bool fresh = false;   // loot edits: who found it, when (ms since 1970), highlighted as new since the last sync
+    int type = -1;   // loose-loot type tag (LT_*): -1 = not set (shown as Other)
 };
 enum { P_PLACE, P_EXIT, P_TRANSIT, P_BTR, P_SPAWN, P_DOOR };
 struct Poi { int kind, tier; double x, z; std::wstring text; double y = 0; int fl = -1; };   // y optional; fl = floor (-1 ground) like LPoint
@@ -101,6 +104,14 @@ static const Color LCOL[L_COUNT] = {Color(255, 255, 196, 0), Color(255, 70, 215,
     Color(255, 60, 210, 165), Color(255, 175, 175, 255), Color(255, 80, 150, 255), Color(255, 250, 215, 120), Color(255, 255, 110, 20),
     Color(255, 160, 180, 90), Color(255, 255, 100, 210)};
 static bool Clickable(int li) { return li == L_KEY || li == L_VALUABLE || li == L_CACHE; }
+// loose-loot type tags (v0.7.7): what kind of loot a loose-loot spot (loose / valuable / key spawn) holds
+enum { LT_PROV, LT_TECH, LT_VAL, LT_MED, LT_WPARTS, LT_AMMO, LT_KEYS, LT_BARTER, LT_OTHER, LT_COUNT };
+static const int LT_ALLMASK = (1 << LT_COUNT) - 1;
+static const wchar_t* LTNAME[LT_COUNT] = {L"provisions", L"tech", L"valuables", L"medical", L"weaponparts", L"ammo", L"keys", L"barter", L"other"};
+static const wchar_t* LTTITLE[LT_COUNT] = {L"Provisions (food & water)", L"Tech", L"Valuables", L"Medical", L"Weapon parts", L"Ammo", L"Keys", L"Barter", L"Other"};
+static bool IsLooseLayer(int li) { return li == L_LOOSE || li == L_VALUABLE || li == L_KEY; }
+static int LootTypeFromName(const std::wstring& s) { for (int i = 0; i < LT_COUNT; i++) if (s == LTNAME[i]) return i; return -1; }
+static int g_lootTypes = LT_ALLMASK;   // Loot menu: loose-loot type filter (bit per LT_*)
 
 static void ToImg(const MapDef& m, double x, double z, double& u, double& v) {
     // tarkov.dev: latLng = [z, x]; rotate by coordinateRotation; Leaflet L.Transformation(sx, ox, -sz, oy) at 2^zoom.
@@ -129,7 +140,7 @@ static int FloorAt(const MapDef& m, double x, double y, double z) {
     return -1; }
 // Prefer data\loot\<map>.json (own editable loot+floor) when present; falls back to layers.txt. Defined after JSON parser (part_rest).
 static void ApplyOwnLoot(MapDef& m);
-static void ApplyLootEdits(MapDef& m); static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst); static int LootEditSelfTest(const std::wstring& out); static int LootE2E(const std::wstring& bus, const std::wstring& role);
+static void ApplyLootEdits(MapDef& m); static void ApplyLootTypes(MapDef& m); static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst); static int LootEditSelfTest(const std::wstring& out); static int LootE2E(const std::wstring& bus, const std::wstring& role);
 static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
 static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
@@ -216,6 +227,7 @@ static void LoadMaps() {
         for (int z = 4; z <= 8; z++) if (z > m.zoom && DirExists(md + L"\\tiles\\" + k + L"\\" + std::to_wstring(z))) m.tileLevels.push_back(z);
         LoadFloors(m, md);
         ApplyOwnLoot(m);
+        ApplyLootTypes(m);   // v0.7.7: pre-filled loose-loot type tags (maps\<map>.loottypes.txt)
         ApplyLootEdits(m);
         ApplyOwnPoi(m);
         ApplyOwnNotes(m);
