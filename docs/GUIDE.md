@@ -105,6 +105,14 @@ Quest manager (Quests button or tray): PvE, PvP and PvP Seasonal tabs, objective
 map. The details pane shows the quest line; 'Lines...' lists quests by line. Until line data exists
 every quest is grouped as '(no line data)'.
 
+Update loot from tarkov.dev (Loot menu, or the tray) downloads the current loot spots for your installed maps
+straight from the public tarkov.dev API (api.tarkov.dev) when you click it: locations, simple names, categories,
+floors and loose-loot types; no prices, no item lists. It is kept in data\tarkovdev and read instead of the
+map-data pack's loot (the pack files are not changed); your loot edits still apply on top. The progress window
+shows the download; if tarkov.dev does not answer, MMQ says why and offers the map-data pack (download, or Load
+from file). Tray > Use map-data pack loot again switches back. Loot data courtesy of tarkov.dev; loose-loot spots
+from SPT (CC BY-NC-SA 4.0).
+
 Update quests (the button in that window, or tray > Update quests from tarkov.dev) checks tarkov.dev
 only when you click it. MMQ asks api.tarkov.dev for the quest list and, if that GraphQL endpoint is
 unavailable, reads the same public lists from json.tarkov.dev (PvE, PvP and PvP Seasonal, including

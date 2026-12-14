@@ -118,6 +118,7 @@ fragment T on Task { id name normalizedName minPlayerLevel experience kappaRequi
 static std::string QRGqlBody() { std::string one; for (const char* p = QR_GQL; *p; p++) one += (*p == '\n' || *p == '\r' || *p == '\t') ? ' ' : *p; return std::string("{\"query\":\"") + one + "\"}"; }
 
 // HTTPS to api.tarkov.dev or json.tarkov.dev only. Redirects are not followed. http is set when the server answers.
+static volatile LONGLONG* g_qhProgress = nullptr;   // v0.7.7: bytes received so far (loot update progress window)
 static bool QHttps(const std::wstring& host, const std::wstring& path, const wchar_t* method, const std::string* reqBody, std::string& resp, std::wstring& err, int& http) {
     http = 0; resp.clear(); if (!QHostOk(host)) { err = L"refusing a connection to a host that is not tarkov.dev"; return false; }
     if (path.empty() || path[0] != L'/') { err = L"bad tarkov.dev path"; return false; }
@@ -135,7 +136,7 @@ static bool QHttps(const std::wstring& host, const std::wstring& path, const wch
         if (WinHttpSendRequest(req, hdr.c_str(), (DWORD)-1, reqBody && len ? (LPVOID)reqBody->data() : WINHTTP_NO_REQUEST_DATA, len, len, 0) && WinHttpReceiveResponse(req, nullptr)) {
             DWORD code = 0, sz = sizeof code; WinHttpQueryHeaders(req, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_HEADER_NAME_BY_INDEX, &code, &sz, WINHTTP_NO_HEADER_INDEX); http = (int)code;
             for (;;) { char buf[1 << 15]; DWORD n = 0; if (!WinHttpReadData(req, buf, sizeof buf, &n)) { err = L"connection lost while reading the answer"; resp.clear(); break; } if (!n) { ok = true; break; }
-                if (resp.size() + n > 32u * 1024u * 1024u) { err = L"the answer from tarkov.dev was larger than 32 MB and was discarded"; resp.clear(); break; } resp.append(buf, n); }
+                if (resp.size() + n > 32u * 1024u * 1024u) { err = L"the answer from tarkov.dev was larger than 32 MB and was discarded"; resp.clear(); break; } resp.append(buf, n); if (g_qhProgress) *g_qhProgress = (LONGLONG)resp.size(); }
         } else { DWORD e = GetLastError(); wchar_t b[96]; swprintf(b, 96, L"could not reach %ls (%lu)", host.c_str(), e); err = b; }
     } else err = L"could not open a connection to " + host;
     if (req) WinHttpCloseHandle(req); if (con) WinHttpCloseHandle(con); WinHttpCloseHandle(ses);

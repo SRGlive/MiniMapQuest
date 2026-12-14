@@ -102,7 +102,7 @@ static bool SaveOwnLoot(const MapDef& m, std::wstring* err) {
 // One line per shipped loose-loot spot: "<layer> <x> <z> <y> <type>", pre-filled at build time from tarkov.dev lootLoose item categories (only the type is stored).
 // Loaded onto the shipped points before data\lootedits is applied; a spot without a line stays untyped and counts as Other.
 static void ApplyLootTypes(MapDef& m) {
-    std::string s; if (!ReadAll(g_dir + L"\\maps\\" + m.key + L".loottypes.txt", s)) return;
+    std::string s; if (!ReadAll(LootTypesFile(m.key), s)) return;   // v0.7.7: tarkov.dev API copy when present
     std::map<std::tuple<int, long long, long long, long long>, int> tab;
     auto key = [](int li, double x, double z, double y) { return std::make_tuple(li, (long long)llround(x * 100), (long long)llround(z * 100), (long long)llround(y * 100)); };
     for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
@@ -542,7 +542,7 @@ static int g_qlCat = 0, g_qlRank = 0, g_qlPt = -1;   // g_qlCat: loot layer, or 
 static std::wstring g_qlMap, g_qlBuddy;
 static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
 enum { B_MP_CREATE = 1200, B_MP_JOIN, B_MP_LEAVE, B_MP_COPY, B_MP_ROUTES, B_MP_SENDPOS, B_MP_ALLOW, B_MP_TARGET, B_MP_HIST, B_MP_EXPORT, B_MP_EXPORTALL, B_MP_IMPORT, B_MP_CLEAR, B_MP_FRIEND0 = 1220 };
-enum { B_LEDIT = 1300, B_LRESET, B_LSHARE, B_LBACKUP, B_LSYNC, B_LTYPE0 = 1310, B_LTYPEALL = 1320 };   // B_LTYPE0 + type: loose-loot type filter   // Loot menu: add loot found / reset loot edits / share my loot edits to the team   // multiplayer panel rows (tray command ids stay in part_net.cpp)
+enum { B_LEDIT = 1300, B_LRESET, B_LSHARE, B_LBACKUP, B_LSYNC, B_LAPI = 1306, B_LTYPE0 = 1310, B_LTYPEALL = 1320 };   // B_LTYPE0 + type: loose-loot type filter   // Loot menu: add loot found / reset loot edits / share my loot edits to the team   // multiplayer panel rows (tray command ids stay in part_net.cpp)
 static Color MpAccent() { return Color(255, 232, 64, 74); }   // red highlight for the Multiplayer button and its panel border
 static const int NHK = 13;
 static int g_scheme = 0;   // [controls] scheme: 0 numpad (default), 1 laptop arrow keys, 2 custom. Only the selected scheme is registered.
@@ -784,7 +784,8 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
           v.push_back({B_LRESET, RectF(px + 6 + cw, ey, cw - 4, rh - 1), L"Reset loot edits", L"Removes your added, moved, renamed and deleted loot spots on this map; the shipped loot comes back", Color(255, 255, 170, 120), false, -6});
           v.push_back({B_LBACKUP, RectF(px + 6, ey + rh, cw - 4, rh - 1), L"Back up loot layer...", L"Saves your loot edits (and the team loot layer, when you are in a room) to one small .mmqloot file with author and times", Color(255, 150, 220, 255), false, -6});
           v.push_back({B_LSYNC, RectF(px + 6 + cw, ey + rh, cw - 4, rh - 1), L"Sync with friend's loot...", L"Pick a friend's .mmqloot file and merge it into yours: same spots are matched, the newest edit wins, new spots are highlighted", Color(255, 150, 220, 255), false, -6});
-          v.push_back({B_LSHARE, RectF(px + 6, ey + 2 * rh, pw - 12, rh - 1), L"Share my loot edits to team", L"In a multiplayer room: sends the loot spots you added on your own to the shared team layer, with your name", Color(255, 120, 200, 255), false, -6});
+          v.push_back({B_LAPI, RectF(px + 6 + cw, ey + 2 * rh, cw - 4, rh - 1), L"Update from tarkov.dev...", L"Downloads the current loot spots for all maps from the public tarkov.dev API: locations, simple names, categories, floors and loose-loot types (no prices). Now: " + LootApiSourceText(m ? m->key : std::wstring()) + L". If tarkov.dev does not answer, MMQ offers the map-data pack.", Color(255, 150, 220, 255), false, -6});   // v0.7.7
+          v.push_back({B_LSHARE, RectF(px + 6, ey + 2 * rh, cw - 4, rh - 1), L"Share my loot edits to team", L"In a multiplayer room: sends the loot spots you added on your own to the shared team layer, with your name", Color(255, 120, 200, 255), false, -6});
           float ty0 = ey + 3 * rh;   // v0.7.7: loose-loot type filter (under the Edit section)
           v.push_back({B_LTYPEALL, RectF(px + 6, ty0, pw - 12, rh - 1), L"Loose loot type:  " + std::wstring(g_lootTypes == LT_ALLMASK ? L"all shown" : L"filtered") + L"   (click: show all types)", L"Show or hide loose-loot spots (Loose Loot, Valuables, Keys) by the type of loot found there. Containers are not affected.", Color(255, 250, 245, 200), g_lootTypes == LT_ALLMASK, -5});
           int tc[LT_COUNT] = {0}; if (m) for (auto& p : m->pts) if (IsLooseLayer(p.layer)) tc[EffType(p)]++;
@@ -2106,7 +2107,8 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_QREFRESH = 227, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229 };
+static int LootApiSelfTest(const std::wstring& outdir, const std::wstring& fixture, bool live);   // part_lootapi.cpp
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
     AppendMenuW(m, MF_STRING, ID_SHOW, L"Show map");
@@ -2142,6 +2144,8 @@ static void TrayMenu() {
     MapEditAppendTray(m);
     RecapTrayAppend(m);   // v0.6.5 Options (advanced): raid recap add-on, Clear screenshots...
     AppendMenuW(m, MF_STRING, ID_SETSHOTS, L"Set Tarkov Screenshots folder\u2026");
+    AppendMenuW(m, MF_STRING, ID_LAPI, (L"Update loot from tarkov.dev\u2026   (now: " + LootApiSourceText(L"") + L")").c_str());   // v0.7.7
+    AppendMenuW(m, MF_STRING | (LootApiAnyCache() ? 0 : MF_GRAYED), ID_LAPIPACK, L"Use map-data pack loot again");
     AppendMenuW(m, MF_STRING, ID_MD_IMPORT, L"Import map data from zip\u2026");
     AppendMenuW(m, MF_STRING, ID_MD_EXPORT, L"Export map data to zip\u2026");
     AppendMenuW(m, MF_STRING, ID_FOLDER, L"Open folder (config, pins)"); AppendMenuW(m, MF_STRING, ID_EDITMAP, L"Open own loot folder…"); AppendMenuW(m, MF_STRING, ID_LOG, L"Open log");
@@ -2435,6 +2439,7 @@ static void OnButton(int id) {
     if (id == B_LSHARE) { LootEditShare(); return; }
     if (id == B_LBACKUP) { LootBackup(); return; }
     if (id == B_LSYNC) { LootSync(); return; }
+    if (id == B_LAPI) { g_menu = 0; Present(); LootApiStart(); return; }   // v0.7.7
     if (id == B_LTYPEALL) { g_lootTypes = LT_ALLMASK; SaveState(); Present(); return; }
     if (id >= B_LTYPE0 && id < B_LTYPE0 + LT_COUNT) { g_lootTypes ^= 1 << (id - B_LTYPE0); SaveState(); Present(); return; }
     if (id == B_MHOVER) { g_hoverOn = !g_hoverOn; g_tip.on = g_mTip.on = false; IniSet(L"layers", L"hover_labels", g_hoverOn ? L"1" : L"0"); Present(); return; }
@@ -2558,6 +2563,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (id == ID_CLEAR) ClearPins();
         else if (id == ID_MARK_TRACK) SetMarkerMode(0); else if (id == ID_MARK_PINS) SetMarkerMode(1); else if (id == ID_MARK_OFF) SetMarkerMode(2);
         else if (id == ID_SETSHOTS) { ShotsPick(true); ScanScreenshots(false); Present(); }
+        else if (id == ID_LAPI) LootApiStart(); else if (id == ID_LAPIPACK) LootApiUsePack();   // v0.7.7
         else if (id == ID_MD_IMPORT) OssMenuImport();
         else if (id == ID_MD_EXPORT) OssMenuExport();
         else if (id == ID_FOLDER) ShellExecuteW(nullptr, L"open", g_dir.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
@@ -2575,6 +2581,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_APP + 70: QuestRefreshOnMsg(w, l); return 0;   // tarkov.dev quest refresh finished (or a progress line)
     case WM_TIMER:
         if (w == 30) { MpOnTimer(); return 0; }
+        if (w == 41) { KillTimer(h, 41); LootApiStart(); return 0; }
+        if (w == 42) { KillTimer(h, 42); TrayMenu(); return 0; }
         if (w == 31) { KillTimer(h, 31); WinOnDisplayChange(); return 0; }
         if (w == 6) { KillTimer(h, 6); if (g_press || g_panning || g_rsz || g_collapsed || !g_hoverOn || g_tipPt.x < 0) return 0;
             int x = g_tipPt.x, y = g_tipPt.y; std::wstring t; double wx = 0, wz = 0; bool f = false;
@@ -2851,6 +2859,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--stub-selftest") == 0) { int r = StubSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.0
     if (argc >= 3 && wcscmp(argv[1], L"--track-selftest") == 0) { g_raid = L"selftest"; int r = TrackSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.5.9
     if (argc >= 4 && wcscmp(argv[1], L"--loot-e2e") == 0) { g_noPinWrites = true; int r = LootE2E(argv[2], argv[3]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 3 && wcscmp(argv[1], L"--lootapi-selftest") == 0) { g_noPinWrites = true; bool live = false; std::wstring fx; for (int i = 3; i < argc; i++) { if (wcscmp(argv[i], L"live") == 0) live = true; else fx = argv[i]; }
+        int r = LootApiSelfTest(argv[2], fx, live); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // v0.7.7 --lootapi-selftest <outdir> [saved-answer.json] [live]
     if (argc >= 3 && wcscmp(argv[1], L"--lootedit-selftest") == 0) { g_noPinWrites = true; int r = LootEditSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 3 && wcscmp(argv[1], L"--menu-selftest") == 0) { g_noPinWrites = true; int r = MenuSelfTest(argv[2], argc >= 4 ? argv[3] : L"streets-of-tarkov"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 6 && wcscmp(argv[1], L"--render-quest") == 0) { g_noPinWrites = true; int r = QuestRenderCli(argc, argv); GdiplusShutdown(gtok); return r; }   // --render-quest <pve|pvp|pvp_season> <taskId|name> <out.png> <width> [map=] [zoom=]
@@ -2896,6 +2906,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     { bool wantMini = g_mini; g_mini = false; ShowWin(); if (wantMini) SetMini(true); else UpdateHotkeys(); }
     HelpFirstRun();   // v0.6.7: public build only   // main window always shown; the mini HUD comes up next to it
     if (argQuests) QuestOpen(-1);
+    for (int i = 1; i < argc; i++) { if (wcscmp(argv[i], L"--ui-lootapi") == 0) SetTimer(g_hwnd, 41, 1500, nullptr); if (wcscmp(argv[i], L"--ui-slow") == 0) g_laUiDelayMs = 4000; if (wcscmp(argv[i], L"--ui-answer") == 0 && i + 1 < argc) ReadAll(argv[i + 1], g_laUiFixture); if (wcscmp(argv[i], L"--ui-tray") == 0) SetTimer(g_hwnd, 42, 1500, nullptr); }   // v0.7.7 screenshots/tests: open the loot update or the tray menu after start
     MSG msg; while (GetMessageW(&msg, nullptr, 0, 0)) { if (QuestPreTranslate(&msg)) continue; TranslateMessage(&msg); DispatchMessageW(&msg); }
     Log(L"exit"); ReleaseMutex(mtx); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return 0;
 }

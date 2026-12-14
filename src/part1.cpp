@@ -140,6 +140,16 @@ static int FloorAt(const MapDef& m, double x, double y, double z) {
     return -1; }
 // Prefer data\loot\<map>.json (own editable loot+floor) when present; falls back to layers.txt. Defined after JSON parser (part_rest).
 static void ApplyOwnLoot(MapDef& m);
+// v0.7.7: loot downloaded from the tarkov.dev API (part_lootapi.cpp) is kept in data\tarkovdev\<map>.layers.txt / .loottypes.txt and,
+// when present, is read instead of the map-data pack's maps\<map>.layers.txt / .loottypes.txt (the pack files are never modified).
+static std::wstring g_lootApiDirOverride;   // selftests only
+static std::wstring LootApiDir() { return g_lootApiDirOverride.empty() ? g_dir + L"\\data\\tarkovdev" : g_lootApiDirOverride; }
+static bool LootApiHas(const std::wstring& key) { return GetFileAttributesW((LootApiDir() + L"\\" + key + L".layers.txt").c_str()) != INVALID_FILE_ATTRIBUTES; }
+static std::wstring LootLayersFile(const std::wstring& md, const std::wstring& key) { return LootApiHas(key) ? LootApiDir() + L"\\" + key + L".layers.txt" : md + L"\\" + key + L".layers.txt"; }
+static std::wstring LootTypesFile(const std::wstring& key) { return LootApiHas(key) ? LootApiDir() + L"\\" + key + L".loottypes.txt" : g_dir + L"\\maps\\" + key + L".loottypes.txt"; }
+static void LootApiStart(); static void LootApiUsePack(); static bool LootApiAnyCache(); static std::wstring LootApiSourceText(const std::wstring& key);
+static bool g_laAutoYes = false;
+static int g_laUiDelayMs = 0; static std::string g_laUiFixture;   // --ui-lootapi screenshots only (--ui-slow, --ui-answer <file>)
 static void ApplyLootEdits(MapDef& m); static void ApplyLootTypes(MapDef& m); static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst); static int LootEditSelfTest(const std::wstring& out); static int LootE2E(const std::wstring& bus, const std::wstring& role);
 static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
@@ -199,7 +209,7 @@ static void LoadMaps() {
                 std::string ln = s.substr(p, e - p); p = e + 1; double x, z; int n = 0;
                 if (sscanf(ln.c_str(), "%lf %lf %n", &x, &z, &n) >= 2 && n > 0) { std::string t = ln.substr(n); while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back(); m.labels.push_back({x, z, Utf8(t)}); } }
         }
-        if (ReadAll(md + L"\\" + k + L".layers.txt", s)) {
+        if (ReadAll(LootLayersFile(md, k), s)) {   // v0.7.7: tarkov.dev API copy when present, else the pack
             for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
                 std::string ln = s.substr(p, e - p); p = e + 1; if (ln.empty() || ln[0] == '#') continue;
                 char ly[32]; double x, z, y; int n = 0;

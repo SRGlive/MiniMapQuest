@@ -15,7 +15,7 @@ static void OssPrivacyFirstRun() {
     if (IniD(L"privacy", L"seen", 0) != 0) return;
     int r = MessageBoxW(nullptr,
         L"Mini Map Quest works fully offline: no account, no telemetry, no ads, no update checks.\n\n"
-        L"Update quests (in the quest manager) does nothing until you click it. It only downloads the public quest list from tarkov.dev. Your progress is not uploaded.\n\n"
+        L"Update quests (in the quest manager) and Update loot from tarkov.dev do nothing until you click them. They only download the public quest list or loot spots from tarkov.dev. Your progress is not uploaded.\n\n"
         L"The other network feature is optional MULTIPLAYER. It does nothing until you create or join a room; then it connects to a free public "
         L"MQTT server (broker.emqx.io or broker.hivemq.com) and sends your chosen display name, map, position and route, end-to-end encrypted "
         L"with a key made from the room code. The server operator can still see your IP address and message timing.\n\n"
@@ -269,12 +269,13 @@ static bool OssExportZip(const std::wstring& root, const std::wstring& zipPath, 
     if (!MoveFileExW(part.c_str(), zipPath.c_str(), MOVEFILE_REPLACE_EXISTING)) { DeleteFileW(part.c_str()); err = L"Could not save the zip there."; return false; }
     wchar_t b[200]; swprintf(b, 200, L"%d files, %lld MB", (int)z.ents.size(), (long long)(zs.QuadPart >> 20)); info = b; return true; }
 // ---------------------------------------------------------------- download / import / export with the progress window
-enum { DLM_DOWNLOAD = 0, DLM_IMPORT = 1, DLM_STAGE = 2, DLM_EXPORT = 3 };
+enum { DLM_DOWNLOAD = 0, DLM_IMPORT = 1, DLM_STAGE = 2, DLM_EXPORT = 3, DLM_LOOTAPI = 4, DLM_DLSTAGE = 5 };   // v0.7.7: 4 = loot from the tarkov.dev API, 5 = download the pack while MMQ runs (unpacked, applied after a restart)
+static bool LaWorker(std::wstring& err); static void (*g_ossBeforeRestart)() = nullptr;
 static int g_dlMode = DLM_DOWNLOAD; static std::wstring g_dlPath, g_dlRoot, g_dlInfo;
 static bool OssParseSha(const std::string& sh, std::string& want) {
     want.clear(); for (char ch : sh) { if (isxdigit((unsigned char)ch)) want += (char)tolower(ch); else if (want.size() >= 64) break; else if (!isspace((unsigned char)ch)) { want.clear(); break; } }
     if (want.size() < 64) return false; want.resize(64); return true; }
-static bool OssDoDownload(std::wstring& err) {
+static bool OssDoDownload(std::wstring& err, bool swap = true) {
     std::wstring url = IniGet(g_ini, L"data", L"url", L""); if (url.empty()) url = std::wstring(L"https://") + MMQ_OSS_DATA_HOST + MMQ_OSS_DATA_PATH;
     std::wstring zip = g_dlRoot + L"\\mapdata_download.zip", e2; std::string want, got, sh;
     if (url.find(L'<') != std::wstring::npos) { err = L"This build has no data address configured yet (maintainer: set MMQ_OSS_DATA_PATH). See docs/MAPDATA.md to install the data by hand."; return false; }
@@ -286,7 +287,7 @@ static bool OssDoDownload(std::wstring& err) {
     bool ok = OssHttpGet(url, f, nullptr, e2); CloseHandle(f); if (!ok) { DeleteFileW((zip + L".part").c_str()); err = L"Download failed: " + e2; return false; }
     DlSay(L"Checking the download (SHA-256)..."); if (!OssSha256File(zip + L".part", got) || got != want) { DeleteFileW((zip + L".part").c_str()); err = L"The download does not match its checksum and was discarded."; return false; }
     MoveFileExW((zip + L".part").c_str(), zip.c_str(), MOVEFILE_REPLACE_EXISTING);
-    ok = OssStageZip(g_dlRoot, zip, err) && OssSwapIn(g_dlRoot, err); DeleteFileW(zip.c_str()); return ok; }   // only our own temp file is deleted
+    ok = OssStageZip(g_dlRoot, zip, err) && (!swap || OssSwapIn(g_dlRoot, err)); DeleteFileW(zip.c_str()); return ok; }   // only our own temp file is deleted
 static bool OssDoImport(bool swap, std::wstring& err) {
     std::wstring sc = g_dlPath + L".sha256"; HANDLE h = CreateFileW(sc.c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
     if (h != INVALID_HANDLE_VALUE) {   // a checksum file beside the zip is checked when there is one
@@ -295,13 +296,16 @@ static bool OssDoImport(bool swap, std::wstring& err) {
     return OssStageZip(g_dlRoot, g_dlPath, err) && (!swap || OssSwapIn(g_dlRoot, err)); }
 static DWORD WINAPI OssDlThread(LPVOID) {
     std::wstring err; bool ok;
-    if (g_dlMode == DLM_EXPORT) ok = OssExportZip(g_dlRoot, g_dlPath, err, g_dlInfo); else if (g_dlMode == DLM_DOWNLOAD) ok = OssDoDownload(err); else ok = OssDoImport(g_dlMode == DLM_IMPORT, err);
+    if (g_dlMode == DLM_EXPORT) ok = OssExportZip(g_dlRoot, g_dlPath, err, g_dlInfo); else if (g_dlMode == DLM_DOWNLOAD) ok = OssDoDownload(err); else if (g_dlMode == DLM_DLSTAGE) ok = OssDoDownload(err, false); else if (g_dlMode == DLM_LOOTAPI) ok = LaWorker(err); else ok = OssDoImport(g_dlMode == DLM_IMPORT, err);
     if (ok) { InterlockedExchange(&g_dlOk, 1); DlSay(L"Done."); } else DlSay(err.empty() ? L"Failed." : err);
-    Log(L"map data %ls: %ls", g_dlMode == DLM_EXPORT ? L"export" : g_dlMode == DLM_DOWNLOAD ? L"download" : L"import", ok ? L"ok" : g_dlMsg);
+    Log(L"map data %ls: %ls", g_dlMode == DLM_EXPORT ? L"export" : g_dlMode == DLM_DOWNLOAD || g_dlMode == DLM_DLSTAGE ? L"download" : g_dlMode == DLM_LOOTAPI ? L"loot from tarkov.dev" : L"import", ok ? L"ok" : g_dlMsg);
     InterlockedExchange(&g_dlDone, 1); return 0; }
 static LRESULT CALLBACK OssDlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_COMMAND && LOWORD(w) == 2) { InterlockedExchange(&g_dlCancel, 1); return 0; }
-    if (m == WM_TIMER) { LONGLONG g = g_dlGot, t = g_dlTotal; std::wstring s = g_dlMsg; if (t > 0 && (s.rfind(L"Downloading", 0) == 0 || s.rfind(L"Unpacking", 0) == 0 || s.rfind(L"Exporting", 0) == 0)) { wchar_t b[260]; swprintf(b, 260, L"%ls %lld / %lld MB", s.c_str(), (long long)(g >> 20), (long long)(t >> 20)); s = b; SendMessageW(g_dlBar, PBM_SETPOS, (WPARAM)(g * 1000 / t), 0); } SetWindowTextW(g_dlTxt, s.c_str()); return 0; }
+    if (m == WM_TIMER) { LONGLONG g = g_dlGot, t = g_dlTotal; std::wstring s = g_dlMsg; if (t > 0 && (s.rfind(L"Downloading", 0) == 0 || s.rfind(L"Unpacking", 0) == 0 || s.rfind(L"Exporting", 0) == 0)) { wchar_t b[260]; swprintf(b, 260, L"%ls %lld / %lld MB", s.c_str(), (long long)(g >> 20), (long long)(t >> 20)); s = b; SendMessageW(g_dlBar, PBM_SETPOS, (WPARAM)(g * 1000 / t), 0); }
+        else if (g_dlMode == DLM_LOOTAPI && t == 0 && g > 0 && s.rfind(L"Downloading", 0) == 0) { wchar_t b[260]; swprintf(b, 260, L"%ls %.1f MB received", s.c_str(), g / 1048576.0); s = b; SendMessageW(g_dlBar, PBM_SETPOS, (WPARAM)std::min<LONGLONG>(950, g * 1000 / (6 << 20)), 0); }
+        else if (g_dlMode == DLM_LOOTAPI && s.rfind(L"Converting", 0) == 0) SendMessageW(g_dlBar, PBM_SETPOS, 970, 0);
+        SetWindowTextW(g_dlTxt, s.c_str()); return 0; }
     if (m == WM_CLOSE) { InterlockedExchange(&g_dlCancel, 1); return 0; }
     return DefWindowProcW(h, m, w, l); }
 // Runs one job with the progress window. Returns true when it succeeded. A failure is shown in a message box.
@@ -309,7 +313,7 @@ static bool OssDownloadData(int mode, const std::wstring& path) {
     INITCOMMONCONTROLSEX ic = {sizeof ic, ICC_PROGRESS_CLASS}; InitCommonControlsEx(&ic); HINSTANCE hi = GetModuleHandleW(nullptr);
     WNDCLASSW wc = {}; wc.lpfnWndProc = OssDlProc; wc.hInstance = hi; wc.lpszClassName = L"MMQDownloadWnd"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); RegisterClassW(&wc);
     g_dlMode = mode; g_dlPath = path; if (g_dlRoot.empty()) g_dlRoot = g_dir; g_dlInfo.clear(); g_dlDone = g_dlCancel = g_dlOk = 0; g_dlGot = g_dlTotal = 0; DlSay(L"Starting...");
-    const wchar_t* title = mode == DLM_DOWNLOAD ? L"Mini Map Quest - downloading map data" : mode == DLM_EXPORT ? L"Mini Map Quest - exporting map data" : L"Mini Map Quest - importing map data";
+    const wchar_t* title = mode == DLM_LOOTAPI ? L"Mini Map Quest - loot data from tarkov.dev" : mode == DLM_DOWNLOAD || mode == DLM_DLSTAGE ? L"Mini Map Quest - downloading map data" : mode == DLM_EXPORT ? L"Mini Map Quest - exporting map data" : L"Mini Map Quest - importing map data";
     g_dlWnd = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_TOPMOST, wc.lpszClassName, title, WS_CAPTION | WS_SYSMENU, CW_USEDEFAULT, CW_USEDEFAULT, 520, 160, nullptr, nullptr, hi, nullptr);
     HFONT font = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
     g_dlTxt = CreateWindowExW(0, L"STATIC", L"", WS_CHILD | WS_VISIBLE, 14, 14, 480, 36, g_dlWnd, nullptr, hi, nullptr);
@@ -321,7 +325,7 @@ static bool OssDownloadData(int mode, const std::wstring& path) {
     ShowWindow(g_dlWnd, SW_SHOW); SetTimer(g_dlWnd, 1, 200, nullptr); HANDLE th = CreateThread(nullptr, 0, OssDlThread, nullptr, 0, nullptr);
     MSG msg; while (!g_dlDone) { while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } MsgWaitForMultipleObjects(1, &th, FALSE, 100, QS_ALLINPUT); }
     WaitForSingleObject(th, 5000); CloseHandle(th); KillTimer(g_dlWnd, 1); DestroyWindow(g_dlWnd); g_dlWnd = nullptr;
-    if (!g_dlOk && !(g_dlCancel && wcscmp(g_dlMsg, L"Cancelled.") == 0)) MessageBoxW(nullptr, (std::wstring(g_dlMsg) + (mode == DLM_DOWNLOAD ? L"\n\nSee docs\\MAPDATA.md (or the project page) to install the map data by hand." : L"")).c_str(), L"Mini Map Quest - map data", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
+    if (!g_dlOk && mode != DLM_LOOTAPI && !(g_dlCancel && wcscmp(g_dlMsg, L"Cancelled.") == 0)) MessageBoxW(nullptr, (std::wstring(g_dlMsg) + (mode == DLM_DOWNLOAD || mode == DLM_DLSTAGE ? L"\n\nSee docs\\MAPDATA.md (or the project page) to install the map data by hand." : L"")).c_str(), L"Mini Map Quest - map data", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
     return g_dlOk != 0; }
 static bool OssPickZipOpen(HWND owner, std::wstring& out) {
     wchar_t file[MAX_PATH] = {}; OPENFILENAMEW ofn = {}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = owner; ofn.lpstrFilter = L"Map data zip (*.zip)\0*.zip\0All files\0*.*\0"; ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH;
@@ -389,16 +393,26 @@ static int OssApplyHelper(DWORD pid) {
     if (!ok) MessageBoxW(nullptr, (err + L"\n\nThe previous map data was left as it was.").c_str(), L"Mini Map Quest - map data", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST);
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); std::wstring cmd = L"\"" + std::wstring(exe) + L"\""; std::vector<wchar_t> b(cmd.begin(), cmd.end()); b.push_back(0);
     STARTUPINFOW si = {}; si.cb = sizeof si; PROCESS_INFORMATION pi = {}; if (CreateProcessW(nullptr, b.data(), nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); } return ok ? 0 : 1; }
+static void OssRestartIntoNewMaps();
 static void OssMenuImport() {
     std::wstring zip; if (!OssPickZipOpen(g_hwnd, zip)) return;
     if (MessageBoxW(g_hwnd, (L"Import map data from:\n" + zip + L"\n\nThe zip is checked file by file first. Then Mini Map Quest closes and starts again with the new maps. "
         L"Your current maps folder is kept as maps_old_<time> (delete it later if you like). Your settings, pins, tracks and quest progress are not touched.\n\nImport now?").c_str(), L"Mini Map Quest - import map data", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return;
     g_dlRoot = g_dir; if (!OssDownloadData(DLM_STAGE, zip)) return;
+    OssRestartIntoNewMaps(); }
+// v0.7.7: the unpacked pack in _mapdata_tmp is put in place by a short second copy of MMQ after this one closes (shared by Import and the pack-download fallback)
+static void OssRestartIntoNewMaps() {
     HANDLE m = CreateFileW((g_dir + L"\\_mapdata_tmp\\READY.txt").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (m != INVALID_HANDLE_VALUE) { DWORD w; WriteFile(m, "ready\r\n", 7, &w, nullptr); CloseHandle(m); }
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --apply-mapdata " + std::to_wstring(GetCurrentProcessId()); std::vector<wchar_t> b(cmd.begin(), cmd.end()); b.push_back(0);
     STARTUPINFOW si = {}; si.cb = sizeof si; PROCESS_INFORMATION pi = {};
     if (!CreateProcessW(nullptr, b.data(), nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) { OssRemoveTree(g_dir + L"\\_mapdata_tmp"); MessageBoxW(g_hwnd, L"Could not start the step that puts the new maps in place. Nothing was changed.", L"Mini Map Quest - import map data", MB_OK | MB_ICONWARNING | MB_SETFOREGROUND | MB_TOPMOST); return; }
-    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); Log(L"map data import unpacked; closing so the new maps can be put in place"); ExitApp(); }
+    CloseHandle(pi.hProcess); CloseHandle(pi.hThread); if (g_ossBeforeRestart) g_ossBeforeRestart(); Log(L"map data import unpacked; closing so the new maps can be put in place"); ExitApp(); }
+// v0.7.7: fallback when the tarkov.dev loot update fails: download the map-data pack while MMQ runs, then restart into it (like Import map data from zip)
+static void OssMenuDownload() {
+    if (MessageBoxW(g_hwnd, L"Download the map-data pack (about 320 MB) from the project data page?\n\nIt is checked against its SHA-256 first. Then Mini Map Quest closes and starts again with it. "
+        L"Your current maps folder is kept as maps_old_<time>. Your settings, pins, tracks, loot edits and quest progress are not touched.\n\nDownload now?", L"Mini Map Quest - map-data pack", MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST) != IDYES) return;
+    g_dlRoot = g_dir; if (!OssDownloadData(DLM_DLSTAGE, L"")) return;
+    OssRestartIntoNewMaps(); }
 static void OssMenuExport() {
     wchar_t file[MAX_PATH] = L"MiniMapQuest-mapdata.zip"; OPENFILENAMEW ofn = {}; ofn.lStructSize = sizeof ofn; ofn.hwndOwner = g_hwnd; ofn.lpstrFilter = L"Map data zip (*.zip)\0*.zip\0"; ofn.lpstrFile = file; ofn.nMaxFile = MAX_PATH;
     ofn.lpstrTitle = L"Export map data to a zip"; ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR; ofn.lpstrDefExt = L"zip"; if (!GetSaveFileNameW(&ofn)) return;

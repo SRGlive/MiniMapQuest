@@ -571,7 +571,7 @@ static bool MapEditTrayCmd(int id) {
         // reload stock by re-reading layers/poi from maps\ (notes cleared)
         m->ownLoot = false; m->ownPoi = false; m->notes.clear(); m->pts.clear(); m->pois.clear(); m->ptsY = false;
         std::wstring md = g_dir + L"\\maps"; std::string s;
-        if (ReadAll(md + L"\\" + m->key + L".layers.txt", s)) {
+        if (ReadAll(LootLayersFile(md, m->key), s)) {
             for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
                 std::string ln = s.substr(p, e - p); p = e + 1; if (ln.empty() || ln[0] == '#') continue;
                 char ly[32]; double x, z, y; int n = 0;
@@ -598,6 +598,7 @@ static bool MapEditTrayCmd(int id) {
         }
         for (auto& p : m->pts) if (fabs(p.y) > 0.01) { m->ptsY = true; break; }
         if (m->ptsY) for (auto& p : m->pts) p.fl = FloorAt(*m, p.x, p.y, p.z);
+        ApplyLootTypes(*m);   // v0.7.7: keep the loose-loot type tags after a reset
         AssignDoorFloors(*m); m->basePts = m->pts;
         Notice(L"map data reset to stock for " + m->title); Present(); return true;
     }

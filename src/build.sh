@@ -7,7 +7,7 @@ cd "$(dirname "$0")"
 PREFIX="${MMQ_TOOL_PREFIX-x86_64-w64-mingw32-}"
 EXTRA=""
 [ -n "$DATA_PATH" ] && EXTRA="-DMMQ_OSS_DATA_PATH=L\"/$DATA_PATH\""
-cat part1.cpp part_state.cpp part_log.cpp part_oss.cpp part_quest.cpp part_stubs.cpp part_rest.cpp part_net.cpp part_edit.cpp part_team.cpp part_recap.cpp part_win.cpp part_help.cpp part_qview.cpp part_floors.cpp part_qrefresh.cpp > MiniMapQuest.cpp
+cat part1.cpp part_state.cpp part_log.cpp part_oss.cpp part_quest.cpp part_stubs.cpp part_rest.cpp part_net.cpp part_edit.cpp part_team.cpp part_recap.cpp part_win.cpp part_help.cpp part_qview.cpp part_floors.cpp part_qrefresh.cpp part_lootapi.cpp > MiniMapQuest.cpp
 ${PREFIX}windres MiniMapQuest.rc -O coff -o MiniMapQuest_res.o
 PRIV=""
 [ -n "$MMQ_PRIVATE" ] && PRIV="-DMMQ_PRIVATE"

@@ -28,7 +28,7 @@ static std::wstring HelpText() {
     L_(L"- Official releases from the project's GitHub page are code-signed: free code signing provided by SignPath.io, certificate by SignPath Foundation. Windows shows that name as the publisher. A very new release can still show 'Windows protected your PC' for a while until Windows learns it: More info > Run anyway.");
     L_(L"- Builds you compile yourself, or take from the CI 'artifacts' of a commit, are NOT signed and give the unknown-publisher warning. Smart App Control (Windows 11, Enforce mode) blocks unsigned programs and has no Run anyway button; MMQ never changes that setting.");
     L_(L"- Check a download: PowerShell in the folder:  Get-FileHash .\\MiniMapQuest.exe   and compare with the SHA256 listed on the release page.");
-    L_(L"- MMQ does not download or run other programs. Its only network use: the one-time map-data download you approve (section 1) and multiplayer after you join a room (section 5).");
+    L_(L"- MMQ does not download or run other programs. Its only network use: the one-time map-data download you approve (section 1), Update quests and Update loot from tarkov.dev when you click them (section 6), and multiplayer after you join a room (section 5).");
     L_(L"");
     L_(pub ? L"3. THE MAP WINDOW" : L"2. THE MAP WINDOW");
     L_(L"- Move it: drag the dark title strip at the top (it shows the version). Resize: drag an edge or corner. Lost or off-screen: tray icon > Reset window position.");
@@ -98,6 +98,7 @@ static std::wstring HelpText() {
     L_(pub ? L"6. FILES AND TROUBLESHOOTING" : L"5. FILES AND TROUBLESHOOTING");
     L_(L"- MiniMapQuest.ini: all settings (exit MMQ before editing). MiniMapQuest.log: what MMQ did (tray > Open log). pins\\ and tracks\\: your pins and routes. data\\: quests, your own notes and the team layer. maps\\: map images and data.");
     L_(L"- Update quests (quest manager, or the tray) downloads the public quest list from tarkov.dev only when you click it. Completed quests, ticked objectives and notes stay. Nothing is uploaded.");
+    L_(L"- Update loot from tarkov.dev (Loot menu, or the tray) downloads the current loot spots for your maps from the public tarkov.dev API (api.tarkov.dev) only when you click it: locations, simple names, categories, floors and loose-loot types; no prices, no item lists. Kept in data\\tarkovdev; the map-data pack is not changed. If tarkov.dev does not answer, MMQ offers the map-data pack (download or Load from file). Tray > Use map-data pack loot again switches back. Loot data courtesy of tarkov.dev; loose-loot spots from SPT (CC BY-NC-SA 4.0).");
     L_(L"- Wrong map / no map: Map button > pick it. No pins or route: Markers must be Tracks or Pins (not Off). Tray > Set Tarkov Screenshots folder if the shots are not picked up.");
     L_(L"- The window opens behind others: tray icon > Show map. Off-screen on a multi-monitor setup: tray icon > Reset window position.");
     L_(L"- Multiplayer off switch: Multiplayer menu > untick Allow multiplayer (uses the network). Privacy details: PRIVACY.md.");
