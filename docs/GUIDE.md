@@ -256,7 +256,7 @@ MiniMapQuest.log         Log (Tray > Open log)
 Map data (map images, extracts, transits, spawns, loot containers, loose-loot spawns, locked doors,
 floors, quests) comes from the tarkov.dev community project (github.com/the-hideout/tarkov-dev, MIT;
 data from tarkov-api / tarkov-data-manager, GPL-3.0; map art by Shebuka, CC BY-NC-SA 4.0, non-
-commercial use only). Prices in info cards are a snapshot from the day the data was made. See
+commercial use only). See
 THIRD_PARTY_NOTICES.md. Mini Map Quest is an unofficial fan tool and is not affiliated with or
 endorsed by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited.
 

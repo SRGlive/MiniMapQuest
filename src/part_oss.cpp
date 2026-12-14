@@ -221,7 +221,7 @@ static const char* kPackLicence = "Mini Map Quest map-data pack (exported from a
     "Everything in this pack comes from the tarkov.dev community project (https://tarkov.dev) and is used under its licences:\r\n"
     " - Map definitions, transforms, labels, floors: the-hideout/tarkov-dev src/data/maps.json (MIT).\r\n"
     " - Map images and tiles (assets.tarkov.dev): map art by Shebuka and other credited contributors, CC BY-NC-SA 4.0\r\n   (https://creativecommons.org/licenses/by-nc-sa/4.0/) - attribution, NON-COMMERCIAL use only, share-alike.\r\n"
-    " - Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests, item prices: dumps of the-hideout's tarkov-api /\r\n   tarkov-data-manager projects (GPL-3.0 projects). Prices are a snapshot, not live.\r\n"
+    " - Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests: dumps of the-hideout's tarkov-api /\r\n   tarkov-data-manager projects (GPL-3.0 projects). Item prices are not included.\r\n"
     "This pack is an unofficial derivative; it is not endorsed by the tarkov.dev maintainers or by Battlestate Games Limited.\r\nEscape from Tarkov is a trademark of Battlestate Games Limited. Share it only under CC BY-NC-SA 4.0 terms.\r\n";
 static void OssCollect(const std::wstring& dir, const std::string& rel, std::vector<std::pair<std::wstring, std::string>>& out) {
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
@@ -409,6 +409,10 @@ static bool OstZip(const std::wstring& p, const std::vector<std::pair<std::strin
 static int OssMapDataSelfTest(const std::wstring& dir) {
     OssRemoveTree(dir); OssMkDirs(dir); FILE* f = _wfopen((dir + L"\\mapdata_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
     auto C = [&](bool ok, const std::wstring& what) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", what.c_str()); };
+    C(StripPrices("Key\n\nLoose key spawn (tarkov.dev)\n\nFlea avg 24h: 41,831 RUB\nUses: 40\nUnlocks: Customs (door)") == "Key\n\nLoose key spawn (tarkov.dev)\n\nUses: 40\nUnlocks: Customs (door)", L"price strip: key card");
+    C(StripPrices("Loose loot (tarkov.dev)\n\nPossible items (flea avg 24h):\nHorse figurine: 14,278 RUB\nFinancial documents: n/a\n+11 more") == "Loose loot (tarkov.dev)\n\nPossible items:\nHorse figurine\nFinancial documents\n+11 more", L"price strip: loose loot list");
+    C(StripPrices("Key spawn (2 possible keys, tarkov.dev)\n\nLabs keycard (Blue): 459,595 RUB, 10 uses, unlocks The Lab (door)\nMachinery key: n/a, 5 uses, unlocks Customs (trunk)\nBlank RFID keycard: 365,841 RUB") == "Key spawn (2 possible keys, tarkov.dev)\n\nLabs keycard (Blue): 10 uses, unlocks The Lab (door)\nMachinery key: 5 uses, unlocks Customs (trunk)\nBlank RFID keycard", L"price strip: key spawn list");
+    C(StripPrices("Wooden Ammo Box\n\nLoot container (tarkov.dev map data)") == "Wooden Ammo Box\n\nLoot container (tarkov.dev map data)", L"price strip: container card untouched");
     std::wstring A = dir + L"\\A", B = dir + L"\\B", D = dir + L"\\D"; std::string big; for (int i = 0; i < 70000; i++) big += (char)(i * 31 + (i >> 8));
     std::vector<std::pair<std::string, std::string>> stock = {{"maps/a.ini", "[map]\ntitle=A\nimage=a.jpg\n"}, {"maps/a.jpg", big}, {"maps/a.layers.txt", "ammo 1 2 3 Box\n"}, {"maps/tiles/a/1/0_0.png", std::string("\x89PNG\r\n", 6) + big.substr(0, 999)},
         {"maps/floors/a/floors.txt", "1st\n"}, {"maps/empty.txt", ""}};

@@ -526,7 +526,7 @@ static bool MapEditTrayCmd(int id) {
                     if (li < 0) continue; std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
                     std::string card; size_t tab = t.find('\t'); if (tab != std::string::npos) { card = t.substr(tab + 1); t = t.substr(0, tab); while (!t.empty() && t.back() == ' ') t.pop_back(); }
                     for (size_t q = 0; (q = card.find("\\n", q)) != std::string::npos;) card.replace(q, 2, "\n");
-                    m->pts.push_back({li, x, z, y, Utf8(t), Utf8(card)});
+                    m->pts.push_back({li, x, z, y, Utf8(t), Utf8(StripPrices(card))});
                 } }
         }
         if (ReadAll(md + L"\\" + m->key + L".poi.txt", s)) {

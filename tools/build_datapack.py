@@ -14,8 +14,8 @@ Everything in this pack comes from the tarkov.dev community project (https://tar
  - Map definitions, transforms, labels, floors: the-hideout/tarkov-dev src/data/maps.json (MIT).
  - Map images and tiles (assets.tarkov.dev): map art by Shebuka and other credited contributors, CC BY-NC-SA 4.0
    (https://creativecommons.org/licenses/by-nc-sa/4.0/) - attribution, NON-COMMERCIAL use only, share-alike.
- - Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests, item prices: dumps of the-hideout's tarkov-api /
-   tarkov-data-manager projects (GPL-3.0 projects). Prices are a snapshot, not live.
+ - Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests: dumps of the-hideout's tarkov-api /
+   tarkov-data-manager projects (GPL-3.0 projects). Item prices are not included.
 This pack is an unofficial derivative; it is not endorsed by the tarkov.dev maintainers or by Battlestate Games Limited.
 Escape from Tarkov is a trademark of Battlestate Games Limited. Share it only under CC BY-NC-SA 4.0 terms.
 """

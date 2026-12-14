@@ -19,8 +19,8 @@ Downloaded on first run (see [docs/MAPDATA.md](docs/MAPDATA.md)); personal, **no
 - Map definitions, transforms, labels, floors: [the-hideout/tarkov-dev](https://github.com/the-hideout/tarkov-dev) `src/data/maps.json`, MIT.
 - Map tiles / images: `assets.tarkov.dev`; map art by Shebuka and other contributors credited by tarkov.dev, licensed
   [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/) (attribution, non-commercial, share-alike).
-- Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests, item prices: dumps of the
-  `tarkov-api` / `tarkov-data-manager` projects of the-hideout (<https://github.com/the-hideout>), GPL-3.0 projects; item prices are a one-day snapshot.
+- Loot containers, loose-loot spawns, extracts, transits, spawns, locked doors, quests: dumps of the
+  `tarkov-api` / `tarkov-data-manager` projects of the-hideout (<https://github.com/the-hideout>), GPL-3.0 projects. Item prices are not included.
 - Nothing in the pack comes from any other map website.
 
 This project is not endorsed by the tarkov.dev maintainers. The maintainers of this repository do not claim ownership of any of that data.

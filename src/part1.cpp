@@ -163,6 +163,23 @@ static void LoadFloors(MapDef& m, const std::wstring& md) {
     if (m.ptsY) for (auto& p : m.pts) p.fl = FloorAt(m, p.x, p.y, p.z);
     std::wstring names; for (auto& d : m.floors) { std::wstring lv; for (int z : d.levels) lv += L" " + std::to_wstring(z); names += L" " + d.id + L" (z" + lv + L")"; }
     Log(L"map %ls: %d floor overlay(s):%ls%ls", m.key.c_str(), (int)m.floors.size(), names.c_str(), m.ptsY ? L"" : L" (loot points without height)"); }
+// Item prices are not shipped any more (no clear licence for them). Older map packs still carry them in the info cards, so they are removed whenever a card is read:
+// "Flea avg 24h: ..." lines go, "Possible items (flea avg 24h):" becomes "Possible items:", and "Name: 12,345 RUB, 10 uses, ..." / "Name: n/a, ..." keeps only "Name: 10 uses, ...".
+static std::string StripPrices(const std::string& card) {
+    if (card.find("RUB") == std::string::npos && card.find("n/a") == std::string::npos && card.find("lea avg") == std::string::npos) return card;
+    std::string out; bool first = true;
+    for (size_t p = 0; p <= card.size();) {
+        size_t e = card.find('\n', p); if (e == std::string::npos) e = card.size();
+        std::string ln = card.substr(p, e - p); p = e + 1; bool drop = false;
+        if (ln.compare(0, 13, "Flea avg 24h:") == 0) drop = true;
+        else if (ln == "Possible items (flea avg 24h):") ln = "Possible items:";
+        else for (size_t c = ln.find(": "); c != std::string::npos; c = ln.find(": ", c + 1)) {
+            size_t q = c + 2, r = q; while (r < ln.size() && (isdigit((unsigned char)ln[r]) || ln[r] == ',' || ln[r] == '.')) r++;
+            if (r > q && ln.compare(r, 4, " RUB") == 0) r += 4; else if (ln.compare(q, 3, "n/a") == 0) r = q + 3; else continue;
+            if (r == ln.size()) ln = ln.substr(0, c); else if (ln.compare(r, 2, ", ") == 0) ln = ln.substr(0, c) + ": " + ln.substr(r + 2); else continue;
+            break; }
+        if (!drop) { if (!first) out += '\n'; out += ln; first = false; } }
+    return out; }
 static void LoadMaps() {
     std::wstring md = g_dir + L"\\maps"; std::vector<std::wstring> keys;   // every maps\<key>.ini is a map
     { WIN32_FIND_DATAW fd; HANDLE fh = FindFirstFileW((md + L"\\*.ini").c_str(), &fd);
@@ -195,7 +212,7 @@ static void LoadMaps() {
                     if (li < 0) continue; std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
                     std::string card; size_t tab = t.find('\t'); if (tab != std::string::npos) { card = t.substr(tab + 1); t = t.substr(0, tab); while (!t.empty() && t.back() == ' ') t.pop_back(); }
                     for (size_t q = 0; (q = card.find("\\n", q)) != std::string::npos;) card.replace(q, 2, "\n");
-                    m.pts.push_back({li, x, z, y, Utf8(t), Utf8(card)});
+                    m.pts.push_back({li, x, z, y, Utf8(t), Utf8(StripPrices(card))});
                 } }
         }
         if (ReadAll(md + L"\\" + k + L".poi.txt", s)) {
