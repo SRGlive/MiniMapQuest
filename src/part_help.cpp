@@ -113,7 +113,7 @@ static void HelpLayout() {
     int m = S(10), bh = S(28), cw = rc.right, ch = rc.bottom, by = ch - m - bh;
     MoveWindow(g_helpEdit, m, m, cw - 2 * m, std::max(S(60), by - 2 * m), TRUE);
     MoveWindow(g_helpChk, m, by + S(4), S(280), S(22), TRUE); MoveWindow(g_helpClose, cw - m - S(90), by, S(90), bh, TRUE); MoveWindow(g_helpCopy, cw - m - S(90) - S(8) - S(110), by, S(110), bh, TRUE); }
-static void HelpFont(HWND h) { UINT d = 96; typedef UINT(WINAPI * GDW)(HWND); if (auto f = (GDW)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")) d = f(h); if (!d) d = 96; g_helpDpi = (int)d;
+static void HelpFont(HWND h) { UINT d = 96; typedef UINT(WINAPI * GDW)(HWND); if (auto f = (GDW)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")) d = f(h); if (!d) d = 96; g_helpDpi = (int)lround(96 * g_uiS_early); (void)d;   // v0.7.7 menu size (includes the DPI scale)
     if (g_helpFont) DeleteObject(g_helpFont); g_helpFont = CreateFontW(-MulDiv(10, g_helpDpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     for (HWND c : {g_helpEdit, g_helpChk, g_helpCopy, g_helpClose}) if (c) SendMessageW(c, WM_SETFONT, (WPARAM)g_helpFont, TRUE); }
 static LRESULT CALLBACK HelpProc(HWND h, UINT msg, WPARAM w, LPARAM l) {

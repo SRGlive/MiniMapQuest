@@ -178,7 +178,7 @@ static void TeamHistWindow() {
     C(L"STATIC", L"Last 50 changes to the team layer (yours and your friends'), newest first. Nothing is ever erased: a delete can be restored here.", 0, 12, 10, 730, 20, 24);
     HWND lb = C(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, 12, 34, 730, 340, 20, WS_EX_CLIENTEDGE); TeamHistFill(lb);
     C(L"BUTTON", L"Restore selected", WS_TABSTOP, 12, 384, 150, 30, 21); C(L"BUTTON", L"Undo my last team edit", WS_TABSTOP, 170, 384, 180, 30, 22); C(L"BUTTON", L"Close", WS_TABSTOP | BS_DEFPUSHBUTTON, 642, 384, 100, 30, 23);
-    g_thDone = false; EnableWindow(g_hwnd, FALSE); ShowWindow(h, SW_SHOW); SetForegroundWindow(h);
+    g_thDone = false; EnableWindow(g_hwnd, FALSE); ScaleDialog(h, g_uiS_early); ShowWindow(h, SW_SHOW); SetForegroundWindow(h);
     MSG m; while (!g_thDone && GetMessageW(&m, nullptr, 0, 0) > 0) { if (IsDialogMessageW(h, &m)) continue; TranslateMessage(&m); DispatchMessageW(&m); }
     EnableWindow(g_hwnd, TRUE); SetForegroundWindow(g_hwnd); if (f != GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(f); }
 

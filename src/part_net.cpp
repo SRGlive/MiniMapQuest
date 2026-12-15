@@ -310,7 +310,7 @@ static bool MpDialog(bool create, std::wstring& code, std::wstring& name) {
     HWND en = C(L"EDIT", name.c_str(), WS_TABSTOP | ES_AUTOHSCROLL, 14, 90, 300, 24, 12, WS_EX_CLIENTEDGE); SendMessageW(en, EM_SETLIMITTEXT, 24, 0);
     C(L"STATIC", L"Joining sends your map, position, route and team-layer edits to everyone with this code (encrypted). Leave room stops it.", 0, 14, 124, 430, 36, 14);
     C(L"BUTTON", create ? L"Create and join" : L"Join", WS_TABSTOP | BS_DEFPUSHBUTTON, 236, 172, 110, 28, IDOK); C(L"BUTTON", L"Cancel", WS_TABSTOP, 352, 172, 84, 28, IDCANCEL);
-    g_mpDlgOk = false; g_mpDlgDone = false; EnableWindow(g_hwnd, FALSE); ShowWindow(h, SW_SHOW); SetForegroundWindow(h); SetFocus(create ? en : ec);
+    g_mpDlgOk = false; g_mpDlgDone = false; EnableWindow(g_hwnd, FALSE); ScaleDialog(h, g_uiS_early); ShowWindow(h, SW_SHOW); SetForegroundWindow(h); SetFocus(create ? en : ec);
     MSG m; while (!g_mpDlgDone && GetMessageW(&m, nullptr, 0, 0) > 0) { if (IsDialogMessageW(h, &m)) continue; TranslateMessage(&m); DispatchMessageW(&m); }
     EnableWindow(g_hwnd, TRUE); if (f != GetStockObject(DEFAULT_GUI_FONT)) DeleteObject(f); if (g_mpDlgOk) { code = g_mpDlgCode; name = g_mpDlgName; } return g_mpDlgOk; }
 static void MpCopyText(const std::wstring& s) { if (!OpenClipboard(g_hwnd)) return; EmptyClipboard(); HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (s.size() + 1) * 2);

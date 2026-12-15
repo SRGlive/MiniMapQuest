@@ -1,4 +1,5 @@
 // ================================================================ Mini Map Quest: quest manager
+static void MenuOwnerDraw(HMENU m); static bool OdMeasure(MEASUREITEMSTRUCT* ms); static bool OdDraw(DRAWITEMSTRUCT* ds);;
 // Three fixed categories, in this order: PvE | PvP | PvP Seasonal. One JSON file per category in <app>\data\quests\.
 // Automatic backup of the category file before every destructive action (delete, clear tab).
 // Update quests (part_qrefresh.cpp) fills taskId / objective taskObjectiveId from tarkov.dev, source="tarkov.dev",
@@ -317,7 +318,7 @@ static LRESULT CALLBACK QEditProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         QSetFonts(h); QEditFillObjs(h, st, -1); QEditLayout(h); return 0; }
     case WM_SIZE: if (st) QEditLayout(h); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = {QS(480), QS(520)}; return 0;
-    case WM_DPICHANGED: { g_qDpi = HIWORD(w); QMakeFonts(); QSetFonts(h); if (g_qHwnd) { QSetFonts(g_qHwnd); } RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
+    case WM_DPICHANGED: { g_qDpi = (int)lround(96 * g_uiS_early); QMakeFonts(); QSetFonts(h); if (g_qHwnd) { QSetFonts(g_qHwnd); } RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); return 0; }
     case WM_APP + 50: if (g_qEditHook) { auto hk = g_qEditHook; hk(h); } return 0;
     case WM_NOTIFY: { NMHDR* nh = (NMHDR*)l;
         if (st && nh->idFrom == QE_OBJS && nh->code == LVN_ITEMCHANGED && !g_qFill) { NMLISTVIEW* nv = (NMLISTVIEW*)l;
@@ -409,6 +410,8 @@ static void QSavePos() { if (!g_qHwnd) return; WINDOWPLACEMENT wp = {sizeof wp};
     IniSet(L"quests", L"x", std::to_wstring(r.left)); IniSet(L"quests", L"y", std::to_wstring(r.top)); IniSet(L"quests", L"w", std::to_wstring(r.right - r.left)); IniSet(L"quests", L"h", std::to_wstring(r.bottom - r.top)); }
 static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
+    case WM_MEASUREITEM: if (OdMeasure((MEASUREITEMSTRUCT*)l)) return TRUE; break;
+    case WM_DRAWITEM: if (OdDraw((DRAWITEMSTRUCT*)l)) return TRUE; break;
     case WM_CREATE: { g_qHwnd = h; HWND tab = QCtl(h, WC_TABCONTROLW, L"", WS_TABSTOP | WS_CLIPSIBLINGS, QC_TAB);
         for (int c = 0; c < 3; c++) { TCITEMW ti = {}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)g_qc[c].label; TabCtrl_InsertItem(tab, c, &ti); }
         QCtl(h, L"STATIC", L"Search", 0, QC_L1); HWND se = QCtl(h, L"EDIT", L"", WS_TABSTOP | ES_AUTOHSCROLL, QC_SEARCH, WS_EX_CLIENTEDGE); SendMessageW(se, EM_SETCUEBANNER, TRUE, (LPARAM)L"name, trader, map, objective or notes  (Ctrl+F)");
@@ -436,7 +439,7 @@ static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         QSetFonts(h); QLayout(); return 0; }
     case WM_SIZE: if (w != SIZE_MINIMIZED) QLayout(); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = {QS(900), QS(480)}; return 0;
-    case WM_DPICHANGED: { g_qDpi = HIWORD(w); QMakeFonts(); QSetFonts(h); RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); QLayout(); return 0; }
+    case WM_DPICHANGED: { g_qDpi = (int)lround(96 * g_uiS_early); QMakeFonts(); QSetFonts(h); RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); QLayout(); return 0; }
     case WM_NOTIFY: { NMHDR* nh = (NMHDR*)l;
         if (nh->idFrom == QC_TAB && nh->code == TCN_SELCHANGE) { QSwitchTab(TabCtrl_GetCurSel(nh->hwndFrom)); return 0; }
         if (nh->idFrom == QC_LIST) {
@@ -451,7 +454,7 @@ static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                     AppendMenuW(m, MF_POPUP, (UINT_PTR)sm, L"Show on map"); DeleteMenu(m, QM_SHOW, MF_BYCOMMAND); InsertMenuW(m, 0, MF_BYPOSITION | MF_STRING, QM_SHOW, L"Show on map (best map)"); }
                 AppendMenuW(m, MF_STRING | (QuestViewActive() ? 0 : MF_GRAYED), QM_CLEAR, L"Clear map highlight\tEsc"); AppendMenuW(m, MF_SEPARATOR, 0, nullptr);
                 AppendMenuW(m, MF_STRING | (one ? 0 : MF_GRAYED), QM_EDIT, L"Edit...\tEnter"); AppendMenuW(m, MF_STRING, QM_DONE, (std::wstring(QStatusIdx(g_qc[g_qTab].q[sel[0]].status) == 3 && one ? L"Reopen" : L"Mark complete") + L"\tCtrl+D").c_str()); AppendMenuW(m, MF_STRING, QM_DEL, L"Delete...\tDel");
-                SetMenuDefaultItem(m, QM_SHOW, FALSE); POINT pt; GetCursorPos(&pt); int cmd = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, h, nullptr); DestroyMenu(m);
+                SetMenuDefaultItem(m, QM_SHOW, FALSE); POINT pt; GetCursorPos(&pt); MenuOwnerDraw(m); int cmd = TrackPopupMenu(m, TPM_RIGHTBUTTON | TPM_RETURNCMD, pt.x, pt.y, 0, h, nullptr); DestroyMenu(m);
                 if (cmd == QM_SHOW) QToggleSelOnMap(); else if (cmd == QM_CLEAR) QuestViewEnd(L"quest manager menu", true); else if (cmd == QM_EDIT) QDoEdit(); else if (cmd == QM_DONE) QDoToggleDone(); else if (cmd == QM_DEL) QDoDelete();
                 else if (cmd >= QM_MAP0 && cmd < QM_MAP0 + (int)maps.size()) QShowSelOnMap(maps[cmd - QM_MAP0].first);
                 return 0; }
@@ -523,7 +526,7 @@ static void QuestOpen(int tab) {
     QMakeFonts();
     HWND h = CreateWindowExW(WS_EX_APPWINDOW | WS_EX_CONTROLPARENT, L"MiniMapQuestQuestsWnd", L"Mini Map Quest - Quests", WS_OVERLAPPEDWINDOW | WS_CLIPCHILDREN, x, y, w, hh, nullptr, nullptr, hi, nullptr);
     if (!h) { Log(L"quests: could not create the manager window (err %lu)", GetLastError()); return; }
-    int d = (int)QDpiOf(h); if (d != g_qDpi) { g_qDpi = d; QMakeFonts(); QSetFonts(h); QLayout(); }
+    int d = (int)lround(96 * g_uiS_early); (void)QDpiOf(h); if (d != g_qDpi) { g_qDpi = d; QMakeFonts(); QSetFonts(h); QLayout(); }
     if (IniD(L"quests", L"on_top", 0) != 0) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     int t = tab >= 0 ? tab : std::clamp((int)IniD(L"quests", L"tab", 0), 0, 2); ShowWindow(h, SW_SHOW); QSwitchTab(t); SetForegroundWindow(h); SetFocus(GetDlgItem(h, QC_LIST));
     Log(L"quests: manager opened (tab %ls, data %ls, backups %ls, dpi %d)", g_qc[t].label, QDataDir().c_str(), QBackupDir().c_str(), g_qDpi); }

@@ -199,7 +199,9 @@ static void LoadMaps() {
         swscanf(IniGet(ini, L"map", L"origin", L"").c_str(), L"%lf,%lf", &m.ox, &m.oy);
         swscanf(IniGet(ini, L"map", L"bounds", L"").c_str(), L"%lf,%lf,%lf,%lf", &m.bx0, &m.bz0, &m.bx1, &m.bz1);
         { double ext = std::max(fabs(m.bx1 - m.bx0), fabs(m.bz1 - m.bz0)); int dmax = ext >= 500 ? 25 : ext >= 250 ? 12 : 8, dpin = ext >= 500 ? 6 : ext >= 250 ? 4 : 2;
-          m.maxZoom = std::clamp(_wtoi(IniGet(ini, L"map", L"maxzoom", std::to_wstring(dmax).c_str()).c_str()), 2, 25); m.pinZoom = std::clamp(_wtoi(IniGet(ini, L"map", L"pinzoom", std::to_wstring(dpin).c_str()).c_str()), 1, m.maxZoom);
+          m.maxZoom = std::clamp(_wtoi(IniGet(ini, L"map", L"maxzoom", std::to_wstring(dmax).c_str()).c_str()), 2, 25);
+          m.maxZoom = 50;   // v0.7.7: 35x / 50x steps on every map (the ini maxzoom value is no longer a cap)
+          m.pinZoom = std::clamp(_wtoi(IniGet(ini, L"map", L"pinzoom", std::to_wstring(dpin).c_str()).c_str()), 1, m.maxZoom);
           swscanf(IniGet(ini, L"map", L"fit", L"").c_str(), L"%lf,%lf,%lf,%lf", &m.fit[0], &m.fit[1], &m.fit[2], &m.fit[3]); }
         std::wstring imgp = md + L"\\" + IniGet(ini, L"map", L"image", (std::wstring(k) + L".jpg").c_str());
         m.img = Bitmap::FromFile(imgp.c_str()); if (m.img && m.img->GetLastStatus() != Ok) { delete m.img; m.img = nullptr; }

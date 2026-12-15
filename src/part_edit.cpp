@@ -190,10 +190,10 @@ static void MeFillCatPoi(HWND cb, int cur) {
 }
 
 static void MeLayout(HWND h) {
-    RECT rc; GetClientRect(h, &rc); int W = rc.right, H = rc.bottom, m = 12, row = 26, y = m;
+    RECT rc; GetClientRect(h, &rc); const float ms = g_uiS_early; int W = (int)(rc.right / ms), H = (int)(rc.bottom / ms), m = 12, row = 26, y = m;   // v0.7.7 menu size
     MeEdit* st = (MeEdit*)GetWindowLongPtrW(h, GWLP_USERDATA);
     bool loot = st && st->kind == ME_LOOT;
-    auto mv = [&](int id, int x, int yy, int w, int hh) { HWND c = GetDlgItem(h, id); if (c) MoveWindow(c, x, yy, std::max(1, w), std::max(1, hh), TRUE); };
+    auto mv = [&](int id, int x, int yy, int w, int hh) { HWND c = GetDlgItem(h, id); if (c) MoveWindow(c, (int)lround(x * ms), (int)lround(yy * ms), std::max(1, (int)lround(w * ms)), std::max(1, (int)lround(hh * ms)), TRUE); };
     mv(ME_LBL, m, y, W - 2 * m, 18); y += 22;
     mv(ME_NAME, m, y, W - 2 * m, row); y += row + 8;
     mv(ME_CAT, m, y, (W - 2 * m - 8) / 2, row); mv(ME_FLOOR, m + (W - 2 * m - 8) / 2 + 8, y, (W - 2 * m - 8) / 2, row); y += row + 8;
@@ -290,6 +290,8 @@ static bool MeRunDialog(HWND owner, MeEdit& st) {
     HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, L"MiniMapQuestMapEditWnd", title.c_str(),
         WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME, x, y, w, hh, owner, nullptr, hi, &st);
     if (!h) return false; g_meHwnd = h;
+    if (g_uiS_early < 0.98f || g_uiS_early > 1.02f) { RECT r; GetWindowRect(h, &r); SetWindowPos(h, nullptr, 0, 0, (int)lround((r.right - r.left) * g_uiS_early), (int)lround((r.bottom - r.top) * g_uiS_early), SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
+        EnumChildWindows(h, [](HWND c, LPARAM) -> BOOL { HFONT b = (HFONT)SendMessageW(c, WM_GETFONT, 0, 0); SendMessageW(c, WM_SETFONT, (WPARAM)DlgScaledFont(b ? b : (HFONT)GetStockObject(DEFAULT_GUI_FONT), g_uiS_early), TRUE); return TRUE; }, 0); MeLayout(h); }   // v0.7.7 menu size
     if (owner) EnableWindow(owner, FALSE);
     ShowWindow(h, SW_SHOW); SetForegroundWindow(h); SetFocus(GetDlgItem(h, ME_NAME));
     MSG msg; while (g_meHwnd && GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -479,7 +481,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     AppendMenuW(menu, MF_STRING, ID_MAP_EXPORT, L"Export share pack (zip)...");
 
     POINT pt; GetCursorPos(&pt); SetForegroundWindow(h);
-    int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, nullptr);
+    MenuOwnerDraw(menu); int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, nullptr);
     DestroyMenu(menu);
     if (!cmd) return;
 

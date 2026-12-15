@@ -4,7 +4,7 @@ static bool g_visible = true, g_collapsed = false; static int g_markerMode = 0; 
 static int g_zoom = 1; static double g_cu = -1, g_cv = -1;   // zoom level (ZOOMS) and view centre (map image px)
 static std::wstring g_mMsg; static ULONGLONG g_mMsgUntil = 0;
 static float g_mkScale = 1.f; static bool g_slimPins = false;   // mini HUD: smaller loot/POI markers, slim pins
-static const int ZOOMS[] = {1, 2, 4, 6, 8, 10, 12, 16, 20, 25}; static const int NZOOM = 10;   // per map capped by MapDef::maxZoom
+static const int ZOOMS[] = {1, 2, 4, 6, 8, 10, 12, 16, 20, 25, 35, 50}; static const int NZOOM = 12;   // v0.7.7: 35x and 50x added   // per map capped by MapDef::maxZoom
 static int ZoomIndex(int z) { for (int i = 0; i < NZOOM; i++) if (ZOOMS[i] >= z) return i; return NZOOM - 1; }
 static int MaxZoomIndex(MapDef* m) { int mz = m ? m->maxZoom : 25, k = 0; for (int i = 0; i < NZOOM; i++) if (ZOOMS[i] <= mz) k = i; return k; }
 static int ClampZoom(int z, MapDef* m) { return ZOOMS[std::min(ZoomIndex(z), MaxZoomIndex(m))]; }
@@ -151,3 +151,29 @@ static void LoadPins(const std::wstring& k) {
         if (t) { g_trk.clear(); g_trkNewSeg = true; SaveTrack(); Log(L"track cleared for the new raid"); } }
 }
 
+// v0.7.7 Menu size for dialog windows: scales a dialog and its child controls (positions, sizes, fonts) by the menu scale.
+static float g_uiS_early = 1.f;   // mirror of g_uiS (part_rest) for dialogs built in earlier parts
+static std::vector<std::pair<HFONT, std::pair<HFONT, float>>> g_dlgFonts;
+static HFONT DlgScaledFont(HFONT base, float s) {
+    for (auto& e : g_dlgFonts) if (e.first == base && e.second.second == s) return e.second.first;
+    LOGFONTW lf = {}; if (!base || !GetObjectW(base, sizeof lf, &lf)) { lf.lfHeight = -12; wcscpy(lf.lfFaceName, L"Segoe UI"); }
+    lf.lfHeight = (LONG)lround(lf.lfHeight * s); HFONT f = CreateFontIndirectW(&lf); g_dlgFonts.push_back({base, {f, s}}); return f;
+}
+static BOOL CALLBACK DlgScaleChild(HWND c, LPARAM lp) {
+    float s = *(float*)lp; HWND p = GetParent(c); RECT r; GetWindowRect(c, &r); MapWindowPoints(nullptr, p, (POINT*)&r, 2);
+    MoveWindow(c, (int)lround(r.left * s), (int)lround(r.top * s), (int)lround((r.right - r.left) * s), (int)lround((r.bottom - r.top) * s), TRUE);
+    HFONT base = (HFONT)SendMessageW(c, WM_GETFONT, 0, 0); if (!base) base = (HFONT)GetStockObject(DEFAULT_GUI_FONT);
+    SendMessageW(c, WM_SETFONT, (WPARAM)DlgScaledFont(base, s), TRUE); return TRUE;
+}
+static void ScaleDialog(HWND h, float s) {
+    if (!h || (s > 0.98f && s < 1.02f)) return;
+    RECT w, c; GetWindowRect(h, &w); GetClientRect(h, &c);
+    int fw = (w.right - w.left) - c.right, fh = (w.bottom - w.top) - c.bottom;
+    int nw = (int)lround(c.right * s) + fw, nh = (int)lround(c.bottom * s) + fh;
+    MONITORINFO mi = {sizeof mi}; GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi);
+    int cx = (w.left + w.right) / 2, cy = (w.top + w.bottom) / 2;
+    nw = std::min(nw, (int)(mi.rcWork.right - mi.rcWork.left)); nh = std::min(nh, (int)(mi.rcWork.bottom - mi.rcWork.top));
+    int x = std::clamp(cx - nw / 2, (int)mi.rcWork.left, (int)mi.rcWork.right - nw), y = std::clamp(cy - nh / 2, (int)mi.rcWork.top, (int)mi.rcWork.bottom - nh);
+    SetWindowPos(h, nullptr, x, y, nw, nh, SWP_NOZORDER | SWP_NOACTIVATE);
+    EnumChildWindows(h, DlgScaleChild, (LPARAM)&s);
+}

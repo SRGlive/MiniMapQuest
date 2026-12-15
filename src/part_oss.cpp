@@ -338,8 +338,8 @@ static LRESULT CALLBACK OssChoiceProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     auto inside = [](const RECT& r, int x, int y) { return x >= r.left && x < r.right && y >= r.top && y < r.bottom; };
     switch (msg) {
     case WM_PAINT: {
-        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Graphics g(dc); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-        SolidBrush bg(Color(255, 18, 20, 24)); g.FillRectangle(&bg, 0, 0, W, H); Pen edge(Color(255, 96, 100, 108), 1.f); g.DrawRectangle(&edge, 0.f, 0.f, (REAL)W - 1, (REAL)H - 1);
+        PAINTSTRUCT ps; HDC dc = BeginPaint(h, &ps); Graphics g(dc); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit); g.ScaleTransform(g_uiS_early, g_uiS_early);
+        SolidBrush bg(Color(255, 18, 20, 24)); g.FillRectangle(&bg, 0.f, 0.f, W * g_uiS_early, H * g_uiS_early); Pen edge(Color(255, 96, 100, 108), 1.f); g.DrawRectangle(&edge, 0.f, 0.f, (REAL)W - 1, (REAL)H - 1);
         FontFamily ff(L"Segoe UI"); Font title(&ff, 16.f, FontStyleBold, UnitPixel), body(&ff, 13.f, FontStyleRegular, UnitPixel), btn(&ff, 13.f, FontStyleBold, UnitPixel), tip(&ff, 12.f, FontStyleRegular, UnitPixel);
         SolidBrush hi(Color(255, 150, 200, 255)), tx(Color(255, 230, 230, 232)), mute(Color(255, 168, 172, 178)), white(Color(255, 240, 240, 242));
         g.DrawString(L"Mini Map Quest - map data", -1, &title, PointF(24, 16), &hi);
@@ -351,8 +351,8 @@ static LRESULT CALLBACK OssChoiceProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
             RectF tr; g.MeasureString(label, -1, &btn, PointF(0, 0), &tr); g.DrawString(label, -1, &btn, PointF(r.left + ((r.right - r.left) - tr.Width) / 2, r.top + 8), &white); };
         chip(rb[0], g_dcHot == 0, L"Download (about 320 MB)"); chip(rb[1], g_dcHot == 1, L"Load from file\u2026"); chip(rb[2], g_dcHot == 2, g_dcFirst ? L"Close" : L"Cancel");
         EndPaint(h, &ps); return 0; }
-    case WM_MOUSEMOVE: { int x = (short)LOWORD(l), y = (short)HIWORD(l), hot = -1; for (int i = 0; i < 3; i++) if (inside(rb[i], x, y)) hot = i; if (hot != g_dcHot) { g_dcHot = hot; InvalidateRect(h, nullptr, FALSE); } return 0; }
-    case WM_LBUTTONUP: { int x = (short)LOWORD(l), y = (short)HIWORD(l);
+    case WM_MOUSEMOVE: { int x = (int)((short)LOWORD(l) / g_uiS_early), y = (int)((short)HIWORD(l) / g_uiS_early), hot = -1; for (int i = 0; i < 3; i++) if (inside(rb[i], x, y)) hot = i; if (hot != g_dcHot) { g_dcHot = hot; InvalidateRect(h, nullptr, FALSE); } return 0; }
+    case WM_LBUTTONUP: { int x = (int)((short)LOWORD(l) / g_uiS_early), y = (int)((short)HIWORD(l) / g_uiS_early);
         if (inside(rb[0], x, y)) { g_dcChoice = 1; DestroyWindow(h); return 0; }
         if (inside(rb[1], x, y)) { std::wstring f; if (OssPickZipOpen(h, f)) { g_dcFile = f; g_dcChoice = 2; DestroyWindow(h); } return 0; }
         if (inside(rb[2], x, y)) { g_dcChoice = 0; DestroyWindow(h); } return 0; }
@@ -372,6 +372,7 @@ static int OssChooseSource(bool first, std::wstring& file) {
     const int W = 640, H = 392; RECT wa; SystemParametersInfoW(SPI_GETWORKAREA, 0, &wa, 0);
     HWND h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_DLGMODALFRAME, L"MMQDataChoice", L"Mini Map Quest - map data", WS_POPUP, (wa.left + wa.right - W) / 2, (wa.top + wa.bottom - H) / 2, W, H, nullptr, nullptr, hi, nullptr);
     if (!h) { Log(L"map data choice window failed"); return 0; }
+    ScaleDialog(h, g_uiS_early);   // v0.7.7 menu size
     ShowWindow(h, SW_SHOW); SetForegroundWindow(h); SetFocus(h);
     MSG m; while (!g_dcDone && GetMessageW(&m, nullptr, 0, 0) > 0) { if (!IsDialogMessageW(h, &m)) { TranslateMessage(&m); DispatchMessageW(&m); } }
     file = g_dcFile; return g_dcChoice; }
@@ -382,7 +383,14 @@ static bool OssEnsureData(bool force, const std::wstring& importZip = L"") {
     if (choice == 0) { if (g_maps.empty()) MessageBoxW(nullptr, L"Without map data Mini Map Quest cannot show a map, so it will close.\nStart it again to be asked once more, or install the data by hand (docs\\MAPDATA.md).", L"Mini Map Quest", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND); return g_maps.empty() || force; }
     g_dlRoot = g_dir; bool ok = choice == 1 ? OssDownloadData(DLM_DOWNLOAD, L"") : OssDownloadData(DLM_IMPORT, file); Log(L"map data %ls: %ls", choice == 1 ? L"download" : L"import from file", ok ? L"ok" : L"failed");
     if (!ok) return true;
-    MessageBoxW(nullptr, L"The map data is installed. Mini Map Quest now closes; start it again to use the maps.", L"Mini Map Quest", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND); return true; }   // restart so every map-dependent setting is read with the maps present
+    { TASKDIALOG_BUTTON bt[] = {{100, L"Reopen\nClose Mini Map Quest and start it again with the maps"}, {IDCANCEL, L"Close"}}; TASKDIALOGCONFIG tc = {};   // v0.7.7: Reopen relaunches MMQ
+        tc.cbSize = sizeof tc; tc.dwFlags = TDF_USE_COMMAND_LINKS | TDF_ALLOW_DIALOG_CANCELLATION | TDF_POSITION_RELATIVE_TO_WINDOW; tc.pszWindowTitle = L"Mini Map Quest";
+        tc.pszMainIcon = TD_INFORMATION_ICON; tc.pszMainInstruction = L"The map data is installed."; tc.pszContent = L"Mini Map Quest needs to close and start again to use the maps.";
+        tc.pButtons = bt; tc.cButtons = 2; tc.nDefaultButton = 100; int pressed = 0;
+        if (FAILED(TaskDialogIndirect(&tc, &pressed, nullptr, nullptr))) pressed = MessageBoxW(nullptr, L"The map data is installed. Mini Map Quest now closes; start it again to use the maps.", L"Mini Map Quest", MB_OK | MB_ICONINFORMATION | MB_SETFOREGROUND) == IDOK ? 100 : 0;
+        if (pressed == 100) { wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); std::wstring cmd = L"\"" + std::wstring(exe) + L"\" --relaunch " + std::to_wstring(GetCurrentProcessId()); std::vector<wchar_t> b(cmd.begin(), cmd.end()); b.push_back(0);
+            STARTUPINFOW si = {}; si.cb = sizeof si; PROCESS_INFORMATION pi = {}; if (CreateProcessW(nullptr, b.data(), nullptr, nullptr, FALSE, 0, nullptr, g_dir.c_str(), &si, &pi)) { CloseHandle(pi.hProcess); CloseHandle(pi.hThread); Log(L"map data installed: Reopen pressed, relaunching"); } } }
+    return true; }   // restart so every map-dependent setting is read with the maps present
 // ---- tray menu commands (Import / Export map data). While MMQ runs its map images are open, so an import is unpacked first and then put in place by a
 // second short-lived copy of the program (--apply-mapdata) after this one has closed; it then starts MMQ again.
 static void ExitApp();
