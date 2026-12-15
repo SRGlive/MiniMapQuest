@@ -303,7 +303,7 @@ static DWORD WINAPI OssDlThread(LPVOID) {
 static LRESULT CALLBACK OssDlProc(HWND h, UINT m, WPARAM w, LPARAM l) {
     if (m == WM_COMMAND && LOWORD(w) == 2) { InterlockedExchange(&g_dlCancel, 1); return 0; }
     if (m == WM_TIMER) { LONGLONG g = g_dlGot, t = g_dlTotal; std::wstring s = g_dlMsg; if (t > 0 && (s.rfind(L"Downloading", 0) == 0 || s.rfind(L"Unpacking", 0) == 0 || s.rfind(L"Exporting", 0) == 0)) { wchar_t b[260]; swprintf(b, 260, L"%ls %lld / %lld MB", s.c_str(), (long long)(g >> 20), (long long)(t >> 20)); s = b; SendMessageW(g_dlBar, PBM_SETPOS, (WPARAM)(g * 1000 / t), 0); }
-        else if (g_dlMode == DLM_LOOTAPI && t == 0 && g > 0 && s.rfind(L"Downloading", 0) == 0) { wchar_t b[260]; swprintf(b, 260, L"%ls %.1f MB received", s.c_str(), g / 1048576.0); s = b; SendMessageW(g_dlBar, PBM_SETPOS, (WPARAM)std::min<LONGLONG>(950, g * 1000 / (6 << 20)), 0); }
+        else if (g_dlMode == DLM_LOOTAPI && t == 0 && g > 0 && s.rfind(L"Downloading", 0) == 0) { wchar_t b[260]; swprintf(b, 260, L"%ls %.1f MB received", s.c_str(), g / 1048576.0); s = b; SendMessageW(g_dlBar, PBM_SETPOS, (WPARAM)std::min<LONGLONG>(950, g * 1000 / (28 << 20)), 0); }
         else if (g_dlMode == DLM_LOOTAPI && s.rfind(L"Converting", 0) == 0) SendMessageW(g_dlBar, PBM_SETPOS, 970, 0);
         SetWindowTextW(g_dlTxt, s.c_str()); return 0; }
     if (m == WM_CLOSE) { InterlockedExchange(&g_dlCancel, 1); return 0; }

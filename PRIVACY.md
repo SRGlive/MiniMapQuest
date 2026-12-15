@@ -35,11 +35,12 @@ A failed refresh leaves the quest files as they were.
 
 ### 2b. Loot update (only after you click Update loot from tarkov.dev)
 Nothing is contacted until you click **Update loot from tarkov.dev** (Loot menu or tray) and confirm. There is no timer and no check at startup.
-MMQ then sends one HTTPS POST to `api.tarkov.dev` (`/graphql`) with the user-agent `MiniMapQuest/<version>`. The body is only the loot query
-(map loot positions, container types, handbook categories, item types and key names; no prices): no account, no pins, no loot edits, no file names.
-The answer is converted on your PC and kept in `data\tarkovdev` (location, simple name, category, floor and one loose-loot type per spot); an answer
-that contains price fields is discarded. tarkov.dev (and its host) can see your IP address and the request, as with any download. A failed update
-changes nothing and offers the map-data pack (section 1) or a pack from a file instead.
+MMQ then sends four HTTPS GET requests to `json.tarkov.dev` (tarkov.dev's public JSON API, which replaced its retired GraphQL API) with the user-agent `MiniMapQuest/<version>`:
+`/regular/maps` (map loot positions and container types), `/regular/maps_en` (container names), `/regular/items` and `/regular/items_en` (item categories and key names; about 4 MB
+on the wire, 26 MB unpacked). Nothing about you is sent: no account, no pins, no loot edits, no file names (the game mode in the path is regular, or pve / pvp-season if you set [lootdata] mode in the ini).
+tarkov.dev's item file also lists market prices. MMQ reads only each item's id, type and category ids, discards everything else as it reads, and never keeps, stores or shows a price.
+The result is converted on your PC and kept in `data\tarkovdev` (location, simple name, category, floor and one loose-loot type per spot). tarkov.dev (and its host) can see your IP address
+and the request, as with any download. A failed update changes nothing and offers the map-data pack (section 1) or a pack from a file instead.
 
 ### 3. Multiplayer (only after you create or join a room)
 Loot spots you add or change are shared with the room (end-to-end encrypted like everything else in a room): live while you are both there, and as a one-time catch-up of your newer loot edits when two players connect. Nothing is kept on any server; the file-based Back up / Sync loot layer never touches the network.

@@ -33,7 +33,7 @@ separate files, each under its own terms. The full notice (the same text ships i
   [SP-Tushonka fork](https://github.com/SP-Tushonka/server-csharp)), licensed CC BY-NC-SA 4.0: non-commercial, share-alike. We could not trace every field, so all layer and POI files are treated as CC BY-NC-SA 4.0.
   Converted by us into Mini Map Quest's text formats.
 - **Loot downloaded in the app (Update loot from tarkov.dev, v0.7.7)**: the same kind of data, fetched on your click straight from tarkov.dev's public
-  GraphQL API (`api.tarkov.dev`, <https://tarkov.dev/api>) and converted on your PC into the same basic format (location, simple name, category, floor,
+  JSON API (`json.tarkov.dev`, <https://tarkov.dev/api>; it replaced tarkov.dev's retired GraphQL API) and converted on your PC into the same basic format (location, simple name, category, floor,
   one loose-loot type; no item lists, no spawn chances, no prices). Data courtesy of tarkov.dev; the loose-loot spawn points again originate from SPT,
   CC BY-NC-SA 4.0, so the same credit line and non-commercial, share-alike terms apply to `data\tarkovdev\*.txt`.
 
@@ -50,5 +50,5 @@ This is an unofficial, free, non-commercial fan project. It is not affiliated wi
 contains no game logos, art, audio or models.
 
 ## Services MMQ can connect to (only on your request)
-GitHub (map-data download), tarkov.dev (`api.tarkov.dev` and, if that GraphQL endpoint is unavailable, `json.tarkov.dev`) for a quest refresh you click, `api.tarkov.dev` for a loot update you click, and the EMQX public broker `broker.emqx.io` and HiveMQ public broker `broker.hivemq.com` (multiplayer). They are third-party services
+GitHub (map-data download), tarkov.dev (`api.tarkov.dev` and, if that GraphQL endpoint is unavailable, `json.tarkov.dev`) for a quest refresh you click, `json.tarkov.dev` for a loot update you click, and the EMQX public broker `broker.emqx.io` and HiveMQ public broker `broker.hivemq.com` (multiplayer). They are third-party services
 with their own terms and privacy policies (see PRIVACY.md); they are not operated by this project.

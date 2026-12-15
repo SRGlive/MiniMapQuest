@@ -106,8 +106,8 @@ map. The details pane shows the quest line; 'Lines...' lists quests by line. Unt
 every quest is grouped as '(no line data)'.
 
 Update loot from tarkov.dev (Loot menu, or the tray) downloads the current loot spots for your installed maps
-straight from the public tarkov.dev API (api.tarkov.dev) when you click it: locations, simple names, categories,
-floors and loose-loot types; no prices, no item lists. It is kept in data\tarkovdev and read instead of the
+straight from tarkov.dev's public JSON API (json.tarkov.dev, which replaced the retired GraphQL API) when you click it: locations, simple names, categories,
+floors and loose-loot types; no prices (the item file tarkov.dev serves lists them; MMQ discards them as it reads and keeps none), no item lists. It is kept in data\tarkovdev and read instead of the
 map-data pack's loot (the pack files are not changed); your loot edits still apply on top. The progress window
 shows the download; if tarkov.dev does not answer, MMQ says why and offers the map-data pack (download, or Load
 from file). Tray > Use map-data pack loot again switches back. Loot data courtesy of tarkov.dev; loose-loot spots
