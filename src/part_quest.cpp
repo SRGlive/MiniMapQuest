@@ -196,7 +196,7 @@ static int QS(int v) { return MulDiv(v, g_qDpi, 96); }
 static UINT QDpiOf(HWND h) { typedef UINT(WINAPI * GDFW)(HWND); static GDFW f = (GDFW)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow"); UINT d = f && h ? f(h) : 0; if (!d) { HDC dc = GetDC(nullptr); d = GetDeviceCaps(dc, LOGPIXELSX); ReleaseDC(nullptr, dc); } return d ? d : 96; }
 static void QMakeFonts() { if (g_qFont) DeleteObject(g_qFont); g_qFont = CreateFontW(-MulDiv(9, g_qDpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI"); }
 static void QSetFonts(HWND parent) { EnumChildWindows(parent, [](HWND c, LPARAM) -> BOOL { SendMessageW(c, WM_SETFONT, (WPARAM)g_qFont, TRUE); return TRUE; }, 0); }
-static HWND QCtl(HWND p, const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD ex = 0) { return CreateWindowExW(ex, cls, txt, WS_CHILD | WS_VISIBLE | st, 0, 0, 10, 10, p, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr); }
+static HWND QCtl(HWND p, const wchar_t* cls, const wchar_t* txt, DWORD st, int id, DWORD ex = 0) { return CreateWindowExW(ex, cls, txt, WS_CHILD | WS_VISIBLE | WS_CLIPSIBLINGS | st, 0, 0, 10, 10, p, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr); }
 static std::wstring QGetText(HWND h) { int n = GetWindowTextLengthW(h); std::wstring s(n + 1, 0); GetWindowTextW(h, &s[0], n + 1); s.resize(n); return s; }
 static std::wstring QTrim(const std::wstring& s) { size_t a = s.find_first_not_of(L" \t\r\n"), b = s.find_last_not_of(L" \t\r\n"); return a == std::wstring::npos ? L"" : s.substr(a, b - a + 1); }
 static std::wstring QCrLf(const std::wstring& s) { std::wstring o; for (wchar_t c : s) { if (c == L'\r') continue; if (c == L'\n') o += L"\r\n"; else o += c; } return o; }
@@ -395,7 +395,7 @@ static void QLayout() {
     mv(QC_L3, x, y + QS(4), QS(48), QS(18)); x += QS(48); mv(QC_FTRADER, x, y, QS(130), QS(300)); x += QS(138);
     mv(QC_L4, x, y + QS(4), QS(34), QS(18)); x += QS(34); mv(QC_FMAP, x, y, std::max(QS(100), W - m - x), QS(300));
     y += eh + QS(6); mv(QC_BANNER, m, y + QS(2), std::max(QS(80), W - 2 * m - QS(132) - QS(136) - QS(240)), QS(22)); mv(QC_REFRESH, W - m - QS(124), y, QS(124), bh);
-    mv(QC_PASTLOGS, W - m - QS(124) - QS(136), y, QS(130), bh); mv(QC_AUTOSYNC, W - m - QS(124) - QS(136) - QS(240), y + QS(4), QS(234), QS(20));   // questsync y += bh + QS(6);
+    mv(QC_PASTLOGS, W - m - QS(124) - QS(136), y, QS(130), bh); mv(QC_AUTOSYNC, W - m - QS(124) - QS(136) - QS(240), y + QS(4), QS(234), QS(20)); y += bh + QS(6);   // questsync (fix: the row advance had ended up inside the comment, so the list and the right-hand buttons covered this row)
     int sbh = QS(22), by = H - sbh - QS(6) - bh, lw = (W - 3 * m) * 60 / 100, rx = m + lw + m, rw = W - m - rx, mh = by - QS(8) - y;
     mv(QC_LIST, m, y, lw, mh);
     mv(QC_SHOWMAP, rx, y, QS(104), bh); mv(QC_CLEARMAP, rx + QS(110), y, QS(84), bh); mv(QC_FOLLOW, rx + QS(204), y + QS(4), std::max(QS(40), rw - QS(204)), QS(20));
