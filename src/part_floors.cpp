@@ -18,6 +18,22 @@ static int FloorSelfTest(const std::wstring& outdir) {
                  {L"shoreline", 0, 0.5, 0, L""} /* floor height but no floor plan there (open ground) -> ground */, {L"streets-of-tarkov", 0, 8, 0, L""} /* v0.5.7: underground maxY is 6 since the 0.5.3 LexOs garage bump */, {L"streets-of-tarkov", 0, -8, 0, L"underground"}};
     for (auto& t : tests) { MapDef* m = FindMap(t.map); if (!m) { CHECK(false, std::wstring(L"map missing ") + t.map); continue; } int fi = FloorAt(*m, t.x, t.y, t.z); std::wstring got = fi < 0 ? L"" : m->floors[fi].id;
         wchar_t b[200]; swprintf(b, 200, L"FloorAt %ls x=%.0f y=%.1f z=%.0f -> %ls (want %ls)", t.map, t.x, t.y, t.z, got.empty() ? L"ground" : got.c_str(), *t.want ? t.want : L"ground"); CHECK(got == t.want, b); }
+    // 2b. Dec 17 2026 raid data: corrected floor bands (overrides in build_floors.py). Real screenshot positions -> expected floor
+    { struct R { const wchar_t* map; double x, y, z; const wchar_t* want; const wchar_t* note; };
+      R raid[] = {
+        {L"customs", 605.49, 2.80, -120.32, L"", L"pump station ground floor"}, {L"customs", 603.78, 2.92, -125.52, L"", L"pump station ground floor"},
+        {L"customs", 617.11, 3.32, -132.28, L"", L"pump station stairs, lower part"}, {L"customs", 603.57, 6.11, -125.94, L"2nd", L"pump station upper level"},
+        {L"customs", 574.15, 2.88, -111.98, L"", L"Warehouse 7 ground floor"}, {L"customs", 563.50, 3.73, -128.76, L"", L"Warehouse 7 ground floor"},
+        {L"customs", 566.17, 5.47, -125.62, L"2nd", L"Warehouse 7 upper level"}, {L"customs", 571.65, 10.66, -124.04, L"2nd", L"Warehouse 7 top"},
+        {L"streets-of-tarkov", -143.80, 2.19, -19.95, L"", L"Kilmov mall 1st floor"}, {L"streets-of-tarkov", -146.30, 2.46, -47.95, L"", L"Kilmov mall 1st floor"},
+        {L"streets-of-tarkov", -149.11, 6.48, -45.32, L"2nd", L"Kilmov mall 2nd floor (boss floor)"}, {L"streets-of-tarkov", -159.43, 6.59, -12.07, L"2nd", L"Kilmov mall 2nd floor"},
+        {L"streets-of-tarkov", -156.76, 10.98, -10.38, L"3rd", L"Kilmov mall 3rd floor"}, {L"streets-of-tarkov", -132.35, 11.07, -29.99, L"3rd", L"Kilmov mall 3rd floor"},
+        {L"streets-of-tarkov", -117.08, 6.59, 61.04, L"2nd", L"Pinewood Hotel 2nd floor"}, {L"streets-of-tarkov", -42.30, 6.59, 43.31, L"2nd", L"Pinewood Hotel 2nd floor"},
+        {L"streets-of-tarkov", 44.95, 5.70, 69.30, L"2nd", L"Primorsky 46-48 2nd floor"}, {L"streets-of-tarkov", 44.72, 8.55, 104.38, L"3rd", L"Primorsky 46-48 3rd floor"},
+        {L"streets-of-tarkov", 46.78, 11.65, 68.05, L"4th", L"Primorsky 46-48 4th floor"}, {L"streets-of-tarkov", 48.59, 13.22, 138.04, L"4th", L"skybridge = 4th floor"},
+        {L"streets-of-tarkov", 46.48, 2.71, 127.79, L"", L"Primorsky 46-48 ground floor"}, {L"streets-of-tarkov", -86.88, 9.10, 133.56, L"", L"courtyard building y~9 (unchanged, needs shots)"} };
+      for (auto& t : raid) { MapDef* m = FindMap(t.map); if (!m) { CHECK(false, std::wstring(L"map missing ") + t.map); continue; } int fi = FloorAt(*m, t.x, t.y, t.z); std::wstring got = fi < 0 ? L"" : m->floors[fi].id;
+        wchar_t b[260]; swprintf(b, 260, L"Dec 17 raid %ls x=%.2f y=%.2f z=%.2f -> %ls (want %ls): %ls", t.map, t.x, t.y, t.z, got.empty() ? L"ground" : got.c_str(), *t.want ? t.want : L"ground", t.note); CHECK(got == t.want, b); } }
     // every floor is reachable: a point on its plan (centre of a covered tile inside one of its boxes) at a height in its range -> that floor; same spot at ground height -> ground
     for (auto& mm : g_maps) for (int i = 0; i < (int)mm.floors.size(); i++) { auto& F = mm.floors[i]; bool found = false; wchar_t b[260] = L"";
         double r = mm.rot * 3.14159265358979323846 / 180.0, s2 = pow(2.0, F.covZ);
