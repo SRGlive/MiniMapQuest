@@ -2342,7 +2342,7 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_MCTRLSHOW = 264, ID_MENUSIZE0 = 270, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_MCTRLSHOW = 264, ID_MENUSIZE0 = 270, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229, ID_QAUTOSYNC = 240, ID_QPASTLOGS = 241 };
 static int LootApiSelfTest(const std::wstring& outdir, const std::wstring& fixture, bool live, bool real); static int MapDataDownloadSelfTest(const std::wstring& outdir);   // part_lootapi.cpp
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
@@ -2352,6 +2352,8 @@ static void TrayMenu() {
     AppendMenuW(m, MF_STRING, ID_HELP, L"Help overlay (keys and features)\tF1");
     AppendMenuW(m, MF_STRING, ID_QUESTS, L"Quest manager (PvE / PvP / PvP Seasonal)...");
     AppendMenuW(m, MF_STRING, ID_QREFRESH, L"Update quests from tarkov.dev");
+    AppendMenuW(m, MF_STRING | (QsOn() ? MF_CHECKED : 0), ID_QAUTOSYNC, L"Auto-sync quests from game logs");   // questsync
+    AppendMenuW(m, MF_STRING, ID_QPASTLOGS, L"Read past logs (quest catch-up)...");
     AppendMenuW(m, MF_STRING, ID_QLINES, L"Quest lines: refresh (stub, no download yet)");
     MpTrayAppend(m);   // v0.6.1
     if (QuestViewActive()) AppendMenuW(m, MF_STRING, ID_QCLEAR, L"Clear quest highlight on the map");
@@ -2835,6 +2837,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (id == ID_EXIT) ExitApp();
         else if (id == ID_QUESTS) QuestOpen(-1);
         else if (id == ID_QREFRESH) QuestRefreshStart();
+        else if (id == ID_QAUTOSYNC) QsSetOn(!QsOn());   // questsync
+        else if (id == ID_QPASTLOGS) { QuestOpen(-1); if (g_qHwnd) QsPastLogsOpen(g_qHwnd); }
         else if (id == ID_QCLEAR) QuestViewEnd(L"tray / menu", true);
         else if (id >= B_MMAP0 && id <= B_MMAP0 + 32) OnButton(id);   // v0.5.6: allow WM_COMMAND map picks (automation / tests)
         else if (MapEditTrayCmd(id)) { }
@@ -2866,7 +2870,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 if (wcscmp(cn, L"#32768") != 0 && u != g_miniHwnd) EndMenu(); } }
         else if (w == 4) { if ((GetAsyncKeyState(VK_LBUTTON) | GetAsyncKeyState(VK_RBUTTON)) & 0x8000) { POINT p; GetCursorPos(&p); if (WindowFromPoint(p) != h) { g_menu = 0; g_card.on = false; WatchOutside(); Present(); } } }
         else if (w == 3) { KillTimer(h, 3); Present(); }
-        else if (w == 2) { std::wstring before = g_pinsMap; bool ch = false; if (g_manual == L"auto") ch = RefreshDetection(); else SyncPins();
+        else if (w == 2) { QuestAutoSyncTick(); std::wstring before = g_pinsMap; bool ch = false; if (g_manual == L"auto") ch = RefreshDetection(); else SyncPins();
             bool noticeExpired = !g_notice.empty() && GetTickCount64() >= g_noticeUntil; if (noticeExpired) g_notice.clear();
             if (ch || before != g_pinsMap) PresentAfterMapChange(); else if (noticeExpired) Present();
             if (g_ig) SetWindowPos(g_hwnd, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);   // stay above the borderless game
@@ -3184,6 +3188,8 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--menu-selftest") == 0) { g_noPinWrites = true; int r = MenuSelfTest(argv[2], argc >= 4 ? argv[3] : L"streets-of-tarkov"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 6 && wcscmp(argv[1], L"--render-quest") == 0) { g_noPinWrites = true; int r = QuestRenderCli(argc, argv); GdiplusShutdown(gtok); return r; }   // --render-quest <pve|pvp|pvp_season> <taskId|name> <out.png> <width> [map=] [zoom=]
     if (argc >= 2 && wcscmp(argv[1], L"--quest-selftest") == 0) { g_noPinWrites = true; int r = QuestSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 5 && wcscmp(argv[1], L"--questsync-preview") == 0) { g_noPinWrites = true; int r = QuestSyncPreviewCli(argv[2], argv[3], argv[4]); GdiplusShutdown(gtok); return r; }
+    if (argc >= 2 && wcscmp(argv[1], L"--questsync-selftest") == 0) { g_noPinWrites = true; int r = QuestSyncSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\questsync-selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 2 && wcscmp(argv[1], L"--quest-refresh-selftest") == 0) { g_noPinWrites = true; int r = QuestRefreshSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\refresh-selftest"); GdiplusShutdown(gtok); return r; }
     if (argc >= 2 && wcscmp(argv[1], L"--quest-refresh-live") == 0) { g_noPinWrites = true; int r = QuestRefreshLive(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\refresh-live"); GdiplusShutdown(gtok); return r; }
     if (argc >= 3 && wcscmp(argv[1], L"--floor-selftest") == 0) { g_noPinWrites = true; std::wstring od = argv[2]; CreateDirectoryW(od.c_str(), nullptr); std::wstring dd = od + L"\\data"; CreateDirectoryW(dd.c_str(), nullptr);
@@ -3218,6 +3224,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     { HICON big = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXICON), GetSystemMetrics(SM_CYICON), 0), sm = (HICON)LoadImageW(hi, MAKEINTRESOURCEW(1), IMAGE_ICON, GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON), 0);
       SendMessageW(g_hwnd, WM_SETICON, ICON_BIG, (LPARAM)big); SendMessageW(g_hwnd, WM_SETICON, ICON_SMALL, (LPARAM)sm); }
     WM_TASKBAR = RegisterWindowMessageW(L"TaskbarCreated"); AddTray(); MpStartup(); RcLoad(); RecapCatchUp();   // v0.6.5: add-on settings; catch-up only when switched on. v0.6.1: rejoins only if [share] enabled=1 (you were in a room)
+    if (IniGet(g_ini, L"quests", L"autosync", L"").empty()) IniSet(L"quests", L"autosync", L"1");   // questsync: on by default, visible in the ini
     g_logsDir = FindLogsDir(); Log(L"EFT logs: %ls", g_logsDir.empty() ? L"(not found)" : g_logsDir.c_str());
     DetectFromLogs(); LoadPins(FindMap(CurMap()) ? CurMap() : L""); CenterOnLatest(FindMap(CurMap())); ScanScreenshots(true);
     SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr);

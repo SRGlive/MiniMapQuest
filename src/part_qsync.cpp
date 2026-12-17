@@ -1,0 +1,351 @@
+// ================================================================ Mini Map Quest: quest auto-sync from the EFT game logs (0.7.7 questsync, private test build)
+// Read only. MMQ opens the game's own log files with GENERIC_READ and full sharing (the game keeps them open) and never writes,
+// moves or deletes anything in the Logs folder. No process access, no input. Format (checked against real logs):
+//   <Logs>\log_<date>_<time>_<version>\<date>_<version> push-notifications_000.log
+//     "YYYY-MM-DD HH:MM:SS.mmm|<ver>|Info|push-notifications|Got notification | ChatMessageReceived" then a JSON block ending with a line "}".
+//     message.type: 10 = quest started, 11 = failed, 12 = finished. message.templateId: "<24-hex quest id> <text key>" -> first token = tarkov.dev task id.
+//   ... application_000.log: "Session mode: Pve | Regular | PvpSeason" and "...Profile ProfileId:<id> AccountId:<n>" -> which quest tab.
+// Rules: only finishing (12) adds Done; failed (11) sets Failed unless Done; started (10) is only logged. A quest reopened by hand gets
+// "autosyncOverride": true and is never re-marked. Ids not in the tab's quest list (dailies / weeklies) are skipped and logged.
+// Live: the 4 s log poll (timer 2) reads new bytes of the newest session folder; offsets per push-notifications file are kept in
+// <data>\quests\autosync_state.txt so nothing is applied twice. Read past logs: scan all folders, group by mode + profile, preview, back up, apply.
+
+struct QsApp { std::string ts; int kind = 0; std::string val, acct; };            // kind 0 = session mode, 1 = profile
+struct QsRaw { std::string ts; int type = 0; std::string tid; };
+struct QsEv { std::string ts; int type = 0; std::string tid; int tab = -1; std::string prof; int folder = -1; };
+struct QsStats { int events = 0, done = 0, already = 0, over = 0, unknown = 0, failed = 0, started = 0, nomode = 0; std::vector<std::wstring> doneNames; std::set<std::string> unknownIds; };
+
+static std::map<std::wstring, unsigned long long> g_qsOff;     // "<folder>\<file>" -> bytes of push-notifications already applied
+static bool g_qsStateLoaded = false; static std::wstring g_qsCurFolder, g_qsStateOverride;
+static std::map<std::wstring, std::vector<QsApp>> g_qsApp; static std::map<std::wstring, unsigned long long> g_qsAppOff;   // per folder (memory only; re-read from 0 after a restart)
+static std::map<std::string, int> g_qsProfTab;                 // profile id -> tab, learned from the app logs
+static int g_qsLastTickEvents = 0; static bool g_qsPastOpen = false; static std::wstring g_qsLogsOverride;
+static std::function<void(HWND)> g_qsPastHook;                 // self test only
+
+static bool QsOn() { return IniD(L"quests", L"autosync", 1) != 0; }
+static void QsSetOn(bool on) { IniSet(L"quests", L"autosync", on ? L"1" : L"0"); Log(L"quest auto-sync: %ls", on ? L"on" : L"off");
+    if (g_qHwnd) SendMessageW(GetDlgItem(g_qHwnd, QC_AUTOSYNC), BM_SETCHECK, on ? BST_CHECKED : BST_UNCHECKED, 0); }
+static int QsModeTab(const std::string& m) { std::string s; for (char c : m) s += (char)tolower((unsigned char)c);
+    if (s == "pve") return 0; if (s == "regular" || s == "pvp") return 1; if (s == "pvpseason" || s == "seasonal" || s == "szn") return 2; return -1; }
+static bool QsIsHeader(const char* p, size_t n) { return n >= 24 && isdigit((unsigned char)p[0]) && isdigit((unsigned char)p[3]) && p[4] == '-' && p[7] == '-' && p[10] == ' ' && p[13] == ':' && p[16] == ':'; }
+static bool QsHex24(const std::string& s) { if (s.size() != 24) return false; for (unsigned char c : s) if (!isxdigit(c)) return false; return true; }
+static std::wstring QsLogsDir() { if (!g_qsLogsOverride.empty()) return g_qsLogsOverride; if (g_logsDir.empty() || !DirExists(g_logsDir)) g_logsDir = FindLogsDir(); return g_logsDir; }
+static std::wstring QsStateFile() { return g_qsStateOverride.empty() ? QDataDir() + L"\\autosync_state.txt" : g_qsStateOverride; }
+
+// Read bytes [off, end) of a file the game may be writing. Read only, shares read / write / delete with the writer.
+static bool QsReadFrom(const std::wstring& p, unsigned long long off, std::string& out, unsigned long long& size) {
+    out.clear(); size = 0; HANDLE h = CreateFileW(p.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false; LARGE_INTEGER sz; if (!GetFileSizeEx(h, &sz)) { CloseHandle(h); return false; } size = (unsigned long long)sz.QuadPart;
+    if (off >= size) { CloseHandle(h); return true; } unsigned long long want = std::min<unsigned long long>(size - off, 64ull << 20);
+    LARGE_INTEGER o; o.QuadPart = (LONGLONG)off; SetFilePointerEx(h, o, nullptr, FILE_BEGIN); out.resize((size_t)want); size_t got = 0;
+    while (got < want) { DWORD n = 0; if (!ReadFile(h, &out[got], (DWORD)std::min<unsigned long long>(want - got, 1u << 20), &n, nullptr) || !n) break; got += n; }
+    out.resize(got); CloseHandle(h); return true; }
+
+// Own parser for the push-notifications text. Only complete records are taken; *consumed = bytes of whole records (the rest waits for the game).
+static void QsParsePush(const std::string& s, size_t& consumed, std::vector<QsRaw>& out) {
+    size_t p = 0, done = 0; const std::string key = "Got notification | ChatMessageReceived";
+    while (p < s.size()) {
+        size_t eol = s.find('\n', p); if (eol == std::string::npos) break;
+        size_t le = eol; if (le > p && s[le - 1] == '\r') le--;
+        if (QsIsHeader(s.data() + p, le - p) && std::string(s, p, le - p).find(key) != std::string::npos) {
+            size_t jb = eol + 1; if (jb >= s.size()) break;
+            if (s[jb] != '{') { p = done = eol + 1; continue; }
+            size_t q = jb, je = std::string::npos; bool broken = false;
+            for (;;) { size_t e2 = s.find('\n', q); if (e2 == std::string::npos) break; size_t l2 = e2; if (l2 > q && s[l2 - 1] == '\r') l2--;
+                if (l2 - q == 1 && s[q] == '}') { je = e2; break; } if (q != jb && QsIsHeader(s.data() + q, l2 - q)) { broken = true; break; } q = e2 + 1; }
+            if (broken) { p = done = eol + 1; continue; }
+            if (je == std::string::npos) break;   // JSON not finished yet
+            JV root; JParser jp; std::string js(s, jb, je + 1 - jb);
+            if (jp.parse(js, root) && root.t == JV::OBJ) { const JV* m = root.get("message");
+                const JV* ty = m ? m->get("type") : nullptr; const JV* tp = m ? m->get("templateId") : nullptr;
+                if (ty && ty->t == JV::NUM && tp && tp->t == JV::STR) { int t = (int)ty->n;
+                    if (t == 10 || t == 11 || t == 12) { QsRaw r; r.ts = s.substr(p, 23); r.type = t; size_t sp = tp->s.find(' '); r.tid = tp->s.substr(0, sp); out.push_back(r); } } }
+            p = done = je + 1; continue; }
+        p = done = eol + 1; }
+    consumed = done; }
+// Own parser for the application log lines we need (complete lines only).
+static void QsParseApp(const std::string& s, size_t& consumed, std::vector<QsApp>& out) {
+    size_t p = 0, done = 0;
+    while (p < s.size()) { size_t eol = s.find('\n', p); if (eol == std::string::npos) break; std::string line(s, p, eol - p); p = done = eol + 1;
+        if (!QsIsHeader(line.data(), line.size())) continue; size_t a;
+        if ((a = line.find("Session mode: ")) != std::string::npos) { size_t b = a + 14, e = line.find_first_of(" |\r\n", b); QsApp x; x.ts = line.substr(0, 23); x.kind = 0; x.val = line.substr(b, e == std::string::npos ? std::string::npos : e - b); out.push_back(x); continue; }
+        if ((a = line.find("ProfileId:")) != std::string::npos && (line.find("SelectProfile") < a || line.find("SelectedProfile") < a)) { size_t b = a + 10, e = b; while (e < line.size() && isalnum((unsigned char)line[e])) e++;
+            QsApp x; x.ts = line.substr(0, 23); x.kind = 1; x.val = line.substr(b, e - b); size_t c = line.find("AccountId:", e); if (c != std::string::npos) { size_t f = c + 10, g = f; while (g < line.size() && isdigit((unsigned char)line[g])) g++; x.acct = line.substr(f, g - f); }
+            if (!x.val.empty()) out.push_back(x); } }
+    consumed = done; }
+// Which tab / profile was active at time ts in this folder.
+static void QsResolve(const std::vector<QsApp>& app, const std::string& ts, int& tab, std::string& prof) {
+    tab = -1; prof.clear(); for (auto& a : app) { if (a.ts > ts) break; if (a.kind == 0) { tab = QsModeTab(a.val); prof.clear(); } else prof = a.val; }
+    if (tab < 0 && !prof.empty()) { auto it = g_qsProfTab.find(prof); if (it != g_qsProfTab.end()) tab = it->second; } }
+static void QsLearnProfiles(const std::vector<QsApp>& app) { int tab = -1; for (auto& a : app) { if (a.kind == 0) tab = QsModeTab(a.val); else if (tab >= 0) g_qsProfTab[a.val] = tab; } }
+
+static std::vector<std::wstring> QsFiles(const std::wstring& folder, const wchar_t* pat) { std::vector<std::wstring> v; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((folder + L"\\" + pat).c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)) v.push_back(fd.cFileName); } while (FindNextFileW(h, &fd)); FindClose(h); } std::sort(v.begin(), v.end()); return v; }
+struct QsFolder { std::wstring name; FILETIME ct = {0, 0}; std::string version; };
+static std::vector<QsFolder> QsFolders(const std::wstring& logs) { std::vector<QsFolder> v; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((logs + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return v;
+    do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') { QsFolder f; f.name = fd.cFileName; f.ct = fd.ftCreationTime; size_t u = f.name.rfind(L'_'); if (u != std::wstring::npos) f.version = QU8(f.name.substr(u + 1)); v.push_back(f); } } while (FindNextFileW(h, &fd));
+    FindClose(h); std::sort(v.begin(), v.end(), [](const QsFolder& a, const QsFolder& b) { int c = CompareFileTime(&a.ct, &b.ct); return c != 0 ? c < 0 : a.name < b.name; }); return v; }
+
+static void QsLoadState() { if (g_qsStateLoaded) return; g_qsStateLoaded = true; g_qsOff.clear(); std::string s; if (!ReadAll(QsStateFile(), s)) return; size_t p = 0;
+    while (p < s.size()) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size(); std::string l(s, p, e - p); p = e + 1; if (!l.empty() && l.back() == '\r') l.pop_back();
+        size_t t = l.rfind('\t'); if (t == std::string::npos || l.rfind("#", 0) == 0) continue; g_qsOff[QW(l.substr(0, t))] = strtoull(l.c_str() + t + 1, nullptr, 10); } }
+static void QsSaveState() {
+    std::string out = "# Mini Map Quest quest auto-sync: bytes of each game push-notifications log already applied (delete this file to re-read the current session)\n";
+    for (auto& kv : g_qsOff) out += QU8(kv.first) + "\t" + std::to_string(kv.second) + "\n";
+    QMkDirs(QDataDir()); std::wstring f = QsStateFile(), tmp = f + L".tmp"; HANDLE h = CreateFileW(tmp.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return;
+    DWORD wr = 0; WriteFile(h, out.data(), (DWORD)out.size(), &wr, nullptr); CloseHandle(h); MoveFileExW(tmp.c_str(), f.c_str(), MOVEFILE_REPLACE_EXISTING); }
+
+static Quest* QsFind(std::vector<Quest>& v, const std::string& tid) { std::wstring w = QW(tid); for (auto& q : v) if (q.taskId == w) return &q; return nullptr; }
+static bool QsOverridden(const Quest& q) { const JV* o = q.extra.t == JV::OBJ ? q.extra.get("autosyncOverride") : nullptr; return o && o->t == JV::BOOL && o->b; }
+static void QsMarkReopened(Quest& q) { if (q.extra.t != JV::OBJ) q.extra = JV::Obj(); q.extra.set("autosyncOverride", JV::Bool(true)); }   // called by Reopen / Edit (done -> not done)
+static std::wstring QsIso(const std::string& ts) { std::string t = ts.substr(0, 19); if (t.size() > 10) t[10] = 'T'; return QW(t); }
+// Apply events to the three tab vectors (real ones, or copies for a preview).
+static void QsApply(const std::vector<QsEv>& evs, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3], bool log) {
+    for (auto& e : evs) { st.events++;
+        if (e.tab < 0 || e.tab > 2) { st.nomode++; if (log) Log(L"quest auto-sync: event type %d for %ls at %ls skipped (game mode unknown)", e.type, QW(e.tid).c_str(), QW(e.ts).c_str()); continue; }
+        if (e.type == 10) { st.started++; continue; }
+        Quest* q = QsFind(*tabs[e.tab], e.tid);
+        if (!q) { st.unknown++; if (st.unknownIds.insert(e.tid).second && log) Log(L"quest auto-sync: quest id %ls (%ls) is not in the %ls quest list (daily / weekly or not in tarkov.dev's list) - skipped", QW(e.tid).c_str(), e.type == 12 ? L"finished" : L"failed", g_qc[e.tab].label); continue; }
+        int si = QStatusIdx(q->status);
+        if (si == 3) { st.already++; continue; }
+        if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) %ls in the game log, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[e.tab].label, e.type == 12 ? L"finished" : L"failed"); continue; }
+        if (e.type == 12) { q->status = L"done"; q->completed = QsIso(e.ts); for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("game log " + e.ts.substr(0, 19)));
+            dirty[e.tab] = true; st.done++; st.doneNames.push_back(q->name); if (log) Log(L"quest auto-sync: Quest done (auto): %ls (%ls, game log %ls)", q->name.c_str(), g_qc[e.tab].label, QW(e.ts.substr(0, 19)).c_str()); }
+        else if (e.type == 11) { if (si != 4) { q->status = L"failed"; q->updated = QNow(); dirty[e.tab] = true; st.failed++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) failed in the game log - marked Failed", q->name.c_str(), g_qc[e.tab].label); } } } }
+static void QsAfterApply(const QsStats& st, bool dirty[3], bool toast) {
+    for (int c = 0; c < 3; c++) if (dirty[c]) QSave(c);
+    if (toast && !st.doneNames.empty()) { std::wstring t = L"Quest done (auto): " + st.doneNames[0]; if (st.doneNames.size() > 1) t += L" (+" + std::to_wstring(st.doneNames.size() - 1) + L" more)"; Notice(t); if (g_hwnd) Present(); }   // visual only, no sound
+    if (g_qHwnd && (dirty[0] || dirty[1] || dirty[2])) { QRefreshList(); QUpdateTabs(); QStatusBar(); } }
+
+// One folder, live: read new app lines (for the mode), then new complete push records past the saved offset.
+static void QsReadFolder(const std::wstring& logs, const std::wstring& folder, std::vector<QsEv>& evs, bool& stateChanged) {
+    std::wstring fp = logs + L"\\" + folder; auto& app = g_qsApp[folder];
+    for (auto& f : QsFiles(fp, L"*application*.log")) { std::wstring k = folder + L"\\" + f; unsigned long long off = g_qsAppOff[k], size = 0; std::string s;
+        if (!QsReadFrom(fp + L"\\" + f, off, s, size)) continue; if (size < off) { off = 0; app.clear(); QsReadFrom(fp + L"\\" + f, 0, s, size); }
+        size_t used = 0; QsParseApp(s, used, app); g_qsAppOff[k] = off + used; }
+    std::stable_sort(app.begin(), app.end(), [](const QsApp& a, const QsApp& b) { return a.ts < b.ts; }); QsLearnProfiles(app);
+    for (auto& f : QsFiles(fp, L"*push-notifications*.log")) { std::wstring k = folder + L"\\" + f; unsigned long long off = g_qsOff.count(k) ? g_qsOff[k] : 0, size = 0; std::string s;
+        if (!QsReadFrom(fp + L"\\" + f, off, s, size)) continue;
+        if (size < off) { Log(L"quest auto-sync: %ls got shorter, reading it again from the start", k.c_str()); off = 0; QsReadFrom(fp + L"\\" + f, 0, s, size); }
+        size_t used = 0; std::vector<QsRaw> raw; QsParsePush(s, used, raw);
+        for (auto& r : raw) { QsEv e; e.ts = r.ts; e.type = r.type; e.tid = r.tid; QsResolve(app, r.ts, e.tab, e.prof); evs.push_back(e); }
+        if (!g_qsOff.count(k) || used) { g_qsOff[k] = off + used; stateChanged = true; } } }
+// Called from the 4 s log poll.
+static void QuestAutoSyncTick() {
+    g_qsLastTickEvents = 0; if (!QsOn() || QuestRefreshBusy() || g_qEditHwnd || g_qsPastOpen) return;
+    std::wstring logs = QsLogsDir(); if (logs.empty() || !DirExists(logs)) return;
+    auto fl = QsFolders(logs); if (fl.empty()) return; std::wstring newest = fl.back().name;
+    QsLoadState(); QEnsureLoaded(); std::vector<QsEv> evs; bool sc = false;
+    if (!g_qsCurFolder.empty() && g_qsCurFolder != newest && DirExists(logs + L"\\" + g_qsCurFolder)) QsReadFolder(logs, g_qsCurFolder, evs, sc);   // finish the session that just ended
+    if (g_qsCurFolder != newest) { g_qsCurFolder = newest; Log(L"quest auto-sync: watching %ls", newest.c_str()); }
+    QsReadFolder(logs, newest, evs, sc);
+    g_qsLastTickEvents = (int)evs.size();
+    if (!evs.empty()) { std::vector<Quest>* tabs[3] = {&g_qc[0].q, &g_qc[1].q, &g_qc[2].q}; QsStats st; bool dirty[3] = {false, false, false}; QsApply(evs, tabs, st, dirty, true); QsAfterApply(st, dirty, true);
+        Log(L"quest auto-sync: %d event(s): %d done, %d failed, %d started (logged only), %d already done, %d kept open by you, %d unknown id(s), %d without a game mode", st.events, st.done, st.failed, st.started, st.already, st.over, st.unknown, st.nomode); }
+    if (sc) QsSaveState(); }
+
+// ---------------------------------------------------------------- Read past logs
+struct QsPast { std::vector<QsFolder> folders; std::vector<QsEv> evs; struct G { int tab = -1; std::string prof, acct; std::vector<int> sessions; int started = 0, finished = 0, failed = 0; }; std::vector<G> groups; std::wstring logs; };
+static void QsScanAll(const std::wstring& logs, QsPast& P) {
+    P = QsPast(); P.logs = logs; P.folders = QsFolders(logs); std::vector<std::vector<QsApp>> apps(P.folders.size());
+    for (size_t i = 0; i < P.folders.size(); i++) { std::wstring fp = logs + L"\\" + P.folders[i].name;
+        for (auto& f : QsFiles(fp, L"*application*.log")) { std::string s; unsigned long long sz; if (QsReadFrom(fp + L"\\" + f, 0, s, sz)) { size_t u; QsParseApp(s, u, apps[i]); } }
+        std::stable_sort(apps[i].begin(), apps[i].end(), [](const QsApp& a, const QsApp& b) { return a.ts < b.ts; }); QsLearnProfiles(apps[i]); }
+    auto group = [&](int tab, const std::string& prof) -> int { for (size_t g = 0; g < P.groups.size(); g++) if (P.groups[g].tab == tab && P.groups[g].prof == prof) return (int)g; QsPast::G g; g.tab = tab; g.prof = prof; P.groups.push_back(g); return (int)P.groups.size() - 1; };
+    for (size_t i = 0; i < P.folders.size(); i++) { std::wstring fp = logs + L"\\" + P.folders[i].name;
+        int tab = -1; for (auto& a : apps[i]) { if (a.kind == 0) tab = QsModeTab(a.val); else if (tab >= 0) { int g = group(tab, a.val); if (P.groups[g].acct.empty()) P.groups[g].acct = a.acct; auto& se = P.groups[g].sessions; if (std::find(se.begin(), se.end(), (int)i) == se.end()) se.push_back((int)i); } }
+        for (auto& f : QsFiles(fp, L"*push-notifications*.log")) { std::string s; unsigned long long sz; if (!QsReadFrom(fp + L"\\" + f, 0, s, sz)) continue; size_t u; std::vector<QsRaw> raw; QsParsePush(s, u, raw);
+            for (auto& r : raw) { QsEv e; e.ts = r.ts; e.type = r.type; e.tid = r.tid; e.folder = (int)i; QsResolve(apps[i], r.ts, e.tab, e.prof); P.evs.push_back(e);
+                if (e.tab >= 0 && !e.prof.empty()) { int g = group(e.tab, e.prof); auto& G = P.groups[g]; (e.type == 10 ? G.started : e.type == 12 ? G.finished : G.failed)++; auto& se = G.sessions; if (std::find(se.begin(), se.end(), (int)i) == se.end()) se.push_back((int)i); } } } }
+    for (auto& g : P.groups) std::sort(g.sessions.begin(), g.sessions.end());
+    std::sort(P.groups.begin(), P.groups.end(), [](const QsPast::G& a, const QsPast::G& b) { return a.sessions.back() > b.sessions.back(); });   // most recent first
+    Log(L"read past logs: %d session folder(s), %d quest event(s), %d profile group(s) in %ls", (int)P.folders.size(), (int)P.evs.size(), (int)P.groups.size(), logs.c_str()); }
+static std::vector<QsEv> QsPick(const QsPast& P, int g, int fromFolder) { std::vector<QsEv> v; if (g < 0 || g >= (int)P.groups.size()) return v; const auto& G = P.groups[g];
+    for (auto& e : P.evs) if (e.tab == G.tab && e.prof == G.prof && e.folder >= fromFolder) v.push_back(e); return v; }
+static QsStats QsPreview(const QsPast& P, int g, int fromFolder) { QEnsureLoaded(); std::vector<Quest> cp[3] = {g_qc[0].q, g_qc[1].q, g_qc[2].q}; std::vector<Quest>* tabs[3] = {&cp[0], &cp[1], &cp[2]};
+    QsStats st; bool dirty[3] = {false, false, false}; QsApply(QsPick(P, g, fromFolder), tabs, st, dirty, false); return st; }
+static std::wstring QsBackupAll(std::wstring* err) {   // data\quests\backup\<timestamp>\quests_*.json
+    std::wstring base = QDataDir() + L"\\backup\\" + QStamp(), d = base; for (int i = 2; DirExists(d); i++) d = base + L"_" + std::to_wstring(i);
+    if (!QMkDirs(d)) { if (err) *err = L"could not create " + d; return L""; }
+    for (int c = 0; c < 3; c++) { std::wstring f = QFile(c), dst = d + L"\\" + g_qc[c].file; bool ok;
+        if (GetFileAttributesW(f.c_str()) != INVALID_FILE_ATTRIBUTES) ok = CopyFileW(f.c_str(), dst.c_str(), TRUE) != 0;
+        else { std::string out; JWrite(QToJson(c), out, 0); HANDLE h = CreateFileW(dst.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_NEW, 0, nullptr); DWORD wr = 0; ok = h != INVALID_HANDLE_VALUE && WriteFile(h, out.data(), (DWORD)out.size(), &wr, nullptr); if (h != INVALID_HANDLE_VALUE) CloseHandle(h); }
+        if (!ok) { if (err) *err = L"could not copy " + f + L" to " + dst; return L""; } }
+    Log(L"read past logs: quest files backed up to %ls", d.c_str()); return d; }
+static QsStats QsApplyPast(const QsPast& P, int g, int fromFolder, std::wstring& backup) { QsStats st; std::wstring err; backup = QsBackupAll(&err); if (backup.empty()) { Log(L"read past logs: %ls - nothing applied", err.c_str()); st.events = -1; return st; }
+    QEnsureLoaded(); std::vector<Quest>* tabs[3] = {&g_qc[0].q, &g_qc[1].q, &g_qc[2].q}; bool dirty[3] = {false, false, false}; QsApply(QsPick(P, g, fromFolder), tabs, st, dirty, true); QsAfterApply(st, dirty, false);
+    Log(L"read past logs: applied - %d done, %d failed, %d already done, %d kept open by you, %d unknown id(s)", st.done, st.failed, st.already, st.over, st.unknown); return st; }
+static std::wstring QsShortProf(const std::string& p) { return QW(p.substr(0, std::min<size_t>(6, p.size()))) + L"..."; }
+static std::wstring QsFolderDate(const QsFolder& f) { std::wstring n = f.name; if (n.rfind(L"log_", 0) == 0) n = n.substr(4); size_t a = n.find(L'_'); if (a == std::wstring::npos) return n; std::wstring d = n.substr(0, a); for (auto& c : d) if (c == L'.') c = L'-';
+    size_t b = n.find(L'_', a + 1); std::wstring t = n.substr(a + 1, b == std::wstring::npos ? std::wstring::npos : b - a - 1); size_t k = t.rfind(L'-'); if (k != std::wstring::npos) t = t.substr(0, k); for (auto& c : t) if (c == L'-') c = L':'; return d + L" " + t; }
+static std::wstring QsGroupLabel(const QsPast& P, int g) { const auto& G = P.groups[g]; std::wstring s = std::wstring(g_qc[G.tab].label) + L"  -  profile " + QsShortProf(G.prof) + L"  -  " + std::to_wstring(G.sessions.size()) + L" session(s)  " + QsFolderDate(P.folders[G.sessions.front()]).substr(0, 10) + L" to " + QsFolderDate(P.folders[G.sessions.back()]).substr(0, 10) + L"  -  " + std::to_wstring(G.finished) + L" finished, " + std::to_wstring(G.started) + L" started";
+    for (size_t o = 0; o < P.groups.size(); o++) if ((int)o != g && P.groups[o].tab == G.tab && P.groups[o].sessions.back() < G.sessions.front()) { s += L"  (newer profile: likely after a wipe)"; break; } return s; }
+static std::wstring QsPreviewText(const QsPast& P, int g, int from, const QsStats& st) { if (g < 0) return L"Pick a profile."; const auto& G = P.groups[g];
+    std::wstring s = std::to_wstring(st.done) + L" quest(s) will be marked done in the " + g_qc[G.tab].label + L" tab.";
+    if (st.failed) s += L"  " + std::to_wstring(st.failed) + L" will be marked failed."; s += L"\r\nFrom " + QsFolderDate(P.folders[from]) + L":  " + std::to_wstring(st.events) + L" quest event(s) - " + std::to_wstring(st.already) + L" already done, " + std::to_wstring(st.over) + L" kept open by you, " + std::to_wstring(st.started) + L" started (no change), " + std::to_wstring(st.unknown) + L" skipped (dailies / weeklies / not in the list).";
+    return s; }
+
+enum { QP_L1 = 2501, QP_LIST, QP_L2, QP_FROM, QP_PREV, QP_APPLY, QP_CLOSE, QP_NOTE };
+struct QsDlg { QsPast P; int g = -1; std::vector<int> from; bool done = false; };
+static void QsDlgPreview(HWND h, QsDlg* d) { int fi = (int)SendMessageW(GetDlgItem(h, QP_FROM), CB_GETCURSEL, 0, 0); if (d->g < 0 || fi < 0 || fi >= (int)d->from.size()) { SetWindowTextW(GetDlgItem(h, QP_PREV), L"Pick a profile."); EnableWindow(GetDlgItem(h, QP_APPLY), FALSE); return; }
+    QsStats st = QsPreview(d->P, d->g, d->from[fi]); SetWindowTextW(GetDlgItem(h, QP_PREV), QsPreviewText(d->P, d->g, d->from[fi], st).c_str()); EnableWindow(GetDlgItem(h, QP_APPLY), st.done + st.failed > 0); }
+static void QsDlgFill(HWND h, QsDlg* d) { HWND cb = GetDlgItem(h, QP_FROM); SendMessageW(cb, CB_RESETCONTENT, 0, 0); d->from.clear(); d->g = (int)SendMessageW(GetDlgItem(h, QP_LIST), LB_GETCURSEL, 0, 0);
+    if (d->g >= 0 && d->g < (int)d->P.groups.size()) { const auto& G = d->P.groups[d->g]; std::string pv;
+        for (size_t k = 0; k < G.sessions.size(); k++) { const auto& f = d->P.folders[G.sessions[k]]; std::wstring s = QsFolderDate(f) + L"   game " + QW(f.version); if (k == 0) s += L"   (first log of this profile)"; else if (f.version.substr(0, f.version.rfind('.')) != pv) s += L"   (new game version)";
+            pv = f.version.substr(0, f.version.rfind('.')); SendMessageW(cb, CB_ADDSTRING, 0, (LPARAM)s.c_str()); d->from.push_back(G.sessions[k]); }
+        SendMessageW(cb, CB_SETCURSEL, 0, 0); } else d->g = -1; QsDlgPreview(h, d); }
+static LRESULT CALLBACK QsDlgProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
+    QsDlg* d = (QsDlg*)GetWindowLongPtrW(h, GWLP_USERDATA);
+    switch (msg) {
+    case WM_CREATE: { d = (QsDlg*)((CREATESTRUCTW*)l)->lpCreateParams; SetWindowLongPtrW(h, GWLP_USERDATA, (LONG_PTR)d); int m = QS(10), W = QS(760), y = m;
+        auto mk = [&](const wchar_t* cls, const wchar_t* t, DWORD st, int id, int x, int yy, int ww, int hh, DWORD ex = 0) { HWND c = CreateWindowExW(ex, cls, t, WS_CHILD | WS_VISIBLE | st, x, yy, ww, hh, h, (HMENU)(INT_PTR)id, GetModuleHandleW(nullptr), nullptr); SendMessageW(c, WM_SETFONT, (WPARAM)g_qFont, TRUE); return c; };
+        mk(L"STATIC", L"Profiles found in your game logs (read only - the logs are never changed). Each game mode has its own profile; a new profile id usually means a wipe.", 0, QP_L1, m, y, W - 2 * m, QS(34)); y += QS(36);
+        HWND lb = mk(L"LISTBOX", L"", WS_TABSTOP | WS_VSCROLL | LBS_NOTIFY | LBS_NOINTEGRALHEIGHT, QP_LIST, m, y, W - 2 * m, QS(120), WS_EX_CLIENTEDGE); y += QS(126);
+        for (int g = 0; g < (int)d->P.groups.size(); g++) SendMessageW(lb, LB_ADDSTRING, 0, (LPARAM)QsGroupLabel(d->P, g).c_str());
+        mk(L"STATIC", L"Start from (session folder):", 0, QP_L2, m, y + QS(4), QS(180), QS(20)); mk(L"COMBOBOX", L"", WS_TABSTOP | CBS_DROPDOWNLIST | WS_VSCROLL, QP_FROM, m + QS(184), y, W - 2 * m - QS(184), QS(300)); y += QS(32);
+        mk(L"STATIC", L"", SS_SUNKEN, QP_PREV, m, y, W - 2 * m, QS(58)); y += QS(64);
+        mk(L"STATIC", L"Apply saves a copy of quests_pve / pvp / pvp_season.json in data\\quests\\backup\\<time>\\ first. Only Done and Failed are added; quests you reopened by hand stay open.", 0, QP_NOTE, m, y, W - 2 * m, QS(34)); y += QS(40);
+        mk(L"BUTTON", L"Apply", WS_TABSTOP | BS_DEFPUSHBUTTON, QP_APPLY, W - m - QS(196), y, QS(92), QS(28)); mk(L"BUTTON", L"Close", WS_TABSTOP, QP_CLOSE, W - m - QS(96), y, QS(92), QS(28));
+        if (!d->P.groups.empty()) SendMessageW(lb, LB_SETCURSEL, 0, 0); QsDlgFill(h, d);
+        if (d->P.groups.empty()) SetWindowTextW(GetDlgItem(h, QP_PREV), (L"No quest events found in " + (d->P.logs.empty() ? std::wstring(L"(EFT Logs folder not found)") : d->P.logs)).c_str());
+        return 0; }
+    case WM_COMMAND: { int id = LOWORD(w), code = HIWORD(w);
+        if (id == QP_LIST && code == LBN_SELCHANGE) { QsDlgFill(h, d); return 0; }
+        if (id == QP_FROM && code == CBN_SELCHANGE) { QsDlgPreview(h, d); return 0; }
+        if (id == QP_APPLY) { int fi = (int)SendMessageW(GetDlgItem(h, QP_FROM), CB_GETCURSEL, 0, 0); if (d->g < 0 || fi < 0) return 0; std::wstring bk; QsStats st = QsApplyPast(d->P, d->g, d->from[fi], bk);
+            std::wstring t = st.events < 0 ? L"Nothing applied: the backup could not be written (see the log)." : L"Applied: " + std::to_wstring(st.done) + L" quest(s) marked done, " + std::to_wstring(st.failed) + L" failed.\r\nBackup: " + bk;
+            SetWindowTextW(GetDlgItem(h, QP_PREV), t.c_str()); EnableWindow(GetDlgItem(h, QP_APPLY), FALSE); return 0; }
+        if (id == QP_CLOSE || id == IDCANCEL) { d->done = true; return 0; }
+        return 0; }
+    case WM_APP + 50: if (g_qsPastHook) { auto hk = g_qsPastHook; hk(h); } return 0;
+    case WM_CLOSE: d->done = true; return 0; }
+    return DefWindowProcW(h, msg, w, l); }
+static void QsPastLogsOpen(HWND owner) {
+    if (g_qsPastOpen) return; if (QuestRefreshBusy()) { QInfo(owner, L"Quest update is still running."); return; }
+    std::wstring logs = QsLogsDir(); static bool reg = false; HINSTANCE hi = GetModuleHandleW(nullptr);
+    if (!reg) { WNDCLASSW wc = {}; wc.lpfnWndProc = QsDlgProc; wc.hInstance = hi; wc.lpszClassName = L"MiniMapQuestPastLogsWnd"; wc.hCursor = LoadCursorW(nullptr, IDC_ARROW); wc.hbrBackground = (HBRUSH)(COLOR_BTNFACE + 1); wc.hIcon = LoadIconW(hi, MAKEINTRESOURCEW(1)); RegisterClassW(&wc); reg = true; }
+    g_qsPastOpen = true; HCURSOR oc = SetCursor(LoadCursorW(nullptr, IDC_WAIT)); QsDlg* d = new QsDlg(); QEnsureLoaded(); if (!logs.empty() && DirExists(logs)) QsScanAll(logs, d->P); SetCursor(oc);
+    RECT orc = {100, 100, 900, 600}; if (owner) GetWindowRect(owner, &orc); int w = QS(780), hh = QS(430), x = orc.left + ((orc.right - orc.left) - w) / 2, y = orc.top + QS(40);
+    HWND h = CreateWindowExW(WS_EX_DLGMODALFRAME | WS_EX_CONTROLPARENT, L"MiniMapQuestPastLogsWnd", L"Read past logs - quest catch-up - Mini Map Quest", WS_POPUP | WS_CAPTION | WS_SYSMENU, x, y, w, hh, owner, nullptr, hi, d);
+    if (!h) { g_qsPastOpen = false; delete d; return; } if (owner) EnableWindow(owner, FALSE); ShowWindow(h, SW_SHOW); SetForegroundWindow(h);
+    if (g_qsPastHook) PostMessageW(h, WM_APP + 50, 0, 0);
+    MSG m; while (!d->done) { BOOL r = GetMessageW(&m, nullptr, 0, 0); if (r <= 0) { PostQuitMessage((int)m.wParam); break; } if (!IsDialogMessageW(h, &m)) { TranslateMessage(&m); DispatchMessageW(&m); } }
+    if (owner) EnableWindow(owner, TRUE); DestroyWindow(h); if (owner) SetForegroundWindow(owner); delete d; g_qsPastOpen = false; }
+
+// ---------------------------------------------------------------- self test: --questsync-selftest <outdir>
+// Writes sample game logs + quest files under <outdir> (never the real ones) and checks the parser, mode switch, offset resume,
+// the manual-override rule, unknown ids, the setting, the Quests panel controls, Read past logs and that the logs stay unchanged.
+static std::string QsRec(const char* ts, int type, const char* tid, const char* tail = " successMessageText") { char b[1024];
+    snprintf(b, sizeof b, "%s|1.3.5.1.49322|Info|push-notifications|Got notification | ChatMessageReceived\n{\n  \"type\": \"new_message\",\n  \"eventId\": \"6a76b65773f8c841df10cf4a\",\n  \"message\": {\n    \"_id\": \"6a76b6579ea3a38ad709522d\",\n    \"type\": %d,\n    \"text\": \"quest started\",\n    \"templateId\": \"%s%s\",\n    \"hasRewards\": false\n  }\n}\n", ts, type, tid, tail); return b; }
+static void QsAppend(const std::wstring& f, const std::string& s) { HANDLE h = CreateFileW(f.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_ALWAYS, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return; DWORD wr; WriteFile(h, s.data(), (DWORD)s.size(), &wr, nullptr); CloseHandle(h); }
+static int QuestSyncSelfTest(const std::wstring& outdir) {
+    QMkDirs(outdir); g_qTest = true; int fails = 0, checks = 0; std::vector<std::wstring> res;
+    auto CHECK = [&](bool ok, const std::wstring& what) { checks++; if (!ok) fails++; res.push_back(std::wstring(ok ? L"PASS  " : L"FAIL  ") + what); Log(L"questsync selftest %ls %ls", ok ? L"PASS" : L"FAIL", what.c_str()); };
+    std::wstring dd = outdir + L"\\data", logs = outdir + L"\\logs"; QMkDirs(dd); QMkDirs(logs);
+    for (auto& f : QsFolders(logs)) { for (auto& x : QsFiles(logs + L"\\" + f.name, L"*")) DeleteFileW((logs + L"\\" + f.name + L"\\" + x).c_str()); RemoveDirectoryW((logs + L"\\" + f.name).c_str()); }
+    DeleteFileW((dd + L"\\autosync_state.txt").c_str());
+    g_qDataOverride = dd; g_qBackupOverride = dd + L"\\backups"; g_qsLogsOverride = logs; std::wstring oldIni = IniGet(g_ini, L"quests", L"autosync", L"");
+    const char* A = "5936d90786f7742b1420ba5b"; const char* B = "5936da9e86f7742d65037edf"; const char* C = "59674cd986f7744ab26e32f2"; const char* F = "5967530a86f77462ba22226b"; const char* D = "59675d6c86f7740a842fc482"; const char* S = "5967725e86f774601a446662";
+    const char* DAILY = "61604635c725987e815b1a46"; const char* PROF_PVP = "631bdcbd29eb7662ab0000aa"; const char* PROF_PVE = "662acc0000000000000000bb";
+    auto mkq = [&](const wchar_t* name, const char* tid) { Quest q; q.id = QNewId(L"local-"); q.taskId = QW(tid); q.source = L"tarkov.dev"; q.name = name; q.trader = L"Prapor"; q.map = L"Customs"; q.status = L"available"; q.extra = JV::Obj(); QObj o; o.id = QNewId(L"local-o-"); o.text = L"step"; o.extra = JV::Obj(); q.objs.push_back(o); return q; };
+    auto reset = [&]() { for (int c = 0; c < 3; c++) { g_qc[c].q.clear(); g_qc[c].loaded = true; g_qc[c].err.clear(); }
+        g_qc[1].q = {mkq(L"QS Alpha", A), mkq(L"QS Bravo", B), mkq(L"QS Charlie", C), mkq(L"QS Foxtrot", F), mkq(L"QS Delta", D)}; g_qc[0].q = {mkq(L"QS Alpha", A)}; g_qc[2].q = {mkq(L"QS Sierra", S)}; for (int c = 0; c < 3; c++) QSave(c); };
+    auto st = [&](int c, const wchar_t* n) -> std::wstring { for (auto& q : g_qc[c].q) if (q.name == n) return q.status; return L"(missing)"; };
+    auto inFile = [&](int c, const wchar_t* n) -> std::wstring { JV r; if (!QFileQuests(c, r)) return L"(no file)"; const JV* q = QFindInFile(r, n); return q ? JS(*q, "status") : L"(missing)"; };
+    reset(); IniSet(L"quests", L"autosync", L"1");
+    {   // ---- 1. parser
+        std::string s = QsRec("2026-12-01 10:00:03.000", 10, C, " description") + "2026-12-01 10:00:03.500|1.3.5.1.49322|Info|push-notifications|Got notification | UserConfirmed\n" + QsRec("2026-12-01 10:00:04.000", 12, A) + QsRec("2026-12-01 10:00:05.000", 11, F, " failMessageText");
+        std::string part = QsRec("2026-12-01 10:00:06.000", 12, B); std::string all = s + part.substr(0, part.size() / 2); size_t used = 0; std::vector<QsRaw> r; QsParsePush(all, used, r);
+        CHECK(r.size() == 3 && r[0].type == 10 && r[1].type == 12 && r[2].type == 11, L"parser: types 10 / 12 / 11 read in order (" + std::to_wstring(r.size()) + L" records)");
+        CHECK(r.size() == 3 && r[0].tid == C && r[1].tid == A && r[2].tid == F && QsHex24(r[1].tid), L"parser: quest id = first token of templateId");
+        CHECK(used == s.size(), L"parser: a half-written record at the end is not consumed (" + std::to_wstring(used) + L" of " + std::to_wstring(all.size()) + L" bytes)");
+        std::string crlf; for (char ch : s) { if (ch == '\n') crlf += '\r'; crlf += ch; } used = 0; r.clear(); QsParsePush(crlf, used, r); CHECK(r.size() == 3 && used == crlf.size(), L"parser: CRLF line ends");
+        std::vector<QsApp> ap; size_t u2 = 0; QsParseApp("2026-12-01 10:00:01.000|1.3.5.1.49322|Info|application|Session mode: PvpSeason\n2026-12-01 10:00:02.000|1.3.5.1.49322|Info|application|CompleteSelectedProfile ProfileId:6a76b2aa00000000000000cc AccountId:42\n2026-12-01 10:00:09.000|x|Debug|application|TRACE-NetworkGameCreate profileStatus: 'Profileid: 1, Status: Busy'\n", u2, ap);
+        CHECK(ap.size() == 2 && ap[0].kind == 0 && QsModeTab(ap[0].val) == 2 && ap[1].kind == 1 && ap[1].acct == "42", L"app log: Session mode PvpSeason -> Seasonal tab, profile + account read, TRACE line ignored"); }
+    std::wstring F1 = L"log_2026.12.01_10-00-00_1.3.5.1.49322", F2 = L"log_2026.12.02_11-00-00_1.3.6.0.49400";
+    std::wstring f1 = logs + L"\\" + F1; QMkDirs(f1); std::wstring app1 = f1 + L"\\2026.12.01_10-00-00_1.3.5.1.49322 application_000.log", push1 = f1 + L"\\2026.12.01_10-00-00_1.3.5.1.49322 push-notifications_000.log";
+    std::string pfx = "|1.3.5.1.49322|Info|application|";
+    QsAppend(app1, std::string("2026-12-01 10:00:01.000") + pfx + "Session mode: Regular\n2026-12-01 10:00:02.000" + pfx + "PrepareSelectedProfileLocally ProfileId:" + PROF_PVP + " AccountId:1234\n");
+    HANDLE game = CreateFileW(push1.c_str(), GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, CREATE_ALWAYS, 0, nullptr);   // like the game: keeps its log open for writing
+    auto gw = [&](const std::string& s) { DWORD wr; SetFilePointer(game, 0, nullptr, FILE_END); WriteFile(game, s.data(), (DWORD)s.size(), &wr, nullptr); FlushFileBuffers(game); };
+    gw(QsRec("2026-12-01 10:00:03.000", 10, C, " description") + QsRec("2026-12-01 10:00:04.000", 12, A) + QsRec("2026-12-01 10:00:05.000", 11, F, " failMessageText") + QsRec("2026-12-01 10:00:05.500", 12, DAILY, " successMessageText 54cb57776803fa99248b456e 0") + QsRec("2026-12-01 10:00:06.000", 12, B));
+    QsAppend(app1, std::string("2026-12-01 10:30:00.000") + pfx + "Session mode: Pve\n2026-12-01 10:30:01.000" + pfx + "CompleteSelectedProfile ProfileId:" + PROF_PVE + " AccountId:1234\n");
+    gw(QsRec("2026-12-01 10:31:00.000", 12, A));
+    g_notice.clear(); g_qsStateLoaded = false; g_qsOff.clear(); g_qsApp.clear(); g_qsAppOff.clear(); g_qsCurFolder.clear();
+    QuestAutoSyncTick();
+    CHECK(g_qsLastTickEvents == 6, L"live: 6 quest events read from a log the game holds open (" + std::to_wstring(g_qsLastTickEvents) + L")");
+    CHECK(st(1, L"QS Alpha") == L"done" && st(1, L"QS Bravo") == L"done" && inFile(1, L"QS Alpha") == L"done", L"live: finished (12) -> Done in the PvP tab, saved to quests_pvp.json");
+    CHECK(st(1, L"QS Foxtrot") == L"failed", L"live: failed (11) -> Failed");
+    CHECK(st(1, L"QS Charlie") == L"available", L"live: started (10) only logged, status unchanged");
+    CHECK(st(0, L"QS Alpha") == L"done" && inFile(0, L"QS Alpha") == L"done", L"mode switch: event after 'Session mode: Pve' went to the PvE tab");
+    CHECK(st(2, L"QS Sierra") == L"available", L"mode switch: Seasonal tab untouched");
+    CHECK(g_notice.rfind(L"Quest done (auto): ", 0) == 0, L"toast: \"" + g_notice + L"\"");
+    { bool objs = true; for (auto& q : g_qc[1].q) if (q.name == L"QS Alpha") for (auto& o : q.objs) objs &= o.done; CHECK(objs, L"auto Done ticks the objectives like Mark complete"); }
+    {   // ---- offset resume
+        QsAppend(app1, std::string("2026-12-01 10:31:30.000") + pfx + "Session mode: Regular\n2026-12-01 10:31:31.000" + pfx + "PrepareSelectedProfileLocally ProfileId:" + PROF_PVP + " AccountId:1234\n");   // back to PvP for the rest
+        unsigned long long sz = 0; std::string tmp; QsReadFrom(push1, 0, tmp, sz); std::wstring key = F1 + L"\\" + F1.substr(4) + L" push-notifications_000.log";
+        std::string stf; ReadAll(dd + L"\\autosync_state.txt", stf); CHECK(g_qsOff[key] == sz && stf.find(std::to_string(sz)) != std::string::npos, L"offset: saved offset = file size (" + std::to_wstring(sz) + L") in autosync_state.txt");
+        std::string rec = QsRec("2026-12-01 10:32:00.000", 12, C); gw(rec.substr(0, rec.size() / 2)); QuestAutoSyncTick();
+        CHECK(st(1, L"QS Charlie") == L"available" && g_qsOff[key] == sz, L"offset: half-written record waits (offset unchanged)");
+        gw(rec.substr(rec.size() / 2)); QuestAutoSyncTick(); CHECK(st(1, L"QS Charlie") == L"done" && g_qsLastTickEvents == 1, L"offset: completed record applied once (" + std::to_wstring(g_qsLastTickEvents) + L" new event)");
+        QuestAutoSyncTick(); CHECK(g_qsLastTickEvents == 0, L"offset: next poll reads nothing new");
+        g_qsStateLoaded = false; g_qsOff.clear(); g_qsApp.clear(); g_qsAppOff.clear(); g_qsCurFolder.clear(); QuestAutoSyncTick();
+        CHECK(g_qsLastTickEvents == 0, L"offset: after a restart (state reloaded from disk) no line is applied again"); }
+    {   // ---- manual override through the real Quests panel
+        QuestOpen(1); QPump(150); bool sel = QSelectByName(L"QS Alpha"); QClick(g_qHwnd, QC_DONE); QPump(50);
+        Quest* a = QsFind(g_qc[1].q, A); CHECK(sel && a && a->status != L"done" && QsOverridden(*a), L"override: Reopen in the Quests panel records autosyncOverride");
+        JV r; QFileQuests(1, r); const JV* fq = QFindInFile(r, L"QS Alpha"); const JV* ov = fq ? fq->get("autosyncOverride") : nullptr; CHECK(ov && ov->t == JV::BOOL && ov->b, L"override: saved in quests_pvp.json");
+        HWND cbx = GetDlgItem(g_qHwnd, QC_AUTOSYNC), pb = GetDlgItem(g_qHwnd, QC_PASTLOGS); wchar_t t1[96] = {}, t2[96] = {}; GetWindowTextW(cbx, t1, 96); GetWindowTextW(pb, t2, 96);
+        CHECK(cbx && wcscmp(t1, L"Auto-sync quests from game logs") == 0 && SendMessageW(cbx, BM_GETCHECK, 0, 0) == BST_CHECKED, L"panel: checkbox \"" + std::wstring(t1) + L"\" is on (default)");
+        CHECK(pb && wcscmp(t2, L"Read past logs...") == 0, L"panel: button \"" + std::wstring(t2) + L"\"");
+        SendMessageW(cbx, BM_SETCHECK, BST_UNCHECKED, 0); QClick(g_qHwnd, QC_AUTOSYNC); CHECK(!QsOn() && IniGet(g_ini, L"quests", L"autosync", L"") == L"0", L"setting: unticking writes [quests] autosync=0");
+        gw(QsRec("2026-12-01 10:40:00.000", 12, D)); QuestAutoSyncTick(); CHECK(st(1, L"QS Delta") == L"available" && g_qsLastTickEvents == 0, L"setting: off -> nothing read or applied");
+        SendMessageW(cbx, BM_SETCHECK, BST_CHECKED, 0); QClick(g_qHwnd, QC_AUTOSYNC); CHECK(QsOn() && IniGet(g_ini, L"quests", L"autosync", L"") == L"1", L"setting: ticking writes [quests] autosync=1");
+        QuestAutoSyncTick(); CHECK(st(1, L"QS Delta") == L"done", L"setting: back on -> the waiting line is applied");
+        CloseHandle(game); game = nullptr;
+        Sleep(30); std::wstring f2 = logs + L"\\" + F2; QMkDirs(f2); std::wstring app2 = f2 + L"\\2026.12.02_11-00-00_1.3.6.0.49400 application_000.log", push2 = f2 + L"\\2026.12.02_11-00-00_1.3.6.0.49400 push-notifications_000.log";
+        QsAppend(app2, "2026-12-02 11:00:01.000|1.3.6.0.49400|Info|application|Session mode: Regular\n2026-12-02 11:00:02.000|1.3.6.0.49400|Info|application|CompleteSelectedProfile ProfileId:" + std::string(PROF_PVP) + " AccountId:1234\n");
+        QsAppend(push2, QsRec("2026-12-02 11:05:00.000", 12, A) + QsRec("2026-12-02 11:06:00.000", 12, "aaaaaaaaaaaaaaaaaaaaaaaa"));
+        QuestAutoSyncTick(); a = QsFind(g_qc[1].q, A);
+        CHECK(g_qsCurFolder == F2 && g_qsLastTickEvents == 2, L"new session folder picked up (" + g_qsCurFolder + L")");
+        CHECK(a && a->status != L"done", L"override: a later 'finished' line for the reopened quest leaves it open");
+        SendMessageW(g_qHwnd, WM_CLOSE, 0, 0); QPump(80); }
+    {   // ---- Read past logs
+        QsPast P; QsScanAll(logs, P);
+        CHECK(P.folders.size() == 2 && P.groups.size() == 2, L"past: 2 session folders, 2 profile groups (" + std::to_wstring(P.groups.size()) + L")");
+        int gp = -1; for (int g = 0; g < (int)P.groups.size(); g++) if (P.groups[g].tab == 1 && P.groups[g].prof == PROF_PVP) gp = g;
+        CHECK(gp >= 0 && P.groups[gp].sessions.size() == 2 && P.groups[gp].finished == 7, L"past: PvP group has 2 sessions, 7 finished events");
+        reset(); { Quest* a = QsFind(g_qc[1].q, A); QsMarkReopened(*a); a->status = L"active"; QSave(1); }
+        QsStats pv = QsPreview(P, gp, 0); CHECK(pv.done == 3 && pv.failed == 1 && pv.over == 2 && pv.unknown == 2, L"past: preview from the first session = " + std::to_wstring(pv.done) + L" done, " + std::to_wstring(pv.failed) + L" failed, " + std::to_wstring(pv.over) + L" kept open, " + std::to_wstring(pv.unknown) + L" unknown");
+        CHECK(QsPreviewText(P, gp, 0, pv).find(L"3 quest(s) will be marked done in the PvP tab") != std::wstring::npos, L"past: preview text \"" + QsPreviewText(P, gp, 0, pv).substr(0, 60) + L"\"");
+        CHECK(st(1, L"QS Bravo") == L"available", L"past: preview changes nothing");
+        QsStats p2 = QsPreview(P, gp, P.groups[gp].sessions[1]); CHECK(p2.done == 0 && p2.over == 1 && p2.unknown == 1, L"past: start point = second session -> only its events");
+        std::wstring bk; QsStats ap = QsApplyPast(P, gp, 0, bk);
+        CHECK(!bk.empty() && bk.find(dd + L"\\backup\\") == 0 && GetFileAttributesW((bk + L"\\quests_pve.json").c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW((bk + L"\\quests_pvp.json").c_str()) != INVALID_FILE_ATTRIBUTES && GetFileAttributesW((bk + L"\\quests_pvp_season.json").c_str()) != INVALID_FILE_ATTRIBUTES, L"past: backup of all 3 quest files in " + bk);
+        CHECK(ap.done == 3 && inFile(1, L"QS Bravo") == L"done" && inFile(1, L"QS Foxtrot") == L"failed" && inFile(1, L"QS Alpha") == L"active" && inFile(0, L"QS Alpha") == L"available", L"past: applied to PvP only; reopened quest kept open; PvE untouched");
+        reset(); QuestOpen(1); QPump(100); int lbn = -1; std::wstring prevTxt;
+        g_qsPastHook = [&](HWND h) { lbn = (int)SendMessageW(GetDlgItem(h, QP_LIST), LB_GETCOUNT, 0, 0); for (int g = 0; g < lbn; g++) { SendMessageW(GetDlgItem(h, QP_LIST), LB_SETCURSEL, g, 0); QsDlgFill(h, (QsDlg*)GetWindowLongPtrW(h, GWLP_USERDATA)); wchar_t b[512] = {}; GetWindowTextW(GetDlgItem(h, QP_PREV), b, 512); if (wcsstr(b, L"PvP tab")) prevTxt = b; }
+            SendMessageW(h, WM_COMMAND, MAKEWPARAM(QP_CLOSE, BN_CLICKED), 0); };
+        QClick(g_qHwnd, QC_PASTLOGS); g_qsPastHook = nullptr;
+        CHECK(lbn == 2 && prevTxt.find(L"quest(s) will be marked done in the PvP tab") != std::wstring::npos, L"past: dialog from the Quests panel lists 2 profiles; preview \"" + prevTxt.substr(0, prevTxt.find(L'\r')) + L"\"");
+        CHECK(st(1, L"QS Bravo") == L"available", L"past: closing the dialog without Apply changes nothing");
+        SendMessageW(g_qHwnd, WM_CLOSE, 0, 0); QPump(80); }
+    {   // ---- the game logs were only read
+        unsigned long long s1 = 0, s2 = 0; std::string a1, a2; QsReadFrom(push1, 0, a1, s1); QsReadFrom(logs + L"\\" + F2 + L"\\2026.12.02_11-00-00_1.3.6.0.49400 push-notifications_000.log", 0, a2, s2);
+        int nfiles = 0; for (auto& f : QsFolders(logs)) nfiles += (int)QsFiles(logs + L"\\" + f.name, L"*").size();
+        CHECK(nfiles == 4 && a1.find("10:40:00.000") != std::string::npos && a1.find("autosync") == std::string::npos, L"read only: log folders still hold exactly the 4 files the test wrote, nothing added by MMQ"); }
+    IniSet(L"quests", L"autosync", oldIni.empty() ? L"1" : oldIni.c_str());
+    g_qsLogsOverride.clear(); g_qDataOverride.clear(); g_qBackupOverride.clear(); g_qsStateLoaded = false; g_qsOff.clear(); g_qsApp.clear(); g_qsAppOff.clear(); g_qsCurFolder.clear(); for (int c = 0; c < 3; c++) g_qc[c].loaded = false;
+    { FILE* f = _wfopen((outdir + L"\\questsync_selftest.txt").c_str(), L"w, ccs=UTF-8");
+      if (f) { fwprintf(f, L"Mini Map Quest - quest auto-sync self test  %ls\n%d checks, %d failed\n\n", QNow().c_str(), checks, fails); for (auto& s : res) fwprintf(f, L"%ls\n", s.c_str()); fclose(f); } }
+    Log(L"---- questsync selftest end: %d checks, %d failed", checks, fails); g_qTest = false; return fails ? 2 : 0; }
+
+// --questsync-preview <logs> <data> <out.txt>: dry run of Read past logs against copies (nothing is applied or written to <data>).
+static int QuestSyncPreviewCli(const std::wstring& logs, const std::wstring& data, const std::wstring& out) {
+    g_qTest = true; g_qDataOverride = data; g_qsLogsOverride = logs; for (int c = 0; c < 3; c++) { g_qc[c].q.clear(); g_qc[c].loaded = false; } QEnsureLoaded();
+    QsPast P; QsScanAll(logs, P); std::string o = "folders " + std::to_string(P.folders.size()) + ", events " + std::to_string(P.evs.size()) + ", groups " + std::to_string(P.groups.size()) + "\n";
+    for (int c = 0; c < 3; c++) o += QU8(g_qc[c].label) + ": " + std::to_string(g_qc[c].q.size()) + " quests loaded\n";
+    for (int g = 0; g < (int)P.groups.size(); g++) { const auto& G = P.groups[g]; o += "\n== " + QU8(QsGroupLabel(P, g)) + "\n   started " + std::to_string(G.started) + ", finished " + std::to_string(G.finished) + ", failed " + std::to_string(G.failed) + "\n";
+        QsStats s = QsPreview(P, g, G.sessions.front()); o += "   from first session: " + QU8(QsPreviewText(P, g, G.sessions.front(), s)) + "\n   done=" + std::to_string(s.done) + " already=" + std::to_string(s.already) + " failed=" + std::to_string(s.failed) + " kept=" + std::to_string(s.over) + " unknown=" + std::to_string(s.unknown) + "\n   names:";
+        for (auto& n : s.doneNames) o += " [" + QU8(n) + "]"; o += "\n   unknown ids:"; for (auto& u : s.unknownIds) o += " " + u; o += "\n"; }
+    HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return 1; DWORD wr; WriteFile(h, o.data(), (DWORD)o.size(), &wr, nullptr); CloseHandle(h); return 0; }
