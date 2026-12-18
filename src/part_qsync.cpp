@@ -13,7 +13,7 @@
 struct QsApp { std::string ts; int kind = 0; std::string val, acct; };            // kind 0 = session mode, 1 = profile
 struct QsRaw { std::string ts; int type = 0; std::string tid; };
 struct QsEv { std::string ts; int type = 0; std::string tid; int tab = -1; std::string prof; int folder = -1; };
-struct QsStats { int events = 0, done = 0, already = 0, over = 0, unknown = 0, failed = 0, started = 0, nomode = 0; std::vector<std::wstring> doneNames; std::set<std::string> unknownIds; int inferred = 0, infAlready = 0, infSkip = 0, infExcl = 0; std::vector<std::wstring> infNames, infSkipNames, infExclNames; };
+struct QsStats { int events = 0, done = 0, already = 0, over = 0, unknown = 0, failed = 0, started = 0, nomode = 0; std::vector<std::wstring> doneNames; std::set<std::string> unknownIds; int inferred = 0, infAlready = 0, infSkip = 0, infExcl = 0; std::vector<std::wstring> infNames, infSkipNames, infExclNames; int infChain = 0, infFurthest = 0; std::vector<std::wstring> fdNames, fdAnchors; };
 
 static std::map<std::wstring, unsigned long long> g_qsOff;     // "<folder>\<file>" -> bytes of push-notifications already applied
 static bool g_qsStateLoaded = false; static std::wstring g_qsCurFolder, g_qsStateOverride;
@@ -117,13 +117,15 @@ static void QsApply(const std::vector<QsEv>& evs, std::vector<Quest>* tabs[3], Q
 // before it, and so on back along the chain. Only taskRequirements with status exactly "complete" are edges. Quests on mutually exclusive
 // branches (they fail each other, or a later quest accepts them failed) and quests on the skip list (players often leave them unfinished,
 // default "Setup") are never inferred; the walk continues past them. Same manual-override rule as log events.
-struct QsLink { int tab = 0; std::string id, name; std::vector<std::string> req, excl; };
+struct QsLink { int tab = 0; std::string id, name; std::vector<std::string> req, excl; std::string trader, flags; int lvl = 0, xp = 0; };
 static std::vector<QsLink> g_qsLinks; static bool g_qsLinksLoaded = false;
 static void QsLinksLoad() { if (g_qsLinksLoaded) return; g_qsLinksLoaded = true;
     for (int i = 0; kQsLinks[i]; i++) { std::string s = kQsLinks[i]; std::vector<std::string> f(1); for (char c : s) { if (c == '|') f.push_back(""); else f.back() += c; }
         if (f.size() < 3) continue; QsLink L; L.tab = atoi(f[0].c_str()); L.id = f[1]; L.name = f[2];
         auto split = [](const std::string& x, std::vector<std::string>& o) { std::string cur; for (char c : x) { if (c == ',') { if (!cur.empty()) o.push_back(cur); cur.clear(); } else cur += c; } if (!cur.empty()) o.push_back(cur); };
-        if (f.size() > 3) split(f[3], L.req); if (f.size() > 4) split(f[4], L.excl); g_qsLinks.push_back(L); } }
+        if (f.size() > 3) split(f[3], L.req); if (f.size() > 4) split(f[4], L.excl);
+        if (f.size() > 5) L.trader = f[5]; if (f.size() > 6) L.lvl = atoi(f[6].c_str()); if (f.size() > 7) L.xp = atoi(f[7].c_str()); if (f.size() > 8) L.flags = f[8];
+        g_qsLinks.push_back(L); } }
 static std::wstring QsSkipFile() { return QDataDir() + L"\\autosync_skip.txt"; }
 static std::vector<std::wstring> QsSkipList() { std::vector<std::wstring> v; std::string s;
     if (ReadAll(QsSkipFile(), s)) { std::string cur; auto add = [&]() { std::wstring w = QTrim(QW(cur)); if (!w.empty() && w[0] != L'#') v.push_back(w); cur.clear(); };
@@ -132,7 +134,43 @@ static std::vector<std::wstring> QsSkipList() { std::vector<std::wstring> v; std
     return v; }
 static bool QsOnSkipList(const std::wstring& name, const std::vector<std::wstring>& skip) { for (auto& s : skip) if (_wcsicmp(s.c_str(), name.c_str()) == 0) return true; return false; }
 static void QsAddName(std::vector<std::wstring>& v, const std::wstring& n) { if (std::find(v.begin(), v.end(), n) == v.end()) v.push_back(n); }
-// Infer into tabs (real ones or preview copies). evidence = log events (types 10/12 count as "seen").
+// Furthest-done rule (Richard, 2026-12-18: Tarkov quests are mostly linear; a few extra checks are fine).
+// Position of a quest = its minPlayerLevel; if 0, the highest position of its required-complete ancestors; if still 0, from its XP reward:
+// XP <= 3000 -> 1, XP <= 10000 -> 6 (early side quests), XP <= 28000 -> 17, higher -> 33 (late; used for anchors only).
+// For each of the 7 regular traders (not Fence, Lightkeeper, BTR Driver, Ref) the furthest position among that trader's seen quests
+// (started/finished in the logs, or Done in MMQ; failed ignored) is the anchor. Every quest of that trader with a known position strictly
+// below the anchor is marked done, unless it is level-0 with XP > 10000 and no levelled ancestor (position unknown: late/special side quests),
+// kappa, faction-only, prestige, exclusive-branch, on the skip list, already done, seen but not finished, Failed, or reopened by hand.
+static bool QsSpecialTrader(const std::string& t) { return t == "Fence" || t == "Lightkeeper" || t == "BTR Driver" || t == "Ref" || t == "?" || t.empty(); }
+static int QsPos(const std::string& id, const std::map<std::string, const QsLink*>& byId, std::map<std::string, int>& memo, int depth = 0) {
+    auto m = memo.find(id); if (m != memo.end()) return m->second; auto it = byId.find(id); if (it == byId.end() || depth > 40) return 0;
+    const QsLink& L = *it->second; memo[id] = 0; int p = L.lvl;
+    if (p == 0) for (auto& r : L.req) p = std::max(p, QsPos(r, byId, memo, depth + 1));
+    if (p == 0 && L.xp > 0) p = L.xp <= 3000 ? 1 : L.xp <= 10000 ? 6 : L.xp <= 28000 ? 17 : 33;
+    memo[id] = p; return p; }
+static void QsFurthest(const std::set<std::string>& seen, const std::vector<Quest>& tab, int c, const std::map<std::string, const QsLink*>& byId,
+                       const std::vector<std::wstring>& skip, QsStats& st, bool& dirty, bool log) {
+    std::map<std::string, int> memo, best; std::map<std::string, std::string> bestId;
+    for (auto& id : seen) { auto it = byId.find(id); if (it == byId.end() || QsSpecialTrader(it->second->trader)) continue;
+        Quest* q = QsFind(const_cast<std::vector<Quest>&>(tab), id); if (q && QStatusIdx(q->status) == 4) continue;
+        int p = QsPos(id, byId, memo); if (p <= 0) continue; const std::string& t = it->second->trader;
+        if (!best.count(t) || p > best[t]) { best[t] = p; bestId[t] = id; } }
+    for (auto& b : bestId) st.fdAnchors.push_back(QW(b.first) + L": " + QW(byId.find(b.second)->second->name) + L" (" + g_qc[c].label + L", pos " + std::to_wstring(best[b.first]) + L")");
+    for (auto& qq : tab) { if (qq.taskId.empty()) continue; std::string id = QU8(qq.taskId); auto it = byId.find(id); if (it == byId.end()) continue; const QsLink& L = *it->second;
+        auto b = best.find(L.trader); if (b == best.end() || QsSpecialTrader(L.trader)) continue;
+        int si = QStatusIdx(qq.status); if (si == 3 || si == 4 || seen.count(id)) continue;
+        if (!L.excl.empty() || QsOnSkipList(qq.name, skip) || L.flags.find_first_of("kfp") != std::string::npos) continue;
+        if (L.lvl == 0 && L.xp > 10000) { bool viaLvl = false; std::vector<std::string> stk(L.req.begin(), L.req.end()); std::set<std::string> vis;
+            while (!stk.empty() && !viaLvl) { std::string x = stk.back(); stk.pop_back(); if (!vis.insert(x).second) continue; auto z = byId.find(x); if (z == byId.end()) continue;
+                if (z->second->lvl > 0) { viaLvl = true; break; } for (auto& r : z->second->req) stk.push_back(r); }
+            if (!viaLvl) continue; }   // level-0, high XP, no levelled ancestor: position unknown, never inferred by furthest-done
+        int p = QsPos(id, byId, memo); if (p <= 0 || p >= b->second) continue;
+        Quest* q = QsFind(const_cast<std::vector<Quest>&>(tab), id);
+        if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) before your furthest %ls quest, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[c].label, QW(L.trader).c_str()); continue; }
+        q->status = L"done"; for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("inferred from furthest quest"));
+        dirty = true; st.inferred++; st.infFurthest++; st.infNames.push_back(q->name); st.fdNames.push_back(q->name + L" (" + g_qc[c].label + L")");
+        if (log) Log(L"quest auto-sync: Quest done (auto, furthest-done): %ls (%ls) - before %ls, your furthest %ls quest", q->name.c_str(), g_qc[c].label, QW(byId.find(bestId[L.trader])->second->name).c_str(), QW(L.trader).c_str()); } }
+// Infer into tabs (real ones or preview copies). evidence = log events (types 10/12 count as "seen"). }
 static void QsInfer(const std::vector<QsEv>& evidence, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3], bool log, int onlyTab = -1) {
     QsLinksLoad(); std::vector<std::wstring> skip = QsSkipList();
     for (int c = 0; c < 3; c++) { if (onlyTab >= 0 && c != onlyTab) continue;
@@ -152,8 +190,8 @@ static void QsInfer(const std::vector<QsEv>& evidence, std::vector<Quest>* tabs[
             if (si == 4) continue;         // marked Failed by hand or by a failed event: leave it
             if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) inferred from later quests, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[c].label); continue; }
             q->status = L"done"; for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("inferred from later quests"));
-            dirty[c] = true; st.inferred++; st.infNames.push_back(q->name); if (log) Log(L"quest auto-sync: Quest done (auto, inferred): %ls (%ls) - a later quest requires it", q->name.c_str(), g_qc[c].label); } } }
-
+            dirty[c] = true; st.inferred++; st.infChain++; st.infNames.push_back(q->name); if (log) Log(L"quest auto-sync: Quest done (auto, inferred): %ls (%ls) - a later quest requires it", q->name.c_str(), g_qc[c].label); }
+        QsFurthest(seen, *tabs[c], c, byId, skip, st, dirty[c], log); } }
 static void QsInferLive(const std::wstring& logs, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3]);
 static void QsAfterApply(const QsStats& st, bool dirty[3], bool toast) {
     for (int c = 0; c < 3; c++) if (dirty[c]) QSave(c);
@@ -448,6 +486,26 @@ static int QuestSyncSelfTest(const std::wstring& outdir) {
         QsAppend(f3 + L"\\2026.12.04_13-00-00_1.3.6.0.49400 push-notifications_000.log", QsRec("2026-12-04 13:05:00.000", 10, "64f83bcdde58fc437700d8fa", " description"));
         g_qsStateLoaded = false; g_qsOff.clear(); g_qsApp.clear(); g_qsAppOff.clear(); g_qsCurFolder.clear(); QuestAutoSyncTick();
         CHECK(g_qsCurFolder == F3 && inFile(1, L"Gunsmith Master - Part 10") == L"done" && inFile(1, L"Gunsmith Master - Part 9") == L"done" && inFile(1, L"Gunsmith Master - Part 11") == L"available", L"infer live: started Part 11 -> Parts 10 and 9 marked done, Part 11 stays open"); }
+    {   // ---- furthest-done rule (per trader, level/XP position)
+        auto mk3 = [&](const wchar_t* name, const char* tid, const wchar_t* trader) { Quest q; q.id = QNewId(L"local-"); q.taskId = QW(tid); q.source = L"tarkov.dev"; q.name = name; q.trader = trader; q.status = L"locked"; q.extra = JV::Obj(); return q; };
+        for (int c = 0; c < 3; c++) { g_qc[c].q.clear(); g_qc[c].loaded = true; g_qc[c].err.clear(); }
+        g_qc[1].q = {mk3(L"Luxurious Life", "657315e1dccd301f1301416a", L"Prapor"), mk3(L"Background Check", "5936da9e86f7742d65037edf", L"Prapor"), mk3(L"Best Job in the World", "63a9ae24009ffc6a551631a5", L"Prapor"),
+                     mk3(L"Oil Run", "59c124d686f774189b3c843f", L"Prapor"), mk3(L"Job for a Patriot", "64f5deac39e45b527a7c4232", L"Prapor"),
+                     mk3(L"Setup", "5c1234c286f77406fa13baeb", L"Skier"), mk3(L"Collector", "5c51aac186f77432ea65c552", L"Fence"),
+                     mk3(L"New Beginning", "6761f28a022f60bb320f3e95", L"Ragman"), mk3(L"Drip-Out - Part 1", "6613f3007f6666d56807c929", L"Ragman")};
+        g_qc[1].q[4].status = L"active"; g_qc[0].q = {mk3(L"Luxurious Life", "657315e1dccd301f1301416a", L"Prapor")}; QsMarkReopened(g_qc[1].q[1]); for (int c = 0; c < 3; c++) QSave(c);
+        std::wstring ff = logs + L"\\" + F2;   // reuse an existing session folder so the read-only file count stays the same
+        QsAppend(ff + L"\\2026.12.02_11-00-00_1.3.6.0.49400 application_000.log", "2026-12-05 14:00:01.000|1.3.6.0.49400|Info|application|Session mode: Regular\n2026-12-05 14:00:02.000|1.3.6.0.49400|Info|application|CompleteSelectedProfile ProfileId:" + std::string(PROF_PVP) + " AccountId:1234\n");
+        QsAppend(ff + L"\\2026.12.02_11-00-00_1.3.6.0.49400 push-notifications_000.log", QsRec("2026-12-05 14:05:00.000", 12, "64f5deac39e45b527a7c4232", " description") + QsRec("2026-12-05 14:06:00.000", 10, "6613f3007f6666d56807c929", " description"));
+        DeleteFileW(QsSkipFile().c_str());
+        QsPast P; QsScanAll(logs, P); int gp = -1; for (int g = 0; g < (int)P.groups.size(); g++) if (P.groups[g].tab == 1 && P.groups[g].prof == PROF_PVP) gp = g;
+        QsStats pv = QsPreview(P, gp, 0); auto has = [&](const wchar_t* n) { for (auto& x : pv.fdNames) if (x == std::wstring(n) + L" (PvP)") return true; return false; };
+CHECK(has(L"Luxurious Life"), L"furthest: Prapor anchor Job for a Patriot -> Luxurious Life (early Prapor starter, like Debut) inferred done in preview, nothing written (" + std::to_wstring(pv.infFurthest) + L" furthest-done) ");
+        CHECK(!has(L"Best Job in the World") && !has(L"Oil Run"), L"furthest: level-0 late quest Best Job in the World and faction-only Oil Run not inferred");
+        CHECK(!has(L"Background Check") && !has(L"Job for a Patriot"), L"furthest: quest reopened by hand (Background Check) and the started/finished anchor itself are not inferred");
+        CHECK(!has(L"Setup") && !has(L"Collector"), L"furthest: skip-list Setup and Fence/kappa Collector not inferred");
+        CHECK(has(L"New Beginning") && pv.infFurthest == 2, L"furthest: Ragman anchor Drip-Out - Part 1 -> New Beginning (L25) inferred too, nothing else (" + std::to_wstring(pv.infFurthest) + L")");
+        CHECK(st(0, L"Luxurious Life") == L"locked", L"furthest: PvE tab untouched by the PvP profile"); }
     {   // ---- the game logs were only read
         unsigned long long s1 = 0, s2 = 0; std::string a1, a2; QsReadFrom(push1, 0, a1, s1); QsReadFrom(logs + L"\\" + F2 + L"\\2026.12.02_11-00-00_1.3.6.0.49400 push-notifications_000.log", 0, a2, s2);
         int nfiles = 0; for (auto& f : QsFolders(logs)) nfiles += (int)QsFiles(logs + L"\\" + f.name, L"*").size();
@@ -465,7 +523,7 @@ static int QuestSyncPreviewCli(const std::wstring& logs, const std::wstring& dat
     for (int c = 0; c < 3; c++) o += QU8(g_qc[c].label) + ": " + std::to_string(g_qc[c].q.size()) + " quests loaded\n";
     for (int g = 0; g < (int)P.groups.size(); g++) { const auto& G = P.groups[g]; o += "\n== " + QU8(QsGroupLabel(P, g)) + "\n   started " + std::to_string(G.started) + ", finished " + std::to_string(G.finished) + ", failed " + std::to_string(G.failed) + "\n";
         QsStats s = QsPreview(P, g, G.sessions.front()); o += "   from first session: " + QU8(QsPreviewText(P, g, G.sessions.front(), s)) + "\n   done=" + std::to_string(s.done) + " already=" + std::to_string(s.already) + " failed=" + std::to_string(s.failed) + " kept=" + std::to_string(s.over) + " unknown=" + std::to_string(s.unknown) + "\n   names:";
-        for (auto& n : s.doneNames) o += " [" + QU8(n) + "]"; o += "\n   inferred:"; for (auto& n : s.infNames) o += " [" + QU8(n) + "]"; o += "\n   not inferred (skip list):"; for (auto& n : s.infSkipNames) o += " [" + QU8(n) + "]"; o += "\n   not inferred (exclusive): "; for (auto& n : s.infExclNames) o += " [" + QU8(n) + "]"; o += "\n   unknown ids:"; for (auto& u : s.unknownIds) o += " " + u; o += "\n"; }
+        for (auto& n : s.doneNames) o += " [" + QU8(n) + "]"; o += "\n   inferred:"; for (auto& n : s.infNames) o += " [" + QU8(n) + "]"; o += "\n   not inferred (skip list):"; for (auto& n : s.infSkipNames) o += " [" + QU8(n) + "]"; o += "\n   not inferred (exclusive): "; for (auto& n : s.infExclNames) o += " [" + QU8(n) + "]"; o += "\n   furthest-done: " + std::to_string(s.infFurthest) + " (chain " + std::to_string(s.infChain) + ")"; for (auto& n : s.fdNames) o += " [" + QU8(n) + "]"; o += "\n   furthest anchors:"; for (auto& n : s.fdAnchors) o += " [" + QU8(n) + "]"; o += "\n   unknown ids:"; for (auto& u : s.unknownIds) o += " " + u; o += "\n"; }
     HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return 1; DWORD wr; WriteFile(h, o.data(), (DWORD)o.size(), &wr, nullptr); CloseHandle(h); return 0; }
 // Live inference: evidence = every quest event in all session folders (read only), so quests started earlier still count.
 static void QsInferLive(const std::wstring& logs, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3]) { QsPast allP; QsScanAll(logs, allP); QsInfer(allP.evs, tabs, st, dirty, true); }
