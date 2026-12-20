@@ -31,7 +31,9 @@ static std::wstring g_qvMap; static int g_qvSavedZoom = 1;   // quest view (part
 static std::wstring CurMap() { if (!g_qvMap.empty()) return g_qvMap; return g_manual != L"auto" ? g_manual : g_logMap; }
 // ---- floors (tarkov.dev floor overlays): selected floor per map, -1 = ground level (default; the plain base map)
 static std::map<std::wstring, int> g_floorSel; static int g_floorDim = 150; static ULONGLONG g_floorMsgUntil = 0;
-static bool g_lootByFloor = false;   // ON = only draw loot + locked doors whose floor matches CurFloor (default OFF = all; off-floor loot faded)
+static bool g_lootByFloor = false;
+static int g_popupOpen = 0;
+struct PopupGuard { PopupGuard() { g_popupOpen++; } ~PopupGuard() { if (g_popupOpen > 0) g_popupOpen--; } };   // ON = only draw loot + locked doors whose floor matches CurFloor (default OFF = all; off-floor loot faded)
 static int CurFloor(const MapDef* m) { if (!m || m->floors.empty()) return -1; auto it = g_floorSel.find(m->key); return it == g_floorSel.end() || it->second >= (int)m->floors.size() ? -1 : it->second; }
 static std::vector<int> FloorStack(const MapDef* m) {   // bottom .. top, ground (-1) at level 0
     std::vector<int> v; if (!m || m->floors.empty()) return v; v.push_back(-1); for (int i = 0; i < (int)m->floors.size(); i++) v.push_back(i);

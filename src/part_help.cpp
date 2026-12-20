@@ -2,7 +2,7 @@
 // ================================================================ v0.6.7 in-app Getting started / Help window
 // Opens on every launch unless [help] skip_startup=1. The ? button next to minimise, and Tray > Getting started / Help, always open it.
 // A plain resizable window with read-only text: no network, no sounds, nothing is written except [help] in the ini.
-static HWND g_helpHwnd = nullptr, g_helpEdit = nullptr, g_helpChk = nullptr, g_helpCopy = nullptr, g_helpClose = nullptr; static HFONT g_helpFont = nullptr; static int g_helpDpi = 96;
+static HWND g_helpHwnd = nullptr, g_helpEdit = nullptr, g_helpChk = nullptr, g_helpCopy = nullptr, g_helpClose = nullptr; static HFONT g_helpFont = nullptr; static int g_helpDpi = 96; static bool g_helpRich = false;
 enum { HELP_CHK = 9101, HELP_COPY, HELP_CLOSE };
 static std::wstring HelpText() {
     std::wstring t; auto L_ = [&](const wchar_t* s) { t += s; t += L"\r\n"; };
@@ -15,6 +15,8 @@ static std::wstring HelpText() {
     L_(L"A free, open-source, unofficial map overlay for Escape from Tarkov (Windows). Not affiliated with or endorsed by Battlestate Games.");
     L_(L"Besides the log files and screenshot file names, MMQ checks whether EscapeFromTarkov.exe is running (process list and window position; no handle to the game is opened).");
     L_(L"It reads only the game's log files (to know the map) and the file names of your screenshots (they contain your position). It never touches the game process: no injection, no memory reading, no key or mouse sending. It plays no sounds and changes no audio or Windows settings.");
+    L_(L"");
+    L_(L"IMPORTANT - SCREENSHOTS: Mini Map Quest has no built-in automatic screenshot feature so anti-cheat never flags the app for sending input or hooking the game. To update your position automatically, use your gaming keyboard or mouse software (such as iCUE) to press your screenshot key, or take screenshots manually with a dedicated hotkey.");
     L_(L"");
     L_(L"1. INSTALL AND FIRST RUN");
     L_(L"- There is no installer. Unzip the release zip into a normal folder you can write to, for example C:\\Users\\<you>\\MiniMapQuest. Do not run it from inside the zip and do not put it in Program Files: MMQ keeps its settings, pins and data next to MiniMapQuest.exe.");
@@ -116,19 +118,42 @@ static void HelpLayout() {
 static void HelpFont(HWND h) { UINT d = 96; typedef UINT(WINAPI * GDW)(HWND); if (auto f = (GDW)GetProcAddress(GetModuleHandleW(L"user32"), "GetDpiForWindow")) d = f(h); if (!d) d = 96; g_helpDpi = (int)lround(96 * g_uiS_early); (void)d;   // v0.7.7 menu size (includes the DPI scale)
     if (g_helpFont) DeleteObject(g_helpFont); g_helpFont = CreateFontW(-MulDiv(10, g_helpDpi, 72), 0, 0, 0, FW_NORMAL, 0, 0, 0, DEFAULT_CHARSET, 0, 0, CLEARTYPE_QUALITY, 0, L"Segoe UI");
     for (HWND c : {g_helpEdit, g_helpChk, g_helpCopy, g_helpClose}) if (c) SendMessageW(c, WM_SETFONT, (WPARAM)g_helpFont, TRUE); }
+static void HelpHighlightNotice(const std::wstring& txt) {
+    if (!g_helpRich || !g_helpEdit) return;
+    SendMessageW(g_helpEdit, EM_SETBKGNDCOLOR, 0, (LPARAM)RGB(255, 255, 255));
+    const wchar_t* tag = L"IMPORTANT - SCREENSHOTS:";
+    size_t pos = txt.find(tag);
+    if (pos == std::wstring::npos) return;
+    size_t end = txt.find(L"\r\n", pos);
+    if (end == std::wstring::npos) end = txt.size();
+    auto richIdx = [&](size_t idx) -> LONG { LONG n = 0; for (size_t i = 0; i < idx && i < txt.size(); i++) if (txt[i] != L'\r') n++; return n; };
+    CHARRANGE cr = {richIdx(pos), richIdx(end)};
+    SendMessageW(g_helpEdit, EM_EXSETSEL, 0, (LPARAM)&cr);
+    CHARFORMAT2W cf = {}; cf.cbSize = sizeof cf; cf.dwMask = CFM_BACKCOLOR | CFM_COLOR; cf.crBackColor = RGB(255, 245, 157); cf.crTextColor = RGB(30, 25, 0);
+    SendMessageW(g_helpEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cf);
+    CHARRANGE crB = {richIdx(pos), richIdx(pos + wcslen(tag))};
+    SendMessageW(g_helpEdit, EM_EXSETSEL, 0, (LPARAM)&crB);
+    CHARFORMAT2W cfB = {}; cfB.cbSize = sizeof cfB; cfB.dwMask = CFM_BOLD; cfB.dwEffects = CFE_BOLD;
+    SendMessageW(g_helpEdit, EM_SETCHARFORMAT, SCF_SELECTION, (LPARAM)&cfB);
+    CHARRANGE cr0 = {0, 0}; SendMessageW(g_helpEdit, EM_EXSETSEL, 0, (LPARAM)&cr0);
+}
 static LRESULT CALLBACK HelpProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     switch (msg) {
     case WM_CREATE: {
         HINSTANCE hi = GetModuleHandleW(nullptr);
-        g_helpEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10, h, nullptr, hi, nullptr);
+        static bool richLoaded = false;
+        if (!richLoaded) { LoadLibraryW(L"Msftedit.dll"); richLoaded = true; }
+        g_helpEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"RICHEDIT50W", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10, h, nullptr, hi, nullptr);
+        g_helpRich = g_helpEdit != nullptr;
+        if (!g_helpEdit) g_helpEdit = CreateWindowExW(WS_EX_CLIENTEDGE, L"EDIT", L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 10, 10, h, nullptr, hi, nullptr);
         g_helpChk = CreateWindowExW(0, L"BUTTON", L"Don't show this on startup", WS_CHILD | WS_VISIBLE | BS_AUTOCHECKBOX | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CHK, hi, nullptr);
         g_helpCopy = CreateWindowExW(0, L"BUTTON", L"Copy text", WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_COPY, hi, nullptr);
         g_helpClose = CreateWindowExW(0, L"BUTTON", L"Close", WS_CHILD | WS_VISIBLE | BS_DEFPUSHBUTTON | WS_TABSTOP, 0, 0, 10, 10, h, (HMENU)(INT_PTR)HELP_CLOSE, hi, nullptr);
-        HelpFont(h); SetWindowTextW(g_helpEdit, HelpText().c_str()); SendMessageW(g_helpEdit, EM_SETSEL, 0, 0);
+        HelpFont(h); std::wstring ht = HelpText(); SetWindowTextW(g_helpEdit, ht.c_str()); HelpHighlightNotice(ht); SendMessageW(g_helpEdit, EM_SETSEL, 0, 0);
         SendMessageW(g_helpChk, BM_SETCHECK, IniD(L"help", L"skip_startup", 0) != 0 ? BST_CHECKED : BST_UNCHECKED, 0); return 0; }
     case WM_SIZE: HelpLayout(); return 0;
     case WM_GETMINMAXINFO: ((MINMAXINFO*)l)->ptMinTrackSize = {MulDiv(520, g_helpDpi, 96), MulDiv(380, g_helpDpi, 96)}; return 0;
-    case WM_DPICHANGED: { HelpFont(h); RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); HelpLayout(); return 0; }
+    case WM_DPICHANGED: { HelpFont(h); HelpHighlightNotice(HelpText()); RECT* r = (RECT*)l; SetWindowPos(h, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE); HelpLayout(); return 0; }
     case WM_CTLCOLORSTATIC: if ((HWND)l == g_helpEdit) { SetTextColor((HDC)w, RGB(20, 20, 20)); SetBkColor((HDC)w, RGB(255, 255, 255)); return (LRESULT)GetStockObject(WHITE_BRUSH); } break;
     case WM_COMMAND: switch (LOWORD(w)) {
         case HELP_CLOSE: DestroyWindow(h); return 0;
@@ -137,7 +162,7 @@ static LRESULT CALLBACK HelpProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         break;
     case WM_KEYDOWN: if (w == VK_ESCAPE) { DestroyWindow(h); return 0; } break;
     case WM_CLOSE: DestroyWindow(h); return 0;
-    case WM_DESTROY: g_helpHwnd = nullptr; g_helpEdit = g_helpChk = g_helpCopy = g_helpClose = nullptr; if (g_helpFont) { DeleteObject(g_helpFont); g_helpFont = nullptr; } return 0;
+    case WM_DESTROY: g_helpHwnd = nullptr; g_helpEdit = g_helpChk = g_helpCopy = g_helpClose = nullptr; g_helpRich = false; if (g_helpFont) { DeleteObject(g_helpFont); g_helpFont = nullptr; } return 0;
     }
     return DefWindowProcW(h, msg, w, l); }
 static void HelpOpen(bool firstRun) {

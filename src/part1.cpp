@@ -1,15 +1,16 @@
-// Mini Map Quest 0.7.7 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
+// Mini Map Quest 0.8.0 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
 // It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
 // Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
 #define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
 #define MMQ_OSS 1      // open-source build: no PowerShell add-on, first-run privacy choice, map-data download
-#define MMQ_VER L"0.7.7"
-#define MMQ_VER_A "0.7.7"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
+#define MMQ_VER L"0.8.0"
+#define MMQ_VER_A "0.8.0"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
 #ifndef UNICODE
 #define UNICODE
 #endif
 #include <windows.h>
 #include <commctrl.h>
+#include <richedit.h>
 #include <cctype>
 #include <cstdint>
 #include <shellapi.h>

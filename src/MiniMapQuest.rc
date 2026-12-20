@@ -1,8 +1,8 @@
 1 ICON "tarkovmap.ico"
 1 24 "MiniMapQuest.manifest"
 1 VERSIONINFO
-FILEVERSION 0,7,7,0
-PRODUCTVERSION 0,7,7,0
+FILEVERSION 0,8,0,0
+PRODUCTVERSION 0,8,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -15,8 +15,8 @@ BEGIN
       VALUE "ProductName", "Mini Map Quest"
       VALUE "InternalName", "MiniMapQuest"
       VALUE "OriginalFilename", "MiniMapQuest.exe"
-      VALUE "FileVersion", "0.7.7.0"
-      VALUE "ProductVersion", "0.7.7"
+      VALUE "FileVersion", "0.8.0.0"
+      VALUE "ProductVersion", "0.8.0"
     END
   END
   BLOCK "VarFileInfo"

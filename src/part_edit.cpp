@@ -481,7 +481,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     AppendMenuW(menu, MF_STRING, ID_MAP_EXPORT, L"Export share pack (zip)...");
 
     POINT pt; GetCursorPos(&pt); SetForegroundWindow(h);
-    MenuOwnerDraw(menu); int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, nullptr);
+    PopupGuard _pg; MenuOwnerDraw(menu); int cmd = TrackPopupMenu(menu, TPM_RIGHTBUTTON | TPM_RETURNCMD | TPM_NONOTIFY, pt.x, pt.y, 0, h, nullptr);
     DestroyMenu(menu);
     if (!cmd) return;
 

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.8.0
+- Floor data and zoom-6 tile fixes: updated floor bands for Streets of Tarkov (Pinewood Hotel) and Customs (Warehouse 17, 3-Story Dorms), plus 55 missing zoom-6 floor plan tiles for Customs (Crackhouse, Warehouse 17) and Reserve.
+- Quest updates: prerequisite inference, furthest-done per-trader catch-up, Read past logs Apply button fix, and a double-confirmed Reset progress button (with automatic backup) on the Quests window.
+- Mini map mouse release: added an invisible click-catcher behind the mini map so clicking outside absorbs the click and exits release mode without firing or passing clicks to Tarkov.
+- Mini map controls: enabled by default at 130% size on fresh installs, added a "Loot by floor" toggle button next to the floor selector on the mini map, and kept scroll-wheel zoom synced smoothly.
+- Mini map stability: paused periodic re-topmost while popup menus are open so right-click menus stay on top, and prevented double-clicking during mouse release from hiding the mini map.
+- Getting Started: added a yellow-highlighted note explaining why automatic screenshots are not built in (anti-cheat safety) and recommending keyboard/mouse software (such as iCUE) or a manual screenshot hotkey.
+
 ## 0.7.7
 - Item prices removed everywhere (map pack, app, docs, release zips).
 - Notices and licences: LICENSE and THIRD_PARTY_NOTICES.md ship in every release zip; MAPDATA_LICENSE.txt ships with the map data; Help links the credits.
