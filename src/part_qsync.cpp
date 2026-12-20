@@ -275,7 +275,7 @@ static std::wstring QsPreviewText(const QsPast& P, int g, int from, const QsStat
 enum { QP_L1 = 2501, QP_LIST, QP_L2, QP_FROM, QP_PREV, QP_APPLY, QP_CLOSE, QP_NOTE };
 struct QsDlg { QsPast P; int g = -1; std::vector<int> from; bool done = false; };
 static void QsDlgPreview(HWND h, QsDlg* d) { int fi = (int)SendMessageW(GetDlgItem(h, QP_FROM), CB_GETCURSEL, 0, 0); if (d->g < 0 || fi < 0 || fi >= (int)d->from.size()) { SetWindowTextW(GetDlgItem(h, QP_PREV), L"Pick a profile."); EnableWindow(GetDlgItem(h, QP_APPLY), FALSE); return; }
-    QsStats st = QsPreview(d->P, d->g, d->from[fi]); SetWindowTextW(GetDlgItem(h, QP_PREV), QsPreviewText(d->P, d->g, d->from[fi], st).c_str()); EnableWindow(GetDlgItem(h, QP_APPLY), st.done + st.failed > 0); }
+    QsStats st = QsPreview(d->P, d->g, d->from[fi]); SetWindowTextW(GetDlgItem(h, QP_PREV), QsPreviewText(d->P, d->g, d->from[fi], st).c_str()); EnableWindow(GetDlgItem(h, QP_APPLY), st.done + st.inferred + st.failed > 0); }   // inferred quests alone can be applied too
 static void QsDlgFill(HWND h, QsDlg* d) { HWND cb = GetDlgItem(h, QP_FROM); SendMessageW(cb, CB_RESETCONTENT, 0, 0); d->from.clear(); d->g = (int)SendMessageW(GetDlgItem(h, QP_LIST), LB_GETCURSEL, 0, 0);
     if (d->g >= 0 && d->g < (int)d->P.groups.size()) { const auto& G = d->P.groups[d->g]; std::string pv;
         for (size_t k = 0; k < G.sessions.size(); k++) { const auto& f = d->P.folders[G.sessions[k]]; std::wstring s = QsFolderDate(f) + L"   game " + QW(f.version); if (k == 0) s += L"   (first log of this profile)"; else if (f.version.substr(0, f.version.rfind('.')) != pv) s += L"   (new game version)";
@@ -300,7 +300,7 @@ static LRESULT CALLBACK QsDlgProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (id == QP_LIST && code == LBN_SELCHANGE) { QsDlgFill(h, d); return 0; }
         if (id == QP_FROM && code == CBN_SELCHANGE) { QsDlgPreview(h, d); return 0; }
         if (id == QP_APPLY) { int fi = (int)SendMessageW(GetDlgItem(h, QP_FROM), CB_GETCURSEL, 0, 0); if (d->g < 0 || fi < 0) return 0; std::wstring bk; QsStats st = QsApplyPast(d->P, d->g, d->from[fi], bk);
-            std::wstring t = st.events < 0 ? L"Nothing applied: the backup could not be written (see the log)." : L"Applied: " + std::to_wstring(st.done) + L" quest(s) marked done, " + std::to_wstring(st.failed) + L" failed.\r\nBackup: " + bk;
+            std::wstring t = st.events < 0 ? L"Nothing applied: the backup could not be written (see the log)." : L"Applied: " + std::to_wstring(st.done) + L" from logs + " + std::to_wstring(st.inferred) + L" inferred marked done, " + std::to_wstring(st.failed) + L" failed.\r\nBackup: " + bk;
             SetWindowTextW(GetDlgItem(h, QP_PREV), t.c_str()); EnableWindow(GetDlgItem(h, QP_APPLY), FALSE); return 0; }
         if (id == QP_CLOSE || id == IDCANCEL) { d->done = true; return 0; }
         return 0; }
