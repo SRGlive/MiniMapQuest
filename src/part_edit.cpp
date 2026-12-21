@@ -689,4 +689,29 @@ static int TrackSelfTest(const std::wstring& out) {
     TrackUndo(); TrackUndo(); TrackUndo(); TrackUndo(); C(g_trk.size() == 10 && segs() == 1, L"undo back to the original 10 points");
     C(!TrackUndo(), L"undo with an empty stack does nothing");
     g_trkMove = 2; C(TrackEditKey(VK_ESCAPE) && g_trkMove == -1, L"Esc cancels a pending move");
+    {   // v0.8.0: track-only map (no pins\customs.txt) still auto-clears the track on a new raid
+        std::wstring svRaid = g_raid, svManual = g_manual, svLog = g_logMap, svPinsMap = g_pinsMap; bool svClear = g_clearOnRaid;
+        std::wstring pd = g_dir + L"\\pins"; CreateDirectoryW(pd.c_str(), nullptr);
+        auto wr = [&](const std::wstring& path, const std::string& body) { FILE* o = _wfopen(path.c_str(), L"wb"); if (o) { fwrite(body.data(), 1, body.size(), o); fclose(o); } };
+        auto rd = [&](const std::wstring& path) { std::string b; ReadAll(path, b); return b; };
+        auto backups = [&]() { int n = 0; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_dir + L"\\pin_backups\\*").c_str(), &fd); if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') n++; } while (FindNextFileW(h, &fd)); FindClose(h); } return n; };
+        const std::string pts = "1 10.000 0.000 0.000 0.00000 1.00000 t -1.00\n1 20.000 0.000 0.000 0.00000 1.00000 t -1.00\n1 30.000 0.000 0.000 0.00000 1.00000 t -1.00\n";
+        auto setup = [&](const std::string& hdr) { DeleteFileW(PinsFile(L"customs").c_str()); wr(TrackFile(L"customs"), hdr + pts); g_pinsMap = L"woods"; g_trk.clear(); };   // force a fresh load from disk
+        g_clearOnRaid = true; g_manual = L"auto"; g_logMap = L"customs";
+        // a) same raid -> kept
+        g_raid = L"raidB"; setup("raid=raidB\n"); LoadPins(L"customs");
+        C(g_trk.size() == 3 && g_trkRaid == L"raidB", L"track-only, same raid: track kept (" + std::to_wstring(g_trk.size()) + L" points, raid '" + g_trkRaid + L"')");
+        // b) older track file without raid= header, new raid -> backed up and cleared
+        g_raid = L"raidC"; setup(""); int b0 = backups(); LoadPins(L"customs");
+        std::string tf = rd(TrackFile(L"customs"));
+        C(g_trk.empty() && backups() == b0 + 1 && tf.find("raid=raidC") != std::string::npos, L"track-only, old track file without raid=, new raid: backed up and cleared (" + std::to_wstring(g_trk.size()) + L" points, backups +" + std::to_wstring(backups() - b0) + L")");
+        // c) track header from an older raid -> cleared; new points in the new raid survive a reload
+        g_raid = L"raidD"; setup("raid=raidC\n"); b0 = backups(); LoadPins(L"customs");
+        bool cleared = g_trk.empty() && backups() == b0 + 1;
+        g_trk.push_back(TPt{50, 0, 0, 0, 1, 1, L"n1"}); g_trk.push_back(TPt{60, 0, 0, 0, 1, 1, L"n2"}); SaveTrack();
+        g_pinsMap = L"woods"; g_trk.clear(); LoadPins(L"customs");
+        C(cleared && g_trk.size() == 2 && g_trkRaid == L"raidD", L"track-only, older raid header: cleared + backed up; new points kept on reload in the same raid (" + std::to_wstring(g_trk.size()) + L" points)");
+        // older reader safety: header line is not parsed as a point
+        DeleteFileW(TrackFile(L"customs").c_str()); DeleteFileW(PinsFile(L"customs").c_str());
+        g_raid = svRaid; g_manual = svManual; g_logMap = svLog; g_pinsMap = svPinsMap; g_clearOnRaid = svClear; g_trk.clear(); g_pins.clear(); }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } g_teNoAsk = false; return fails ? 1 : 0; }

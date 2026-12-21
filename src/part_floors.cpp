@@ -34,6 +34,18 @@ static int FloorSelfTest(const std::wstring& outdir) {
         {L"streets-of-tarkov", 46.48, 2.71, 127.79, L"", L"Primorsky 46-48 ground floor"}, {L"streets-of-tarkov", -86.88, 9.10, 133.56, L"", L"courtyard building y~9 (unchanged, needs shots)"} };
       for (auto& t : raid) { MapDef* m = FindMap(t.map); if (!m) { CHECK(false, std::wstring(L"map missing ") + t.map); continue; } int fi = FloorAt(*m, t.x, t.y, t.z); std::wstring got = fi < 0 ? L"" : m->floors[fi].id;
         wchar_t b[260]; swprintf(b, 260, L"Dec 17 raid %ls x=%.2f y=%.2f z=%.2f -> %ls (want %ls): %ls", t.map, t.x, t.y, t.z, got.empty() ? L"ground" : got.c_str(), *t.want ? t.want : L"ground", t.note); CHECK(got == t.want, b); } }
+
+    // 2c. Dec 21 2026: Zmeisky 5 (Streets) building-specific floors: ground <4.5, 2nd 4.5-7.5, 3rd 7.5-10.5, 4th 10.5-13.5, 5th 13.5+
+    { struct R { double x, y, z; const wchar_t* want; const wchar_t* note; };
+      R zm[] = {
+        {120.07, 3.04, 147.05, L"", L"Zmeisky 5 ground"}, {124.74, 6.04, 144.10, L"2nd", L"Zmeisky 5 2nd"},
+        {123.56, 8.98, 145.42, L"3rd", L"Zmeisky 5 3rd"}, {126.90, 12.01, 143.32, L"4th", L"Zmeisky 5 4th"},
+        {125.14, 15.02, 143.64, L"5th", L"Zmeisky 5 5th"},
+        {122.17, 10.75, 149.37, L"4th", L"Zmeisky 5 4th loot (tile without 4th plan drawing)"},
+        {101.20, 15.00, 129.20, L"3rd", L"Zmeisky 3 neighbour unchanged (map-wide 3rd band)"} };
+      MapDef* m = FindMap(L"streets-of-tarkov");
+      for (auto& t : zm) { int fi = m ? FloorAt(*m, t.x, t.y, t.z) : -1; std::wstring got = (m && fi >= 0) ? m->floors[fi].id : L"";
+        wchar_t b[260]; swprintf(b, 260, L"Dec 21 Zmeisky x=%.2f y=%.2f z=%.2f -> %ls (want %ls): %ls", t.x, t.y, t.z, got.empty() ? L"ground" : got.c_str(), *t.want ? t.want : L"ground", t.note); CHECK(m && got == t.want, b); } }
     // every floor is reachable: a point on its plan (centre of a covered tile inside one of its boxes) at a height in its range -> that floor; same spot at ground height -> ground
     for (auto& mm : g_maps) for (int i = 0; i < (int)mm.floors.size(); i++) { auto& F = mm.floors[i]; bool found = false; wchar_t b[260] = L"";
         double r = mm.rot * 3.14159265358979323846 / 180.0, s2 = pow(2.0, F.covZ);

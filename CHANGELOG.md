@@ -1,6 +1,8 @@
 # Changelog
 
 ## 0.8.0
+- Track fix: a map that only has a recorded track (no pins file) is now auto-cleared on a new raid like maps with pins; track files now record the raid they belong to (older track files without it still load).
+- Streets of Tarkov: Zmeisky 5 has its own floor heights (ground below 4.5, 2nd 4.5-7.5, 3rd 7.5-10.5, 4th 10.5-13.5, 5th from 13.5), so its upper floors no longer read as 2nd/3rd.
 - The gold-diamond "Valuables" loot layer is now shown as "High Value Loose Loot" (layer list, hover labels, info strip, loot edit category list). The map-data key stays "valuable"; the "Loose loot type" filter's "Valuables" item type is unchanged. The Loot menu columns are a bit wider so the new name fits.
 - Floor data and zoom-6 tile fixes: updated floor bands for Streets of Tarkov (Pinewood Hotel) and Customs (Warehouse 17, 3-Story Dorms), plus 55 missing zoom-6 floor plan tiles for Customs (Crackhouse, Warehouse 17) and Reserve.
 - Quest updates: prerequisite inference, furthest-done per-trader catch-up, Read past logs Apply button fix, and a double-confirmed Reset progress button (with automatic backup) on the Quests window.

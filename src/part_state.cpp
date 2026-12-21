@@ -80,17 +80,22 @@ static void SavePins() {
 // ---- manual Track layer: screenshots taken while Track is ON form a route (pins\<map>.track.txt), separate from pins
 static float g_ovLw = 1.f;   // route line scale (full-map overview draws it thicker)
 struct TPt { double x, y, z, fx, fz; int seg; std::wstring when; double gh = -1; };
-static std::vector<TPt> g_trk; static bool g_trackOn = true, g_trkNewSeg = true, g_clearTrack = false;   // tracks until the ini says otherwise
+static std::vector<TPt> g_trk; static bool g_trackOn = true, g_trkNewSeg = true, g_clearTrack = false;
+static std::wstring g_trkRaid;   // v0.8.0: raid= header of the loaded .track.txt (empty for older files without it)   // tracks until the ini says otherwise
 static std::wstring TrackFile(const std::wstring& k) { return g_dir + L"\\pins\\" + k + L".track.txt"; }
 static void SaveTrack() {
     if (g_pinsMap.empty() || g_noPinWrites) return; CreateDirectoryW((g_dir + L"\\pins").c_str(), nullptr);
     FILE* f = _wfopen(TrackFile(g_pinsMap).c_str(), L"w, ccs=UTF-8"); if (!f) return;
+    fwprintf(f, L"raid=%ls\n", g_raid.c_str());   // v0.8.0: remember the raid so a track-only map can auto-clear on a new raid
+    g_trkRaid = g_raid;
     for (auto& p : g_trk) fwprintf(f, L"%d %.3f %.3f %.3f %.5f %.5f %ls %.2f\n", p.seg, p.x, p.y, p.z, p.fx, p.fz, p.when.c_str(), p.gh); fclose(f);
 }
 static void LoadTrack(const std::wstring& k) {
-    g_trk.clear(); g_trkNewSeg = true; if (k.empty()) return; std::string s; if (!ReadAll(TrackFile(k), s)) return;
+    g_trk.clear(); g_trkRaid.clear(); g_trkNewSeg = true; if (k.empty()) return; std::string s; if (!ReadAll(TrackFile(k), s)) return;
     std::wstring w = Utf8(s); size_t p = (!w.empty() && w[0] == 0xFEFF) ? 1 : 0;   // skip the BOM written by ccs=UTF-8
     while (p < w.size()) { size_t e = w.find(L'\n', p); if (e == std::wstring::npos) e = w.size(); std::wstring ln = w.substr(p, e - p); p = e + 1;
+        if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
+        if (ln.rfind(L"raid=", 0) == 0) { g_trkRaid = ln.substr(5); continue; }   // v0.8.0 header (older files have none)
         TPt q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%d %lf %lf %lf %lf %lf %63ls %lf", &q.seg, &q.x, &q.y, &q.z, &q.fx, &q.fz, t, &q.gh) >= 6) { q.when = t; g_trk.push_back(q); } }
 }
 // ---- pin backups: before any clear, copy pins\<map>.txt (+ .track.txt when the track is cleared) to pin_backups\<Map>_YYYY-MM-DD_HHMM_<day|night|unknown>\
@@ -141,12 +146,13 @@ static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pi
 }
 static void LoadPins(const std::wstring& k) {
     if (k != g_pinsMap || g_trk.empty()) LoadTrack(k); else g_trkNewSeg = true;   // map change / new raid -> next track point starts a new segment
-    g_pins.clear(); g_pinsMap = k; if (k.empty()) return; std::string s; if (!ReadAll(PinsFile(k), s)) return;
-    std::wstring w = Utf8(s); std::wstring fileRaid; size_t p = 0;
+    g_pins.clear(); g_pinsMap = k; if (k.empty()) return; std::string s; bool havePins = ReadAll(PinsFile(k), s);   // v0.8.0: no early return when pins\<map>.txt is missing (track-only map)
+    std::wstring w = havePins ? Utf8(s) : std::wstring(); std::wstring fileRaid; size_t p = 0;
     while (p < w.size()) { size_t e = w.find(L'\n', p); if (e == std::wstring::npos) e = w.size(); std::wstring ln = w.substr(p, e - p); p = e + 1;
         if (!ln.empty() && ln.back() == L'\r') ln.pop_back();
         if (ln.rfind(L"raid=", 0) == 0) { fileRaid = ln.substr(5); continue; }
         Pin q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%lf %lf %lf %lf %lf %63ls %lf", &q.x, &q.y, &q.z, &q.fx, &q.fz, t, &q.gh) >= 5) { q.when = t; g_pins.push_back(q); } }
+    if (!havePins) fileRaid = g_trkRaid;   // v0.8.0: track-only map -> the raid comes from the track file header (empty for older track files)
     // pins belong to a raid: if the logs show a different raid on this map now, start fresh
     if (g_clearOnRaid && g_manual == L"auto" && g_logMap == k && !g_raid.empty() && fileRaid != g_raid && (!g_pins.empty() || !g_trk.empty())) {
         bool t = !g_trk.empty(); BackupPins(k, g_pins, t, fileRaid, L"new raid auto-clear"); g_pins.clear(); SavePins();
