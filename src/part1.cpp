@@ -97,7 +97,7 @@ enum { L_VALUABLE, L_KEY, L_JACKET, L_SAFE, L_CACHE, L_AMMO, L_ARMOR, L_BPDOCS, 
 static const int L_ALLMASK = (1 << L_COUNT) - 1;
 static const wchar_t* LNAME[L_COUNT] = {L"valuable", L"key", L"jacket", L"safe", L"cache", L"ammo", L"armor", L"bpdocs", L"crate", L"deadscav", L"duffle",
     L"filing", L"grenade", L"loose", L"meds", L"money", L"other", L"pc", L"provisions", L"toolbox", L"weaponbox", L"weaponmods"};
-static const wchar_t* LTITLE[L_COUNT] = {L"Valuables", L"Keys", L"Jackets", L"Safes", L"Caches", L"Ammo Box", L"Armor", L"Battle Pass Docs", L"Crates", L"Dead Scavs",
+static const wchar_t* LTITLE[L_COUNT] = {L"High Value Loose Loot", L"Keys", L"Jackets", L"Safes", L"Caches", L"Ammo Box", L"Armor", L"Battle Pass Docs", L"Crates", L"Dead Scavs",
     L"Duffle Bags", L"Filing Cabinets", L"Grenades", L"Loose Loot", L"Meds", L"Money", L"Other Loot", L"PC Blocks", L"Provisions", L"Toolboxes", L"Weapon Boxes", L"Weapon Mods"};
 static const Color LCOL[L_COUNT] = {Color(255, 255, 196, 0), Color(255, 70, 215, 255), Color(255, 185, 120, 255), Color(255, 255, 60, 60), Color(255, 110, 245, 110),
     Color(255, 240, 140, 40), Color(255, 120, 150, 230), Color(255, 240, 235, 160), Color(255, 205, 155, 95), Color(255, 255, 120, 160),

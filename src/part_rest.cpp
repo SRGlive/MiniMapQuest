@@ -813,7 +813,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         for (auto& b : bs) if (b.id == B_MPLAY) anchor = b.r;
         MpFillMenu(v, panel, anchor.X, barTop, W); return v; }
     if (g_menu == 1) {
-        int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0, tyRows = (LT_COUNT + 2) / 2; float cw = 200.f, pw = 2 * cw + 12, ph = 30 + (rows + 4 + flRow + 1 + tyRows) * rh + 8;
+        int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0, tyRows = (LT_COUNT + 2) / 2; float cw = 230.f, pw = 2 * cw + 12, ph = 30 + (rows + 4 + flRow + 1 + tyRows) * rh + 8;
         float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_MHOVER, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Hover labels (name under the mouse)", L"", Color(255, 250, 245, 200), g_hoverOn, -5});
         if (flRow) v.push_back({B_LOOTBYFLOOR, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Loot by floor (only active floor)", L"When ON, only loot and locked doors on the selected floor are shown. When OFF, all are shown (off-floor loot faded).", Color(255, 150, 235, 170), g_lootByFloor, -5});
@@ -944,7 +944,7 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
         if (b.layer >= 500) DrawSpawnIcon(g, b.layer - 500, ix, iy, b.col); else if (b.layer >= 100) DrawPoiIcon(g, b.layer - 100, ix, iy, b.col); else if (b.layer >= 0) DrawMarker(g, b.layer, ix, iy, b.col);
         else { Font ft(&ff, b.layer == -2 ? 12.f : 11.f, b.layer == -2 ? FontStyleBold : FontStyleRegular, UnitPixel); SolidBrush tb(b.col); g.DrawString(L"Aa", -1, &ft, PointF(ix - 9, iy - 8), &tb); }
         SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 42, b.r.Y + 2), &tb);
-        if (!b.tip.empty()) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 130, 130, 136)); RectF tr; g.MeasureString(b.label.c_str(), -1, &fr, PointF(0, 0), &tr); g.DrawString(L"info card", -1, &fs, PointF(b.r.X + 44 + tr.Width, b.r.Y + 4), &gb); }
+        if (!b.tip.empty()) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 130, 130, 136)); RectF tr; g.MeasureString(b.label.c_str(), -1, &fr, PointF(0, 0), &tr); if (b.r.X + 44 + tr.Width + 42.f <= b.r.GetRight()) g.DrawString(L"info card", -1, &fs, PointF(b.r.X + 44 + tr.Width, b.r.Y + 4), &gb); }   // skip the hint when a long label leaves no room (never overlap the quick-cycle box)
     }
     if (g_menu == 5) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146)); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
         g.DrawString(L"Hover a spawn to see all its types. A point with several types shows the first ticked one: Boss > Other AI > Sniper > PMC > Player Scav > AI Scav.", -1, &fs,
@@ -1083,7 +1083,7 @@ template <class SF> static void DrawPois(Graphics& g, MapDef* m, SF S, int W, in
 }
 // ---------------------------------------------------------------- hover labels (short name of the marker under the mouse)
 static double g_mvU0 = 0, g_mvV0 = 0, g_mvSc = 1;   // last drawn mini view
-static const wchar_t* LSING[L_COUNT] = {L"Valuable", L"Key", L"Jacket", L"Safe", L"Cache", L"Ammo", L"Armor", L"BP Docs", L"Crate", L"Dead Scav",
+static const wchar_t* LSING[L_COUNT] = {L"High Value Loose Loot", L"Key", L"Jacket", L"Safe", L"Cache", L"Ammo", L"Armor", L"BP Docs", L"Crate", L"Dead Scav",
     L"Duffle Bag", L"Filing Cabinet", L"Grenade", L"Loose Loot", L"Meds", L"Money", L"Other", L"PC Block", L"Provisions", L"Toolbox", L"Weapon Box", L"Weapon Mods"};
 // v0.7.7 hover floor code: ground = 1F, numbered floors = 2F..5F, everything below ground (underground, bunkers, tunnels, technical, garage) = UG
 static std::wstring FloorHoverCode(const MapDef* m, int fi) {
@@ -1101,7 +1101,7 @@ static std::wstring LootTip(const MapDef* m, const LPoint& p) {
     while (!t.empty() && (t.back() == L' ' || t.back() == L'\r')) t.pop_back();
     if (t.size() > 60) t = t.substr(0, 58) + L"..";
     std::wstring s = LTITLE[li], n = Lower(t), sg = Lower(LSING[li]), ty = Lower(LTITLE[li]);
-    bool generic = n.empty() || n == sg || n == ty || n == sg + L"s" || n == ty + L"s" || n == L"valuable loot" || n == L"loose loot" || n == L"key spawn" || n == L"loot container" || n == sg + L" spawn" || n == ty + L" spawn" || n == sg + L" spawn (tarkov.dev)" || (li == L_FILING && n == L"drawer");
+    bool generic = n.empty() || n == sg || n == ty || n == sg + L"s" || n == ty + L"s" || n == L"valuable loot" || n == L"valuable" || n == L"valuables" || n == L"valuable spawn" || n == L"loose loot" || n == L"key spawn" || n == L"loot container" || n == sg + L" spawn" || n == ty + L" spawn" || n == sg + L" spawn (tarkov.dev)" || (li == L_FILING && n == L"drawer");
     if (!generic) s += L" (" + t + L")";
     if (m && !m->floors.empty()) s += L" - " + FloorHoverCode(m, p.fl);
     return s;
@@ -3107,7 +3107,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     { MapDef* cu = FindMap(L"customs"); MapDef* wo = FindMap(L"woods"); MapDef* rs = FindMap(L"reserve"); MapDef* lab = FindMap(L"the-lab");
       auto fid = [](MapDef* mm, const wchar_t* sub) { if (mm) for (int i = 0; i < (int)mm->floors.size(); i++) if (mm->floors[i].name.find(sub) != std::wstring::npos) return i; return -2; };
       if (cu) { CHECK(FloorHoverCode(cu, -1) == L"1F" && FloorHoverCode(cu, fid(cu, L"2nd")) == L"2F" && FloorHoverCode(cu, fid(cu, L"3rd")) == L"3F" && FloorHoverCode(cu, fid(cu, L"4th")) == L"4F" && FloorHoverCode(cu, fid(cu, L"Underground")) == L"UG", L"floor codes customs: ground 1F, 2F, 3F, 4F, Underground UG");
-        LPoint lp; lp.layer = L_VALUABLE; lp.x = lp.z = lp.y = 0; lp.text = L"Valuable spawn"; lp.fl = fid(cu, L"2nd"); std::wstring t = LootTip(cu, lp); CHECK(t == L"Valuables - 2F", L"hover label: '" + t + L"' (want 'Valuables - 2F')");
+        LPoint lp; lp.layer = L_VALUABLE; lp.x = lp.z = lp.y = 0; lp.text = L"Valuable spawn"; lp.fl = fid(cu, L"2nd"); std::wstring t = LootTip(cu, lp); CHECK(t == L"High Value Loose Loot - 2F", L"hover label: '" + t + L"' (want 'High Value Loose Loot - 2F')");
         lp.layer = L_KEY; lp.text = L"Dorm room 314"; lp.fl = fid(cu, L"Underground"); t = LootTip(cu, lp); CHECK(t.find(L"Keys") == 0 && t.find(L"Dorm room 314") != std::wstring::npos && t.size() > 5 && t.substr(t.size() - 5) == L" - UG", L"hover label keeps the key name: '" + t + L"'");
         lp.layer = L_CACHE; lp.text = L""; lp.fl = -1; t = LootTip(cu, lp); CHECK(t == L"Caches - 1F", L"hover label no floor set on a floored map = ground: '" + t + L"'"); }
       if (wo) { LPoint lp; lp.layer = L_JACKET; lp.x = lp.z = lp.y = 0; lp.fl = -1; std::wstring t = LootTip(wo, lp); CHECK(t == L"Jackets", L"hover label on a map without floors (woods): '" + t + L"'"); }

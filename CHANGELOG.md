@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.8.0
+- The gold-diamond "Valuables" loot layer is now shown as "High Value Loose Loot" (layer list, hover labels, info strip, loot edit category list). The map-data key stays "valuable"; the "Loose loot type" filter's "Valuables" item type is unchanged. The Loot menu columns are a bit wider so the new name fits.
 - Floor data and zoom-6 tile fixes: updated floor bands for Streets of Tarkov (Pinewood Hotel) and Customs (Warehouse 17, 3-Story Dorms), plus 55 missing zoom-6 floor plan tiles for Customs (Crackhouse, Warehouse 17) and Reserve.
 - Quest updates: prerequisite inference, furthest-done per-trader catch-up, Read past logs Apply button fix, and a double-confirmed Reset progress button (with automatic backup) on the Quests window.
 - Mini map mouse release: added an invisible click-catcher behind the mini map so clicking outside absorbs the click and exits release mode without firing or passing clicks to Tarkov.
