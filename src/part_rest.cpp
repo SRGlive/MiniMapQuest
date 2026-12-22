@@ -714,6 +714,8 @@ static void SetMenuPct(int pct) { g_menuPct = pct; IniSet(L"overlay", L"menu_siz
 static int NextMenuPct(int pct) { static const int S[] = {0, 100, 125, 150, 175, 200, 250}; for (int i = 0; i < 7; i++) if (S[i] == pct) return S[(i + 1) % 7]; return 0; }
 static std::wstring MenuPctLabel() { std::wstring eff = std::to_wstring((int)lround(g_uiS * 100)) + L"%"; return g_menuPct ? std::to_wstring(g_menuPct) + L"%" : L"Auto (" + eff + L")"; }
 
+static RectF g_menuNoteR; static bool g_menuNoteOn = false;   // menu selftest: the footer note rect drawn by the last DrawMenu (same units as the panel)
+static float g_mc10NoteY = 0, g_mc10DivX = 0, g_mc10DivTop = 0, g_mc10DivBot = 0;   // Map Control: screenshot note offset from the panel top, column divider (set by MenuItems0)
 static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
     auto bs = Buttons(W, H, m); const float us = g_menuLogical ? 1.f : (g_uiS > 0.05f ? g_uiS : 1.f);   // v0.7.7 menu size: lay out in logical units
@@ -756,34 +758,43 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         v.push_back({B_CLRMP, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear multiplayer pins", L"", Color(255, 255, 160, 120), false, -6});
         v.push_back({B_TSAVE, RectF(px + 6, py + 32 + 6 * rh, pw - 12, rh - 1), L"Save track (CSV + PNG to tracks folder)", L"", Color(255, 90, 230, 255), false, -6});
         return v; }
-    if (g_menu == 10) {   // Map Control: one scheme (numpad / laptop / custom), that scheme's bindings, map-feature toggles
+    if (g_menu == 10) {   // Map Control: one scheme (numpad / laptop / custom), that scheme's bindings, map-feature toggles. Two columns: settings left, Map list right; the screenshot note goes under the taller column.
         for (auto& b : bs) if (b.id == B_MAPCTRL) anchor = b.r;
-        int nmaps = (int)g_maps.size() + 1; const int rows = 3 + 1 + NHK + 1 + 4 + 6 + 1 + 1 + nmaps;   // v0.7.7 + menu size   // v0.7.7: + mini control pad settings
-        float pw = 440, ph = 30 + rows * rh + 72, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
+        int nmaps = (int)g_maps.size() + 1;
+        const float lw = 436.f; float rw = 236.f;   // left column / right (Map) column
+        { float need = TextW(L"Auto (EFT logs)", 12.f, false); for (auto& mm : g_maps) need = std::max(need, TextW(mm.title, 12.f, false)); if (FindMap(g_logMap)) need = std::max(need, TextW(L"Auto (EFT logs): " + FindMap(g_logMap)->title, 12.f, false));
+          rw = std::max(rw, need + 22.f + 16.f + 14.f); }   // checkbox + padding; wide enough for "Auto (EFT logs): <map>"
+        float pw = lw + rw + 8.f; pw = std::min(pw, (float)W - 8.f); rw = pw - lw - 8.f;
+        const int lrows = 3 + 1 + NHK + 1 + 4 + 1 + 6 + 1, rrows = 1 + nmaps;   // left: schemes, bindings, features, mini HUD control buttons, menu size; right: Map header + Auto + maps
+        const float noteH = 50.f;
+        float ph = 30 + std::max(lrows, rrows) * rh + 6 + noteH + 6, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_CKRESET, RectF(px + pw - 158, py + 5, 150, 20), L"Reset custom keys", L"", Color(255, 230, 230, 230), false, -1});
+        const float lx = px + 6, lwid = lw - 16, rx = px + lw + 8, rwid = rw - 16;
         float y = py + 30;
         std::wstring labs[3] = {(g_scheme == 0 && !g_numpad) ? L"Numpad (default) - off, click to turn on" : L"Numpad (default)", L"Laptop (arrow keys, gentler)", L"Custom (remap any binding)"};
-        for (int s = 0; s < 3; s++) { v.push_back({B_SCH0 + s, RectF(px + 6, y, pw - 16, rh - 1), labs[s], L"", Color(255, 150, 200, 230), g_scheme == s, -5}); y += rh; }
-        v.push_back({B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), L"Bindings - only the selected scheme is active", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
+        for (int s = 0; s < 3; s++) { v.push_back({B_SCH0 + s, RectF(lx, y, lwid, rh - 1), labs[s], L"", Color(255, 150, 200, 230), g_scheme == s, -5}); y += rh; }
+        v.push_back({B_PANEL, RectF(lx, y, lwid, rh - 1), L"Bindings - only the selected scheme is active", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
         for (int i = 0; i < NHK; i++) { std::wstring key = VkName(ActiveVk(i), ActiveMod(i));
-            v.push_back({g_scheme == 2 ? B_CK0 + i : B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), HKSHORT[i], key, Color(255, 140, 220, 255), g_hkCapture == i, -11}); y += rh; }
-        v.push_back({B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), L"Map features", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
-        v.push_back({B_FEAT_MINI, RectF(px + 6, y, pw - 16, rh - 1), L"Mini HUD", L"", Color(255, 120, 220, 255), g_mini, -5}); y += rh;
-        v.push_back({B_FEAT_IG, RectF(px + 6, y, pw - 16, rh - 1), L"In-game map", L"", Color(255, 230, 200, 120), g_ig, -5}); y += rh;
-        v.push_back({B_FEAT_SYNC, RectF(px + 6, y, pw - 16, rh - 1), L"Sync zoom (mini HUD and map window)", L"", Color(255, 180, 210, 255), g_syncZoom, -5}); y += rh;
-        v.push_back({B_FEAT_SIZE, RectF(px + 6, y, pw - 16, rh - 1), L"Custom window size", L"", Color(255, 200, 210, 160), g_customSize, -5}); y += rh;
-        v.push_back({B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), L"Mini HUD control buttons", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
-        v.push_back({B_MCTRL_SHOW, RectF(px + 6, y, pw - 16, rh - 1), L"Show the control buttons on the mini HUD", L"Off hides the zoom / pan / centre buttons on the mini HUD. Mouse release, clicking loot, the wheel and dragging still work.", Color(255, 120, 220, 255), g_mcShow, -5}); y += rh;
-        v.push_back({B_MCTRL_SIZE, RectF(px + 6, y, pw - 16, rh - 1), L"Control button size: " + std::to_wstring(g_mcScale) + L"%   (click: next)", L"50% to 250%. 130% is the default look.", Color(255, 230, 230, 230), false, -6}); y += rh;
-        v.push_back({B_MCTRL_POS, RectF(px + 6, y, pw - 16, rh - 1), L"Control button position: " + g_mcPos + L"   (click: next)", L"left (default), right, top, bottom, top-left, top-right, bottom-left, bottom-right", Color(255, 230, 230, 230), false, -6}); y += rh;
-        v.push_back({B_MCTRL_DX, RectF(px + 6, y, pw - 16, rh - 1), L"Control button offset X: " + std::to_wstring(g_mcDx) + L" px   (click: next)", L"Moves the buttons right (+) or left (-)", Color(255, 230, 230, 230), false, -6}); y += rh;
-        v.push_back({B_MCTRL_DY, RectF(px + 6, y, pw - 16, rh - 1), L"Control button offset Y: " + std::to_wstring(g_mcDy) + L" px   (click: next)", L"Moves the buttons down (+) or up (-)", Color(255, 230, 230, 230), false, -6}); y += rh;
-        v.push_back({B_MCTRL_RESET, RectF(px + 6, y, pw - 16, rh - 1), L"Reset control buttons to default", L"", Color(255, 255, 170, 120), false, -6}); y += rh;
-        v.push_back({B_MENUSIZE, RectF(px + 6, y, pw - 16, rh - 1), L"Menu size: " + MenuPctLabel() + L"   (click: next)", L"Scales the menus and popups. Auto follows the monitor resolution and Windows display scaling. Steps: Auto, 100, 125, 150, 175, 200, 250%.", Color(255, 230, 230, 230), false, -6}); y += rh;
-        v.push_back({B_PANEL, RectF(px + 6, y, pw - 16, rh - 1), L"Map", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
+            v.push_back({g_scheme == 2 ? B_CK0 + i : B_PANEL, RectF(lx, y, lwid, rh - 1), HKSHORT[i], key, Color(255, 140, 220, 255), g_hkCapture == i, -11}); y += rh; }
+        v.push_back({B_PANEL, RectF(lx, y, lwid, rh - 1), L"Map features", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
+        v.push_back({B_FEAT_MINI, RectF(lx, y, lwid, rh - 1), L"Mini HUD", L"", Color(255, 120, 220, 255), g_mini, -5}); y += rh;
+        v.push_back({B_FEAT_IG, RectF(lx, y, lwid, rh - 1), L"In-game map", L"", Color(255, 230, 200, 120), g_ig, -5}); y += rh;
+        v.push_back({B_FEAT_SYNC, RectF(lx, y, lwid, rh - 1), L"Sync zoom (mini HUD and map window)", L"", Color(255, 180, 210, 255), g_syncZoom, -5}); y += rh;
+        v.push_back({B_FEAT_SIZE, RectF(lx, y, lwid, rh - 1), L"Custom window size", L"", Color(255, 200, 210, 160), g_customSize, -5}); y += rh;
+        v.push_back({B_PANEL, RectF(lx, y, lwid, rh - 1), L"Mini HUD control buttons", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
+        v.push_back({B_MCTRL_SHOW, RectF(lx, y, lwid, rh - 1), L"Show the control buttons on the mini HUD", L"Off hides the zoom / pan / centre buttons on the mini HUD. Mouse release, clicking loot, the wheel and dragging still work.", Color(255, 120, 220, 255), g_mcShow, -5}); y += rh;
+        v.push_back({B_MCTRL_SIZE, RectF(lx, y, lwid, rh - 1), L"Control button size: " + std::to_wstring(g_mcScale) + L"%   (click: next)", L"50% to 250%. 130% is the default look.", Color(255, 230, 230, 230), false, -6}); y += rh;
+        v.push_back({B_MCTRL_POS, RectF(lx, y, lwid, rh - 1), L"Control button position: " + g_mcPos + L"   (click: next)", L"left (default), right, top, bottom, top-left, top-right, bottom-left, bottom-right", Color(255, 230, 230, 230), false, -6}); y += rh;
+        v.push_back({B_MCTRL_DX, RectF(lx, y, lwid, rh - 1), L"Control button offset X: " + std::to_wstring(g_mcDx) + L" px   (click: next)", L"Moves the buttons right (+) or left (-)", Color(255, 230, 230, 230), false, -6}); y += rh;
+        v.push_back({B_MCTRL_DY, RectF(lx, y, lwid, rh - 1), L"Control button offset Y: " + std::to_wstring(g_mcDy) + L" px   (click: next)", L"Moves the buttons down (+) or up (-)", Color(255, 230, 230, 230), false, -6}); y += rh;
+        v.push_back({B_MCTRL_RESET, RectF(lx, y, lwid, rh - 1), L"Reset control buttons to default", L"", Color(255, 255, 170, 120), false, -6}); y += rh;
+        v.push_back({B_MENUSIZE, RectF(lx, y, lwid, rh - 1), L"Menu size: " + MenuPctLabel() + L"   (click: next)", L"Scales the menus and popups. Auto follows the monitor resolution and Windows display scaling. Steps: Auto, 100, 125, 150, 175, 200, 250%.", Color(255, 230, 230, 230), false, -6}); y += rh;
+        float lbot = y, ry = py + 30;
+        v.push_back({B_PANEL, RectF(rx, ry, rwid, rh - 1), L"Map", L"", Color(255, 255, 210, 90), false, -12}); ry += rh;
         for (int i = 0; i < nmaps; i++) { std::wstring lab = i == 0 ? L"Auto (EFT logs)" : g_maps[i - 1].title; bool cur = i == 0 ? g_manual == L"auto" : g_manual == g_maps[i - 1].key;
             if (i == 0 && FindMap(g_logMap)) lab += L": " + FindMap(g_logMap)->title;
-            v.push_back({B_MMAP0 + i, RectF(px + 6, y, pw - 16, rh - 1), lab, L"", Color(255, 230, 200, 120), cur, -5}); y += rh; }
+            v.push_back({B_MMAP0 + i, RectF(rx, ry, rwid, rh - 1), lab, L"", Color(255, 230, 200, 120), cur, -5}); ry += rh; }
+        g_mc10NoteY = std::max(lbot, ry) + 6.f - py; g_mc10DivX = lw + 1.f; g_mc10DivTop = 30.f; g_mc10DivBot = std::max(lbot, ry) - py - 2.f;   // note offset from the panel top, from the tracked column bottoms
         return v; }
     if (g_menu == 5) {   // Spawns: one checkbox per type (icon + colour = legend), All / None; v0.5.9: each boss / other AI name nested below its type
         auto bn = SpNameList(m, SP_BOSS), on = SpNameList(m, SP_OTHER); g_spRows = SP_COUNT + (int)bn.size() + (int)on.size();
@@ -804,7 +815,9 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v;
     }
     if (g_menu == 8) {   // v0.5.8 extract picker: only-selected toggle, None, every exit / transit of this map
-        auto ex = ExtList(m); const Poi* sel = ExtSel(m); float pw = 300, ph = 30 + (ex.size() + 2) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
+        auto ex = ExtList(m); const Poi* sel = ExtSel(m); float pw = 300;   // widened to the longest extract name (label starts 42 px into the row, 10 px right margin)
+        for (auto& e : ex) pw = std::max(pw, TextW(e->text, 12.f, false) + 42.f + 16.f + 10.f); pw = std::max(pw, TextW(L"Extract (ring + distance on every view)", 12.f, true) + 20.f); pw = std::min(pw, (float)W - 8.f);
+        float ph = 30 + (ex.size() + 2) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_EXTONLY, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Only show the selected extract", L"", Color(255, 90, 255, 120), g_extOnly, -5});
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"None (no extract selected)", L"", Color(255, 220, 220, 225), sel == nullptr, -5});
         for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (2 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"", PCOL[ex[i]->kind], ex[i] == sel, 100 + ex[i]->kind});
@@ -878,6 +891,7 @@ static void DrawMenuScrollHint(Graphics& g, const RectF& p) {   // small up / do
 static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
     static bool inLogical = false; if (!inLogical && g_uiS > 0.05f && g_uiS != 1.f) { const float us = g_uiS; GraphicsState us0 = g.Save(); g.ScaleTransform(us, us); g_menuLogical = true;
         inLogical = true; DrawMenu(g, (int)floor(W / us), (int)floor(H / us), m); inLogical = false; g_menuLogical = false; g.Restore(us0); return; }   // v0.7.7 menu size
+    g_menuNoteOn = false;
     RectF p; auto items = MenuItems(W, H, m, p); if (items.empty()) return; GraphicsState mst = g.Save(); g.SetClip(p); struct MenuRestore { Graphics& g; GraphicsState s; ~MenuRestore() { g.Restore(s); } } mres{g, mst};
     const float sy = (float)g_menuScroll;
     SolidBrush bg(Color(248, 22, 24, 28)); g.FillRectangle(&bg, p); Pen bp(g_menu == 9 ? MpAccent() : Color(255, 120, 120, 128), 1.f); g.DrawRectangle(&bp, p);
@@ -899,7 +913,7 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
             if (b.layer == -9) { SolidBrush sw(b.col); g.FillRectangle(&sw, b.r.X + 2, b.r.Y + 3, 14.f, b.r.Height - 6); Pen pp(Color(255, 0, 0, 0), 1.f); g.DrawRectangle(&pp, b.r.X + 2, b.r.Y + 3, 14.f, b.r.Height - 6);
                 Font fs(&ff, 10.f, FontStyleRegular, UnitPixel); SolidBrush tb(Color(255, 200, 200, 205)); g.DrawString(b.label.c_str(), -1, &fs, PointF(b.r.X + 20, b.r.Y + 2), &tb); } }
         Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146));
-        { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR)); g.DrawString(L"Colour: click to cycle (after the last colour it goes back to default). Saved in MiniMapQuest.ini [layer_styles]. Quick Locate is [mini] quick_locate / quick_locate_cat / quick_locate_route.", -1, &fs, RectF(p.X + 8, p.Y + 30 + (LY_COUNT + 2) * 21.f + 2 - sy, p.Width - 16, 30), nullptr, &gb); g.Restore(fs0); }
+        { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR)); g.DrawString(L"Colour: click to cycle (after the last colour it goes back to default). Saved in MiniMapQuest.ini [layer_styles]. Quick Locate is [mini] quick_locate / quick_locate_cat / quick_locate_route.", -1, &fs, (g_menuNoteR = RectF(p.X + 8, p.Y + 30 + (LY_COUNT + 2) * 21.f + 2 - sy, p.Width - 16, 30), g_menuNoteOn = true, g_menuNoteR), nullptr, &gb); g.Restore(fs0); }
         DrawMenuScrollHint(g, p); return; }
     if (g_menu == 10) {
         g.DrawString(L"Map Control", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
@@ -912,13 +926,15 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
             if (b.layer == -12) { SolidBrush gold(Color(255, 255, 210, 90)); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + 2, b.r.Y + 2), &gold); continue; }
             if (hov) { SolidBrush br(Color(255, 50, 52, 60)); g.FillRectangle(&br, b.r); }
             if (b.layer == -5) { tick(b); SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 22, b.r.Y + 2), &tb); continue; }
+            if (b.layer == -6) { Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r); SolidBrush tb(b.col); g.DrawString(b.label.c_str(), -1, &fb, PointF(b.r.X + 8, b.r.Y + 2), &tb); continue; }   // action / cycle rows (mini HUD control buttons, Menu size)
             if (b.layer == -11) { SolidBrush tb(Color(255, 230, 230, 230)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 8, b.r.Y + 2), &tb);
                 std::wstring key = b.lit ? L"press a key - Esc cancels" : (g_scheme == 2 ? b.tip + L"   click to change" : b.tip);
                 RectF tr; g.MeasureString(key.c_str(), -1, &fr, PointF(0, 0), &tr); SolidBrush kb(b.lit ? Color(255, 255, 210, 90) : Color(255, 140, 220, 255));
                 g.DrawString(key.c_str(), -1, &fr, PointF(std::max(b.r.X + 108, b.r.GetRight() - tr.Width - 4), b.r.Y + 2), &kb); } }
         Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146));
         { GraphicsState fs0 = g.Save(); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
-            g.DrawString(L"Screenshots are not taken for you. Pressing that key from inside Mini Map Quest would send input into Tarkov, and MMQ never does that. Press your screenshot key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside the app.", -1, &fs, RectF(p.X + 8, p.Y + 30 + (3 + 1 + NHK + 1 + 4 + 1 + (int)g_maps.size() + 1) * 21.f + 6 - sy, p.Width - 20, 64), nullptr, &gb); g.Restore(fs0); }
+            { Pen dv(Color(255, 60, 62, 70), 1.f); g.DrawLine(&dv, p.X + g_mc10DivX, p.Y + g_mc10DivTop - sy, p.X + g_mc10DivX, p.Y + g_mc10DivBot - sy); }   // subtle divider between the settings column and the Map column
+            g.DrawString(L"Screenshots are not taken for you. Pressing that key from inside Mini Map Quest would send input into Tarkov, and MMQ never does that. Press your screenshot key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside the app.", -1, &fs, (g_menuNoteR = RectF(p.X + 8, p.Y + g_mc10NoteY - sy, p.Width - 20, 50), g_menuNoteOn = true, g_menuNoteR), nullptr, &gb); g.Restore(fs0); }
         DrawMenuScrollHint(g, p); return; }
     g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 4 ? L"Markers" : g_menu == 9 ? L"Multiplayer" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
     for (auto& b : items) {
@@ -943,15 +959,16 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
         float ix = b.r.X + 29, iy = b.r.Y + b.r.Height / 2;
         if (b.layer >= 500) DrawSpawnIcon(g, b.layer - 500, ix, iy, b.col); else if (b.layer >= 100) DrawPoiIcon(g, b.layer - 100, ix, iy, b.col); else if (b.layer >= 0) DrawMarker(g, b.layer, ix, iy, b.col);
         else { Font ft(&ff, b.layer == -2 ? 12.f : 11.f, b.layer == -2 ? FontStyleBold : FontStyleRegular, UnitPixel); SolidBrush tb(b.col); g.DrawString(L"Aa", -1, &ft, PointF(ix - 9, iy - 8), &tb); }
-        SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); g.DrawString(b.label.c_str(), -1, &fr, PointF(b.r.X + 42, b.r.Y + 2), &tb);
+        SolidBrush tb(b.lit ? b.col : Color(255, 165, 165, 170)); { StringFormat ef; ef.SetTrimming(StringTrimmingEllipsisCharacter); ef.SetFormatFlags(StringFormatFlagsNoWrap); ef.SetLineAlignment(StringAlignmentCenter);
+            g.DrawString(b.label.c_str(), -1, &fr, RectF(b.r.X + 42, b.r.Y, b.r.GetRight() - (b.r.X + 42) - 4.f, b.r.Height), &ef, &tb); }   // ellipsis instead of clipping at the panel edge
         if (!b.tip.empty()) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 130, 130, 136)); RectF tr; g.MeasureString(b.label.c_str(), -1, &fr, PointF(0, 0), &tr); if (b.r.X + 44 + tr.Width + 42.f <= b.r.GetRight()) g.DrawString(L"info card", -1, &fs, PointF(b.r.X + 44 + tr.Width, b.r.Y + 4), &gb); }   // skip the hint when a long label leaves no room (never overlap the quick-cycle box)
     }
     if (g_menu == 5) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146)); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
         g.DrawString(L"Hover a spawn to see all its types. A point with several types shows the first ticked one: Boss > Other AI > Sniper > PMC > Player Scav > AI Scav.", -1, &fs,
-            RectF(p.X + 8, p.Y + 30 + g_spRows * 21.f + 3 - sy, p.Width - 16, 44), nullptr, &gb); }
+            (g_menuNoteR = RectF(p.X + 8, p.Y + 30 + g_spRows * 21.f + 3 - sy, p.Width - 16, 44), g_menuNoteOn = true, g_menuNoteR), nullptr, &gb); }
     if (g_menu == 9) { Font fs(&ff, 10.f, FontStyleItalic, UnitPixel); SolidBrush gb(Color(255, 140, 140, 146)); g.SetClip(RectF(p.X, p.Y + MENU_HDR, p.Width, p.Height - MENU_HDR));
         g.DrawString(L"Nothing is sent until you join a room. Checkboxes stay ticked while this panel is open. Create, join and leave are the same commands as Tray > Multiplayer.", -1, &fs,
-            RectF(p.X + 8, p.Y + (float)g_mpHelpY - sy, p.Width - 16, 34), nullptr, &gb); }
+            (g_menuNoteR = RectF(p.X + 8, p.Y + (float)g_mpHelpY - sy, p.Width - 16, 34), g_menuNoteOn = true, g_menuNoteR), nullptr, &gb); }
     DrawMenuScrollHint(g, p);
 }
 // ---- info card for Keys / Valuables / Caches
@@ -3068,7 +3085,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     static const wchar_t* MN[] = {L"", L"loot", L"poi", L"clear", L"track", L"spawns", L"map", L"layers", L"extract", L"mp", L"controls"};
     int sizes[][2] = {{1100, 400}, {1100, 300}, {760, 260}, {600, 400}, {1476, 754}, {480, 260}};
     for (auto& sz : sizes) { g_W = sz[0]; g_H = sz[1]; g_curW = g_W; g_curH = FrameHeight(m);
-        for (int mi = 1; mi <= 10; mi++) { if (mi == 8) continue; g_menu = mi; g_menuLast = mi; g_menuScroll = 0; RectF p0; auto all = MenuItems0(g_curW, g_curH, m, p0); std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
+        for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; RectF p0; auto all = MenuItems0(g_curW, g_curH, m, p0); std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
             RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true, nores = true; std::wstring bad;
             for (int s = 0;; s = std::min(maxS, s + 21)) { g_menuScroll = s; auto it = MenuItems(g_curW, g_curH, m, p);
                 if (p.X < 0 || p.Y < 0 || p.GetRight() > g_curW || p.GetBottom() > g_curH) { inside = false; bad = L"panel outside"; }
@@ -3085,7 +3102,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     // ---- v0.7.7: menu size (popups at 125..250%: rows inside, hit-testable, reachable)
     for (float us : {1.25f, 1.5f, 1.75f, 2.f, 2.5f}) { g_uiS = us; int big[][2] = {{1920, 1080}, {2560, 1440}, {3840, 2160}};
         for (auto& sz : big) { g_W = sz[0]; g_H = sz[1]; g_curW = g_W; g_curH = FrameHeight(m);
-            for (int mi = 1; mi <= 10; mi++) { if (mi == 8) continue; g_menu = mi; g_menuLast = mi; g_menuScroll = 0; g_menuLogical = true; RectF p0; auto all = MenuItems0((int)(g_curW / us), (int)(g_curH / us), m, p0); g_menuLogical = false; std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
+            for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; g_menuLogical = true; RectF p0; auto all = MenuItems0((int)(g_curW / us), (int)(g_curH / us), m, p0); g_menuLogical = false; std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
                 RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true; std::wstring bad;
                 for (int sc = 0;; sc = std::min(maxS, sc + 21)) { g_menuScroll = sc; auto it = MenuItems(g_curW, g_curH, m, p);
                     if (p.X < -0.5f || p.Y < -0.5f || p.GetRight() > g_curW + 0.5f || p.GetBottom() > g_curH + 0.5f) { inside = false; bad = L"panel outside"; }
@@ -3126,6 +3143,45 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
         CHECK(tgt && sel && clr, L"click a loot spot = Num5-style selection (ring + strip + tracking); click empty map clears it" + std::wstring(tgt ? L"" : L" [no target found]") + (sel ? L"" : L" [not selected: on=" + std::to_wstring((int)g_mInfoOn) + L" n=" + std::to_wstring(g_mInfoC.size()) + L"]") + (clr ? L"" : L" [not cleared]"));
         if (tgt) { double u, v; ToImg(*cu, tgt->x, tgt->z, u, v); ClickSelectAt(cu, g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, (float)(g_vMx + (u - g_vU0) * g_vSc), (float)(g_vMy + (v - g_vV0) * g_vSc)); Num5Press(); CHECK(!g_clickSel, L"Num5 / Right Shift moves on from a click selection"); g_mInfoOn = false; } } }
     { std::wstring code; CHECK(VK_DECIMAL == 0x6E && VK_RSHIFT == 0xA1 && VK_RCONTROL == 0xA3, L"extra keys: Numpad Decimal 0x6E, Right Shift 0xA1, Right Ctrl 0xA3 (registered only for their scheme)"); }
+    // ---- menu text checks: every row's text / controls are actually drawn (catches rows whose layer id has no renderer), every footer note starts below the last row
+    { g_menuPct = 100; g_uiS = 1.f; g_W = 1920; g_H = 1700; g_curW = g_W; g_curH = 1700; g_menuScroll = 0;
+      for (auto& mm : g_maps) { g_manual = mm.key; MapDef* m2 = &mm;
+        for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0;
+            RectF p; auto items = MenuItems(g_curW, g_curH, m2, p); if (items.empty()) continue;
+            Bitmap b(g_curW, g_curH, PixelFormat32bppPARGB); Render(b, g_curW, g_curH, m2, {});
+            items = MenuItems(g_curW, g_curH, m2, p);
+            BitmapData bd; Rect lr(0, 0, g_curW, g_curH); b.LockBits(&lr, ImageLockModeRead, PixelFormat32bppPARGB, &bd);
+            auto px = [&](int x, int y) -> DWORD { return ((DWORD*)((BYTE*)bd.Scan0 + y * bd.Stride))[x]; };
+            std::wstring blank, cut; int rows = 0;
+            for (auto& r : items) { if (r.r.Y < p.Y + MENU_HDR - 1 && r.layer != -1) continue; rows++;
+                int x0 = (int)ceil(r.r.X) + 1, x1 = (int)floor(std::min(r.r.GetRight(), p.GetRight() - 2.f)) - 1, y0 = (int)ceil(r.r.Y) + 1, y1 = (int)floor(r.r.GetBottom()) - 1;
+                x0 = std::max(x0, 0); y0 = std::max(y0, 0); x1 = std::min(x1, g_curW - 1); y1 = std::min(y1, g_curH - 1);
+                if (x1 <= x0 || y1 <= y0) { blank += L" [offscreen '" + r.label + L"']"; continue; }
+                std::map<DWORD, int> hist; for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) hist[px(x, y) & 0xFFFFFF]++;
+                DWORD bg = 0; int bn = -1; for (auto& h : hist) if (h.second > bn) { bn = h.second; bg = h.first; }
+                auto diff = [&](DWORD c) { int d = 0; for (int k = 0; k < 3; k++) d += abs((int)((c >> (8 * k)) & 255) - (int)((bg >> (8 * k)) & 255)); return d; };
+                int ink = 0, edge = 0; for (int y = y0; y <= y1; y++) for (int x = x0; x <= x1; x++) if (diff(px(x, y) & 0xFFFFFF) > 60) { ink++; if (x >= (int)floor(p.GetRight()) - 3) edge++; }
+                if (ink < 6 && r.layer != -20) blank += L" ['" + r.label + L"']";
+                if (edge >= 3 && !r.label.empty()) cut += L" ['" + r.label + L"']"; }
+            b.UnlockBits(&bd);
+            wchar_t t[900];
+            swprintf(t, 900, L"drawn text %-16ls %-8ls rows %d: blank rows:%ls%ls", mm.key.c_str(), MN[mi], rows, blank.empty() ? L" none" : blank.c_str(), L"");
+            CHECK(blank.empty(), t);
+            for (auto& r : items) { if (mi != 8 || r.label.empty()) continue;   // Extract: every name must fit its row in full
+                float tw = TextW(r.label, 12.f, false), avail = r.r.Width - 42.f - 4.f;
+                if (tw > avail) cut += L" ['" + r.label + L"' " + std::to_wstring((int)tw) + L">" + std::to_wstring((int)avail) + L"]"; }
+            if (mi == 10) for (auto& r : items) { if (r.id < B_MMAP0 || r.id >= B_MMAP0 + 100) continue;   // Map Control: map names must fit the right column
+                float tw = TextW(r.label, 12.f, false), avail = r.r.Width - 22.f - 4.f; if (tw > avail) cut += L" ['" + r.label + L"']"; }
+            CHECK(cut.empty(), t);
+            bool wantNote = mi == 5 || mi == 7 || mi == 9 || mi == 10;
+            if (wantNote || g_menuNoteOn) { float lastBot = p.Y; RectF p0; auto all = MenuItems0(g_curW, g_curH, m2, p0);
+                for (auto& r : all) lastBot = std::max(lastBot, r.r.GetBottom());
+                // unscrolled note top, relative to panel top (the note moves with the rows when scrolled)
+                float noteTop = g_menuNoteR.Y + (float)g_menuScroll;
+                bool ok = g_menuNoteOn && noteTop >= lastBot - 0.5f && g_menuNoteR.GetBottom() + (float)g_menuScroll <= p.GetBottom() + 0.5f;
+                swprintf(t, 900, L"footer note %-16ls %-8ls note top %.0f, last row bottom %.0f, note bottom %.0f, panel bottom %.0f", mm.key.c_str(), MN[mi], noteTop, lastBot, g_menuNoteR.GetBottom() + (float)g_menuScroll, p.GetBottom());
+                CHECK(ok, t); } } }
+      g_manual = m ? m->key : L"auto"; }
     g_menu = 0; if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 2 : 0; }
 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
