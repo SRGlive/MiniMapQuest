@@ -134,7 +134,7 @@ static std::vector<std::wstring> QsSkipList() { std::vector<std::wstring> v; std
     return v; }
 static bool QsOnSkipList(const std::wstring& name, const std::vector<std::wstring>& skip) { for (auto& s : skip) if (_wcsicmp(s.c_str(), name.c_str()) == 0) return true; return false; }
 static void QsAddName(std::vector<std::wstring>& v, const std::wstring& n) { if (std::find(v.begin(), v.end(), n) == v.end()) v.push_back(n); }
-// Furthest-done rule (Richard, 2026-12-18: Tarkov quests are mostly linear; a few extra checks are fine).
+// Furthest-done rule (2026-12-18: Tarkov quests are mostly linear; a few extra checks are fine).
 // Position of a quest = its minPlayerLevel; if 0, the highest position of its required-complete ancestors; if still 0, from its XP reward:
 // XP <= 3000 -> 1, XP <= 10000 -> 6 (early side quests), XP <= 28000 -> 17, higher -> 33 (late; used for anchors only).
 // For each of the 7 regular traders (not Fence, Lightkeeper, BTR Driver, Ref) the furthest position among that trader's seen quests

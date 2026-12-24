@@ -1,6 +1,6 @@
 # Mini Map Quest - guide
 
-This guide matches the in-app help (the `?` button) with more detail. Version 0.7.7.
+This guide matches the in-app help (the `?` button) with more detail. Version 0.89.
 
 ## 1. What Mini Map Quest is
 Mini Map Quest (MMQ) is a Tarkov map overlay for Windows. It shows the current map with loot,
@@ -243,6 +243,7 @@ items the room does not have and newer versions of ones it has (never replaces a
 a backup and a question.
 
 ## 7b. Options (advanced)
+(Private builds only: the public build has no Options (advanced) menu.)
 Clear screenshots... Tray > Options (advanced) > Clear screenshots... shows how many images and how
 many MB are in the Tarkov screenshot folder ([tarkov] screenshots in the ini) and, after you
 confirm, sends them to the Recycle Bin. Only .png / .jpg files directly in that folder; never a
@@ -274,5 +275,5 @@ tarkov.dev including Single Player Tarkov (SPT), CC BY-NC-SA 4.0. Personal, non-
 THIRD_PARTY_NOTICES.md and MAPDATA_LICENSE.txt (inside the map-data pack). Mini Map Quest is an unofficial fan tool and is not affiliated with or
 endorsed by Battlestate Games. Escape from Tarkov is a trademark of Battlestate Games Limited.
 
-Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the Valuable, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Per-item lists and spawn chances were removed. Spots you add yourself need no credit.
+Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the High Value Loose Loot, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Per-item lists and spawn chances were removed. Spots you add yourself need no credit.
 

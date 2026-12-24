@@ -1,8 +1,8 @@
 1 ICON "tarkovmap.ico"
 1 24 "MiniMapQuest.manifest"
 1 VERSIONINFO
-FILEVERSION 0,8,0,0
-PRODUCTVERSION 0,8,0,0
+FILEVERSION 0,89,0,0
+PRODUCTVERSION 0,89,0,0
 BEGIN
   BLOCK "StringFileInfo"
   BEGIN
@@ -10,13 +10,13 @@ BEGIN
     BEGIN
       VALUE "CompanyName", "Richard George"
       VALUE "FileDescription", "Mini Map Quest - map overlay for Escape from Tarkov"
-      VALUE "LegalCopyright", "Copyright (C) 2026 Richard George. MIT licence. Unofficial fan tool, not affiliated with Battlestate Games."
+      VALUE "LegalCopyright", "Copyright (C) 2026 Richard George (SRGlive). MIT licence. Unofficial fan tool, not affiliated with Battlestate Games."
       VALUE "Comments", "Unofficial community map overlay. Reads game log files and screenshot file names only."
       VALUE "ProductName", "Mini Map Quest"
       VALUE "InternalName", "MiniMapQuest"
       VALUE "OriginalFilename", "MiniMapQuest.exe"
-      VALUE "FileVersion", "0.8.0.0"
-      VALUE "ProductVersion", "0.8.0"
+      VALUE "FileVersion", "0.89.0.0"
+      VALUE "ProductVersion", "0.89"
     END
   END
   BLOCK "VarFileInfo"

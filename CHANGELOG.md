@@ -1,6 +1,11 @@
 # Changelog
 
-## 0.8.0
+## 0.89
+- First public release of this line (0.7.7 and 0.8.0 were internal builds). Includes everything listed below plus:
+- Credits: the loot credit line now says "High Value Loose Loot" to match the app. LICENSE copyright line now names the author as SRGlive.
+- Map data: the map-data pack ships the Zmeisky 5 floor heights and the two transparent Streets 4th-floor zoom-6 tiles.
+
+Changes since 0.7.7:
 - Menu fixes: Map Control is two columns (settings left, Map list right) and is much shorter; the Control button size / position / offset X / offset Y / Reset and Menu size rows are drawn again; the italic screenshot note sits below the rows instead of on top of the map list. The Extract menu widens to fit long extract names. The menu selftest now covers Extract and checks drawn rows, label widths and footer-note positions.
 - Track fix: a map that only has a recorded track (no pins file) is now auto-cleared on a new raid like maps with pins; track files now record the raid they belong to (older track files without it still load).
 - Streets of Tarkov: Zmeisky 5 has its own floor heights (ground below 4.5, 2nd 4.5-7.5, 3rd 7.5-10.5, 4th 10.5-13.5, 5th from 13.5), so its upper floors no longer read as 2nd/3rd.

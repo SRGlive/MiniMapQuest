@@ -37,7 +37,7 @@ separate files, each under its own terms. The full notice (the same text ships i
   one loose-loot type; no item lists, no spawn chances, no prices). Data courtesy of tarkov.dev; the loose-loot spawn points again originate from SPT,
   CC BY-NC-SA 4.0, so the same credit line and non-commercial, share-alike terms apply to `data\tarkovdev\*.txt`.
 
-**Credit line for the basic loot locations:** Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the Valuable, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Per-item lists and spawn chances were removed. Spots you add yourself need no credit.
+**Credit line for the basic loot locations:** Basic loot locations: container positions and loose-loot spawn points from tarkov.dev's public data (https://tarkov.dev); the loose-loot spawn points (the High Value Loose Loot, Loose Loot and Key spawn markers) originate from Single Player Tarkov (SPT) server data, which tarkov.dev's data manager downloads, CC BY-NC-SA 4.0 (https://creativecommons.org/licenses/by-nc-sa/4.0/). Per-item lists and spawn chances were removed. Spots you add yourself need no credit.
 - **Quest lists**: tarkov.dev's API output; **licence unknown**. tarkov.dev names its sources as Tarkov Changes, the Escape from Tarkov Wiki (Fandom text is generally CC BY-SA 3.0),
   TarkovTracker/tarkovdata (no licence file) and its own scanners. Included in good faith; removed on request.
 - Nothing in the pack comes from any other map website.

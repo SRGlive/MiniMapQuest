@@ -74,5 +74,5 @@ See [docs/BUILDING.md](docs/BUILDING.md). In short: MinGW-w64 (GCC 12+), `cd src
 
 ## License
 
-Source code, build scripts and documentation: [MIT](LICENSE), copyright (c) 2026 Richard George. Third-party components and the separately
+Source code, build scripts and documentation: [MIT](LICENSE), copyright (c) 2026 Richard George (SRGlive). Third-party components and the separately
 downloaded map data: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). Contributing: [CONTRIBUTING.md](CONTRIBUTING.md). Security: [SECURITY.md](SECURITY.md).

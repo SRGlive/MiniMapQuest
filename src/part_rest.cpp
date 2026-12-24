@@ -2178,7 +2178,9 @@ static void DrawHelp(Graphics& g, int W, int H) {
     row(L"Screenshots", L"Not taken for you. MMQ never sends keys into Tarkov. Press your screenshot key, or use keyboard or mouse software (iCUE, G HUB, and similar) outside MMQ.");
     row(L"Tray icon", L"Right-click: Show map, mini HUD, OBS mode, Sync zoom, Map control scheme, folders, log, Exit");
     row(L"Friends", L"Tray > Multiplayer: create or join a room with a code. Right-click the map: Ping here");
+#ifdef MMQ_PRIVATE
     row(L"Options", L"Tray > Options (advanced): optional raid recap add-on (off by default) and Clear screenshots...");
+#endif
     row(L"Team layer", L"In a room: right-click > Add new items to: Team layer; right-click a team item to edit / delete; Recent team changes restores; Tray > Multiplayer: export / import");
     row(L"Window hidden?", L"Tray > Show map lifts it above other windows; Tray > Reset window position centres it on the primary monitor");
     row(L"?", L"The ? button next to minimise opens Getting started, even if you turned off the startup window. Tray > Getting started / Help does the same."); row(L"Multiplayer", L"The Multiplayer button (next to Lyr) opens the multiplayer panel (same commands as Tray > Multiplayer). It stays open until you click the button again or click outside; the dot shows you are in a room");
