@@ -1,6 +1,6 @@
 # Mini Map Quest - guide
 
-This guide matches the in-app help (the `?` button) with more detail. Version 0.89.
+This guide matches the in-app help (the `?` button) with more detail. Version 0.9.1.
 
 ## 1. What Mini Map Quest is
 Mini Map Quest (MMQ) is a Tarkov map overlay for Windows. It shows the current map with loot,

@@ -26,6 +26,10 @@ struct MeEdit {
 static void TeamApplyEdit(MeEdit& st); static bool TeamTargetOn(); static void TeamMenuTop(HMENU menu, MapDef* m, int sx, int sy); static void TeamMenuMid(HMENU menu, bool builtinHit);
 static bool TeamMenuCmd(int cmd, MapDef* m, double wx, double wz, const MeHit& hit); static ULONGLONG g_trkEditT = 0;
 static HWND g_meHwnd = nullptr;
+// v0.9.1 custom zones (part_zones.cpp)
+enum { ID_ZN_POLY = 480, ID_ZN_CIRCLE = 481, ID_ZN_EDIT = 482, ID_ZN_DEL = 483 };
+static int ZoneHit(MapDef* m, double wx, double wz); static void ZoneDrawStart(int mode, MapDef* m); static void ZoneEditExisting(MapDef* m, int i); static void ZoneDeleteExisting(HWND h, MapDef* m, int i);
+static std::wstring ZonesDir(); static std::wstring ZonesFile(const std::wstring& key);
 static MeEdit* g_meSt = nullptr;
 
 static bool MeAsk(HWND h, const std::wstring& t) {
@@ -62,6 +66,7 @@ static std::wstring BackupOwnMapData(const wchar_t* reason) {
     n += MeCopyDirJson(OwnPoiDir(), dir + L"\\poi");
     n += MeCopyDirJson(OwnNotesDir(), dir + L"\\notes");
     n += MeCopyDirJson(LootEditsDir(), dir + L"\\lootedits");
+    n += MeCopyDirJson(ZonesDir(), dir + L"\\zones");   // v0.9.1 custom zones
     { FILE* f = _wfopen((dir + L"\\info.txt").c_str(), L"w, ccs=UTF-8");
       if (f) { fwprintf(f, L"reason=%ls\nbacked_up=%ls\nfiles=%d\n; restore: copy loot/poi/notes JSON back into data\\ while Mini Map Quest is closed\n", reason ? reason : L"", MeStamp().c_str(), n); fclose(f); } }
     Log(L"map-data backup (%ls): %d file(s) -> %ls", reason ? reason : L"", n, dir.c_str());
@@ -436,6 +441,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     double wx = 0, wz = 0; if (!ScreenToWorld(m, (float)sx, (float)sy, wx, wz)) return;
     MeHit hit = MapEditHit(m, (float)sx, (float)sy);
     int curFl = CurFloor(m);
+    int zoneHit = hit.kind == ME_NONE ? ZoneHit(m, wx, wz) : -1;   // v0.9.1: right-click inside a custom zone (markers win)
 
     HMENU menu = CreatePopupMenu();
     TeamMenuTop(menu, m, sx, sy);   // v0.6.3: team item under the cursor
@@ -446,6 +452,12 @@ static void MapEditMenu(HWND h, int sx, int sy) {
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     } else if (hit.kind == ME_PIN) {
         AppendMenuW(menu, MF_STRING, ID_ME_DELPIN, L"Delete this raid pin...");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    } else if (zoneHit >= 0) {   // v0.9.1
+        std::wstring zl = m->zones[zoneHit].label.empty() ? L"Zone" : m->zones[zoneHit].label;
+        AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, (L"Zone: " + zl).c_str());
+        AppendMenuW(menu, MF_STRING, ID_ZN_EDIT, L"Edit Zone...");
+        AppendMenuW(menu, MF_STRING, ID_ZN_DEL, L"Delete Zone...");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     } else if (hit.kind == ME_TRK) {   // v0.5.9
         int i = hit.idx, a = TrkSegStart(i), b = TrkSegEnd(i); std::wstring hd = L"Track point " + std::to_wstring(i + 1) + L"/" + std::to_wstring(g_trk.size()) + (g_trk[i].when.empty() ? L"" : L"  " + g_trk[i].when);
@@ -475,6 +487,9 @@ static void MapEditMenu(HWND h, int sx, int sy) {
       static const wchar_t* N[] = {L"Place label", L"Exit", L"Transit", L"BTR stop", L"Spawn", L"Locked door"};
       for (int i = 0; i < 6; i++) AppendMenuW(poi, MF_STRING, ID_ME_ADDPOI0 + i, N[i]);
       AppendMenuW(menu, MF_POPUP, (UINT_PTR)poi, (std::wstring(tp) + L"Add POI / door here").c_str()); }
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);   // v0.9.1 custom zones
+    AppendMenuW(menu, MF_STRING, ID_ZN_POLY, L"Draw Zone (Polygon)...");
+    AppendMenuW(menu, MF_STRING, ID_ZN_CIRCLE, L"Draw Zone (Circle)...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_MAP_SAVE, L"Save map data");
     AppendMenuW(menu, MF_STRING, ID_MAP_SAVEAS, L"Save map data As...");
@@ -485,6 +500,10 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     DestroyMenu(menu);
     if (!cmd) return;
 
+    if (cmd == ID_ZN_POLY) { ZoneDrawStart(1, m); return; }   // v0.9.1
+    if (cmd == ID_ZN_CIRCLE) { ZoneDrawStart(2, m); return; }
+    if (cmd == ID_ZN_EDIT && zoneHit >= 0) { ZoneEditExisting(m, zoneHit); return; }
+    if (cmd == ID_ZN_DEL && zoneHit >= 0) { ZoneDeleteExisting(h, m, zoneHit); return; }
     if (cmd == ID_MP_PING) { MpPingAt(m, wx, wz); return; }   // v0.6.1
     if (TeamMenuCmd(cmd, m, wx, wz, hit)) return;   // v0.6.3
     if (cmd >= ID_TE_DEL && cmd <= ID_TE_UNDO) { TrackEditCmd(cmd, hit.kind == ME_TRK ? hit.idx : -1); return; }   // v0.5.9
@@ -570,6 +589,7 @@ static bool MapEditTrayCmd(int id) {
         DeleteFileW(OwnPoiFile(m->key).c_str());
         DeleteFileW(OwnNotesFile(m->key).c_str());
         DeleteFileW(LootEditsFile(m->key).c_str());
+        DeleteFileW(ZonesFile(m->key).c_str()); m->zones.clear();   // v0.9.1 custom zones (backed up above)
         // reload stock by re-reading layers/poi from maps\ (notes cleared)
         m->ownLoot = false; m->ownPoi = false; m->notes.clear(); m->pts.clear(); m->pois.clear(); m->ptsY = false;
         std::wstring md = g_dir + L"\\maps"; std::string s;
@@ -625,6 +645,7 @@ static bool MapEditTrayCmd(int id) {
         std::wstring base = path; size_t slash = base.find_last_of(L"\\/"); std::wstring dir = slash == std::wstring::npos ? OwnExportsDir() : base.substr(0, slash);
         MeWriteJsonCopy(OwnPoiFile(m->key), dir + L"\\" + m->key + L"_poi.json");
         MeWriteJsonCopy(OwnNotesFile(m->key), dir + L"\\" + m->key + L"_notes.json");
+        MeWriteJsonCopy(ZonesFile(m->key), dir + L"\\" + m->key + L"_zones.json");   // v0.9.1
         Notice(L"Save As done"); MeInfo(g_hwnd, L"Wrote:\n" + path + L"\n(+ _poi.json / _notes.json in same folder)"); return true;
     }
     if (id == ID_MAP_EXPORT) {
@@ -639,6 +660,7 @@ static bool MapEditTrayCmd(int id) {
         n += MeCopyDirJson(OwnLootDir(), packDir + L"\\loot");
         n += MeCopyDirJson(OwnPoiDir(), packDir + L"\\poi");
         n += MeCopyDirJson(OwnNotesDir(), packDir + L"\\notes");
+        n += MeCopyDirJson(ZonesDir(), packDir + L"\\zones");   // v0.9.1 custom zones
         { FILE* f = _wfopen((packDir + L"\\README_SHARE.txt").c_str(), L"w, ccs=UTF-8");
           if (f) {
             fwprintf(f, L"Mini Map Quest — shareable map data pack\nCreated: %ls\n\n"

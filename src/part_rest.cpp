@@ -357,13 +357,13 @@ static void AssignDoorFloors(MapDef& m) {
 static void Text(Graphics& g, const std::wstring& s, float x, float y, float size, Color c, bool bold = false, bool shadow = true);
 // ================================================================ v0.5.0 layer styles (Layers panel): on/off, size, colour per map element type, saved in [layer_styles]
 // colour "default" = the built-in colours (exactly as up to 0.4.3); size 1.0 = built-in size. Defaults = how 0.4.3 looks (facing arrow + party off).
-enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_COUNT };
-static const wchar_t* LYKEY[LY_COUNT] = {L"track", L"pins", L"facing", L"loot", L"poi", L"extracts", L"btr", L"doors", L"spawns", L"quests", L"notes", L"num5", L"party", L"share", L"team"};
+enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_ZONES, LY_COUNT };
+static const wchar_t* LYKEY[LY_COUNT] = {L"track", L"pins", L"facing", L"loot", L"poi", L"extracts", L"btr", L"doors", L"spawns", L"quests", L"notes", L"num5", L"party", L"share", L"team", L"zones"};
 static const wchar_t* LYTITLE[LY_COUNT] = {L"Track / trace line", L"Pins", L"Facing arrow (newest pin)", L"Loot markers", L"POI labels (T1-T3)", L"Extracts + transits", L"BTR stops", L"Locked doors",
-    L"Spawns", L"Quest highlights", L"Map notes", L"Num5 ring", L"Party members (party.txt)", L"Friends (multiplayer)", L"Team map layer (room)"};
-static const bool LYDEFON[LY_COUNT] = {true, true, false, true, true, true, true, true, true, true, true, true, false, false, true};
+    L"Spawns", L"Quest highlights", L"Map notes", L"Num5 ring", L"Party members (party.txt)", L"Friends (multiplayer)", L"Team map layer (room)", L"Custom zones (drawn)"};
+static const bool LYDEFON[LY_COUNT] = {true, true, false, true, true, true, true, true, true, true, true, true, false, false, true, true};
 static const Color LYDEFCOL[LY_COUNT] = {Color(255, 90, 230, 255), Color(255, 255, 40, 40), Color(255, 255, 230, 40), Color(255, 255, 196, 0), Color(255, 255, 240, 205), Color(255, 90, 235, 110),
-    Color(255, 255, 160, 60), Color(255, 225, 175, 110), Color(255, 70, 170, 255), Color(255, 220, 90, 255), Color(255, 255, 210, 60), Color(255, 255, 230, 80), Color(255, 120, 255, 150), Color(255, 120, 200, 255), Color(255, 0, 220, 200)};   // swatch for "default"
+    Color(255, 255, 160, 60), Color(255, 225, 175, 110), Color(255, 70, 170, 255), Color(255, 220, 90, 255), Color(255, 255, 210, 60), Color(255, 255, 230, 80), Color(255, 120, 255, 150), Color(255, 120, 200, 255), Color(255, 0, 220, 200), Color(255, 90, 170, 255)};   // swatch for "default"
 struct LyStyle { bool on = true; float size = 1.f; bool hasCol = false; Color col; };
 static LyStyle g_ly[LY_COUNT];
 static const Color LYPAL[9] = {Color(255, 255, 60, 60), Color(255, 255, 150, 40), Color(255, 255, 230, 40), Color(255, 90, 235, 110), Color(255, 80, 230, 255), Color(255, 80, 140, 255), Color(255, 190, 110, 255), Color(255, 255, 110, 200), Color(255, 255, 255, 255)};
@@ -1242,6 +1242,7 @@ static void DrawMapView(Graphics& g, MapDef* m, const std::vector<Pin>& pins, fl
     if (g_draftMap) return;   // v0.5.6 map-switch draft: base image only; markers / floors / tiles arrive on the deferred Present
     DrawPois(g, m, S, W, H);
     DrawExtSel(g, m, mx, my, mw, mh, sc, u0, v0, g_slimPins && g_extRound);   // v0.5.8 (mini HUD: round shapes use an elliptic edge)
+    ZonesDraw(g, m, mx, my, sc, u0, v0);   // v0.9.1 custom zones under the markers
     // pins / track / loot on another floor than the one shown are drawn faded (through a layer); maps without floor data = one plain pass as before
     bool anyOff = false;
     if (!m->floors.empty()) { for (auto& p : pins) if (OffFloor(m, p.x, p.y, p.z)) { anyOff = true; break; }
@@ -1282,6 +1283,7 @@ static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>&
             if (g_card.on) { double u, v; float x, y; ToImg(*m, g_card.x, g_card.z, u, v); S(u, v, x, y); Pen hp(Color(255, 255, 255, 255), 2.f); g.DrawEllipse(&hp, x - 9, y - 9, 18.f, 18.f); DrawCard(g, mx, my, mw, mh, x, y); }
             if (g_tip.on && g_hoverOn) { double u, v; float x, y; ToImg(*m, g_tip.wx, g_tip.wz, u, v); S(u, v, x, y); DrawTip(g, g_tip.text, x, y, mx + mw, my + mh); }
             TrackEditDraw(g, m);   // v0.5.9
+            ZoneDrawPreview(g, m);   // v0.9.1 zone drawing preview + hint bar
             DrawMainInfo(g, m, mx, my, mw, mh);   // Num* full-screen view: Num5 strip + ring, zoom text
             g.ResetClip();
             if (GetTickCount64() < g_flashUntil) { Pen fp(Color(255, 255, 220, 40), 5.f); g.DrawRectangle(&fp, mx + 2.5f, my + 2.5f, mw - 5, mh - 5); }
@@ -2801,6 +2803,8 @@ static void OnButton(int id) {
 
 static void RecapTrayAppend(HMENU m); static bool RecapTrayCmd(int id); static int ClearShotsSelfTest(const std::wstring& dir); static int RecapSelfTest(const std::wstring& dir); static void RcLoad(); static void RecapCatchUp();
 static bool TeamUndoKey(WPARAM w); static int TeamSelfTest(const std::wstring& dir, bool online); static int TeamE2E(const std::wstring& dir, const std::wstring& code, const std::wstring& role); static bool TrackEditClick(int sx, int sy); static bool TrackEditKey(WPARAM w); static int TrackSelfTest(const std::wstring& out);   // part_edit.cpp (v0.5.9)
+static void ZonesDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0); static void ZoneDrawPreview(Graphics& g, MapDef* m);   // part_zones.cpp (v0.9.1)
+static bool ZoneDrawActive(); static bool ZoneMouseDown(HWND h, int x, int y); static bool ZoneMouseMove(int x, int y); static bool ZoneMouseUp(int x, int y); static bool ZoneKey(WPARAM k); static bool ZoneRightClickWhileDrawing(); static int ZoneSelfTest(const std::wstring& outdir);
 static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     if (msg == WM_TASKBAR && WM_TASKBAR) { AddTray(); return 0; }
     switch (msg) {
@@ -2842,6 +2846,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (g_press && !g_panning && g_zoom > 1 && abs(x - g_panStart.x) + abs(y - g_panStart.y) > 4) g_panning = true;   // under ~4 px = click
         if (g_press && !g_panning) return 0;
         if (g_panning) { g_draftPan = true; g_cu = g_panCu - (x - g_panStart.x) / g_vSc; g_cv = g_panCv - (y - g_panStart.y) / g_vSc; Present(true); return 0; }
+        if (ZoneDrawActive() && ZoneMouseMove(x, y)) return 0;   // v0.9.1
         int hb = HitButton(x, y); TRACKMOUSEEVENT t = {sizeof t, TME_LEAVE, h, 0}; TrackMouseEvent(&t);
         bool dirty = false; if (hb != g_hover) { g_hover = hb; dirty = true; }
         if (g_hoverOn && !g_collapsed) { g_tipPt = {x, y};
@@ -2854,6 +2859,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_LBUTTONDOWN: {
         int x = (short)LOWORD(l), y = (short)HIWORD(l); KillTimer(h, 6); g_tip.on = false;
         if (TrackEditClick(x, y)) return 0;   // v0.5.9: placing a moved track point
+        if (ZoneDrawActive() && ZoneMouseDown(h, x, y)) return 0;   // v0.9.1
         if (int z = ResizeZone(x, y)) { g_menu = 0; g_rsz = z; g_rszPt = {x, y}; ClientToScreen(h, &g_rszPt); g_rszR = {g_X, g_Y, g_X + g_curW, g_Y + g_curH}; SetCapture(h); return 0; }
         int b = HitButton(x, y);
         if (b) { OnButton(b); return 0; }
@@ -2869,6 +2875,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_SYSKEYDOWN: if (g_hkCapture >= 0) { if (!(l & (1 << 30)) && HkCaptureKey((UINT)w, true)) return 0; } break;
     case WM_KEYDOWN: if (g_hkCapture >= 0) { if (!(l & (1 << 30)) && HkCaptureKey((UINT)w, false)) return 0; }
         if (w == VK_F1) { g_helpOn = !g_helpOn; Present(); return 0; } if (w == VK_ESCAPE && g_helpOn) { g_helpOn = false; Present(); return 0; }   // v0.6.0 help overlay
+        if (ZoneKey(w)) return 0;   // v0.9.1: Esc cancels zone drawing, Enter finishes a polygon, Backspace removes the last corner
         if (TeamUndoKey(w)) return 0;   // v0.6.3: Ctrl+Z undoes my last team edit when that was newer than the last track edit
         if (TrackEditKey(w)) return 0;   // v0.5.9: Esc cancels a track move, Ctrl+Z undoes a track edit
         if (w == VK_ESCAPE && g_ig) { IngameSet(false, L"Esc"); return 0; }
@@ -2876,10 +2883,11 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_MOUSEWHEEL: { POINT p = {(short)LOWORD(l), (short)HIWORD(l)}; ScreenToClient(h, &p); g_tip.on = false;
         if (g_menu) { RectF mp; MenuItems(g_curW, g_curH, FindMap(CurMap()), mp); if (mp.Contains((REAL)p.x, (REAL)p.y)) { MenuScroll(GET_WHEEL_DELTA_WPARAM(w) / WHEEL_DELTA); g_hover = HitButton(p.x, p.y); Present(); return 0; } }   // v0.5.1: wheel scrolls a tall popup
         WheelZoom(p.x, p.y, GET_WHEEL_DELTA_WPARAM(w) > 0 ? 1 : -1); return 0; }
-    case WM_RBUTTONUP: { int x = (short)LOWORD(l), y = (short)HIWORD(l); int hb = HitButton(x, y); if (hb == B_CLEAR) { g_menu = g_menu == 3 ? 0 : 3; WatchOutside(); Present(); } else if (hb == B_TRACK) { g_menu = g_menu == 4 ? 0 : 4; WatchOutside(); Present(); } else if (hb == B_MAP || (hb == B_NONE && (g_collapsed || y < HEAD || y >= g_curH - g_foot))) ViewMenu(h); else if (hb == B_NONE && !g_collapsed && y >= HEAD && y < g_curH - g_foot) MapEditMenu(h, x, y); return 0; }
+    case WM_RBUTTONUP: { int x = (short)LOWORD(l), y = (short)HIWORD(l); if (ZoneRightClickWhileDrawing()) return 0; int hb = HitButton(x, y); if (hb == B_CLEAR) { g_menu = g_menu == 3 ? 0 : 3; WatchOutside(); Present(); } else if (hb == B_TRACK) { g_menu = g_menu == 4 ? 0 : 4; WatchOutside(); Present(); } else if (hb == B_MAP || (hb == B_NONE && (g_collapsed || y < HEAD || y >= g_curH - g_foot))) ViewMenu(h); else if (hb == B_NONE && !g_collapsed && y >= HEAD && y < g_curH - g_foot) MapEditMenu(h, x, y); return 0; }
     case WM_LBUTTONUP: {
         if (g_rsz) { g_rsz = 0; ReleaseCapture(); IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H));
             IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); Log(L"resized to %dx%d at %d,%d", g_W, g_H, g_X, g_Y); Present(); return 0; }
+        if (ZoneDrawActive() && ZoneMouseUp((short)LOWORD(l), (short)HIWORD(l))) return 0;   // v0.9.1
         if (!g_press) return 0; g_press = false; ReleaseCapture();
         if (!g_panning) { int x = (short)LOWORD(l), y = (short)HIWORD(l); bool added = false; if (g_lootAdd) added = LootAddClick(x, y); if (!added) { bool hm = HitMarker(x, y); if (!hm) g_card.on = false; WatchOutside();
             if (!g_collapsed && !g_menu && y >= HEAD && y < g_curH - g_foot) ClickSelectAt(FindMap(CurMap()), g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, (float)x, (float)y); } }   // v0.7.7 click-select loot
@@ -3303,6 +3311,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--net-selftest") == 0) { int r = NetSelfTest(argv[2], argc >= 4 && wcscmp(argv[3], L"online") == 0); GdiplusShutdown(gtok); return r; }   // v0.6.1
     if (argc >= 3 && wcscmp(argv[1], L"--stub-selftest") == 0) { int r = StubSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.0
     if (argc >= 3 && wcscmp(argv[1], L"--track-selftest") == 0) { g_raid = L"selftest"; int r = TrackSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.5.9
+    if (argc >= 3 && wcscmp(argv[1], L"--zone-selftest") == 0) { g_noPinWrites = true; int r = ZoneSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // v0.9.1 --zone-selftest <outdir>
     if (argc >= 4 && wcscmp(argv[1], L"--loot-e2e") == 0) { g_noPinWrites = true; int r = LootE2E(argv[2], argv[3]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 3 && wcscmp(argv[1], L"--mapdata-download-selftest") == 0) { int r = MapDataDownloadSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.7.7: headless pack download from the public release
     if (argc >= 3 && wcscmp(argv[1], L"--lootapi-selftest") == 0) { g_noPinWrites = true; bool live = false, real = false; std::wstring fx; for (int i = 3; i < argc; i++) { if (wcscmp(argv[i], L"live") == 0) live = true; else if (wcscmp(argv[i], L"real") == 0) live = real = true; else fx = argv[i]; }

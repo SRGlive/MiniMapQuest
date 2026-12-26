@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.9.1
+- Custom zones: right-click the map > Draw Zone (Polygon)... or Draw Zone (Circle)... to draw and label areas such as UNTAR control points, new landmine fields and caution zones.
+  - Polygon: click the corners; double-click or Enter finishes (3 or more corners), Backspace removes the last corner, Esc or a right-click cancels. A hint bar shows the controls while drawing.
+  - Circle: click the centre, then click the edge, or press at the centre, drag out and release. Esc or a right-click cancels.
+  - Save / edit dialog: Label, Style (UNTAR (Blue), Landmines (Red) with a hatched warning border, Caution (Yellow) with a dashed border, Custom (Green), Custom (Purple)), Floor (All floors, Ground or any floor of the map) and fill Opacity (10-80%, default 35%).
+  - Zones are stored in real map coordinates, so they stay in place at every zoom, and they are drawn under the markers on the main map and the mini map.
+  - Right-click inside a zone > Edit Zone... or Delete Zone... (asks first). A marker under the cursor still gets its own edit menu.
+  - Layers panel > Custom zones (drawn) shows or hides all zones (on by default, saved in MiniMapQuest.ini [layer_styles] zones_on).
+  - Zones are saved per map in data\zones\<map>.json and are included in Back up map data, Save map data As and Export share pack. Reset map data to stock also removes that map's zones after the backup.
+
 ## 0.89
 - First public release of this line (0.7.7 and 0.8.0 were internal builds). Includes everything listed below plus:
 - Credits: the loot credit line now says "High Value Loose Loot" to match the app. LICENSE copyright line now names the author as SRGlive.

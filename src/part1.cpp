@@ -1,10 +1,10 @@
-// Mini Map Quest 0.89 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
+// Mini Map Quest 0.9.1 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
 // It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
 // Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
 #define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
 #define MMQ_OSS 1      // open-source build: no PowerShell add-on, first-run privacy choice, map-data download
-#define MMQ_VER L"0.89"
-#define MMQ_VER_A "0.89"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
+#define MMQ_VER L"0.9.1"
+#define MMQ_VER_A "0.9.1"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -79,10 +79,21 @@ struct LPoint { int layer; double x, z, y; std::wstring text, card; int fl = -1;
 enum { P_PLACE, P_EXIT, P_TRANSIT, P_BTR, P_SPAWN, P_DOOR };
 struct Poi { int kind, tier; double x, z; std::wstring text; double y = 0; int fl = -1; };   // y optional; fl = floor (-1 ground) like LPoint
 struct MapNote { double x = 0, z = 0, y = 0; int fl = -1; std::wstring id, title, text; };   // user map notes/pins (data\notes\<map>.json)
+enum { ZN_POLY = 0, ZN_CIRCLE = 1 };   // v0.9.1 custom zones
+struct ZPt { double x = 0, z = 0; };
+struct MapZone {   // v0.9.1 custom zone drawn on the map (data\zones\<map>.json)
+    std::wstring id, label;
+    int shape = ZN_POLY, preset = 0;
+    int fl = -1; bool allFloors = true;   // fl: -1 ground, >= 0 floor index (ignored when allFloors)
+    int opacity = 35;                     // fill opacity, percent
+    std::vector<ZPt> pts;                 // polygon vertices, or the circle centre (pts[0])
+    double r = 0;                         // circle radius in world units
+};
 struct MapDef {
     std::wstring key, title; Bitmap* img = nullptr; int zoom = 0; double t[4] = {0}; double rot = 0, ox = 0, oy = 0;
     double bx0 = 0, bz0 = 0, bx1 = 0, bz1 = 0; std::vector<Label> labels; std::vector<LPoint> pts; std::vector<LPoint> basePts;   // basePts = the shipped loot before data\lootedits is applied (for the edit diff)
-    std::vector<Poi> pois; std::vector<MapNote> notes; std::vector<int> tileLevels;   // hi-res tile levels found under maps\tiles\<key>\<z>
+    std::vector<Poi> pois; std::vector<MapNote> notes; std::vector<MapZone> zones;   // v0.9.1 custom zones (data\zones\<map>.json)
+    std::vector<int> tileLevels;   // hi-res tile levels found under maps\tiles\<key>\<z>
     std::vector<std::wstring> aliases;   // lower-case EFT location ids / scene names from the ini (log auto-detect)
     struct FloorExt { double h0, h1; std::vector<std::array<double, 4>> b; };   // height range + optional boxes (game x0,z0,x1,z1)
     struct FloorDef { std::wstring id, name, src; int level = 1; std::vector<FloorExt> ext; std::vector<int> levels; int covZ = -1; std::set<long long> cov; };   // cov = overlay tiles at level covZ (~10-25 m squares): where this floor has a plan
@@ -156,6 +167,9 @@ static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
 static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
 static void ApplyOwnNotes(MapDef& m); // data\notes\<map>.json (additive user notes/pins)
+static void ApplyOwnZones(MapDef& m); // v0.9.1 data\zones\<map>.json (custom polygon / circle zones)
+static void ZonesDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0);   // v0.9.1 (part_zones.cpp)
+static void ZoneDrawPreview(Graphics& g, MapDef* m);
 static bool SaveOwnNotes(const MapDef& m, std::wstring* err);
 static void AssignDoorFloors(MapDef& m);
 // in-map edit (part_edit.cpp): right-click add/edit/delete, Save / Save As / export share pack
@@ -244,6 +258,7 @@ static void LoadMaps() {
         ApplyLootEdits(m);
         ApplyOwnPoi(m);
         ApplyOwnNotes(m);
+        ApplyOwnZones(m);   // v0.9.1
         AssignDoorFloors(m);
         Log(L"map %ls: image %ls, %d labels, %d poi, %d notes, %d layer points, %d tile levels", k, m.img ? L"ok" : L"MISSING", (int)m.labels.size(), (int)m.pois.size(), (int)m.notes.size(), (int)m.pts.size(), (int)m.tileLevels.size());
         g_maps.push_back(m);

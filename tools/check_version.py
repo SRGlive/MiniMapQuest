@@ -13,9 +13,12 @@ v["MMQ_VER (src/part1.cpp)"] = re.search(r'#define MMQ_VER L"([^"]+)"', rd("src/
 rc = rd("src/MiniMapQuest.rc")
 v["FILEVERSION"] = numver(re.search(r"FILEVERSION\s+(\d+),(\d+),(\d+),(\d+)", rc).groups())
 v["PRODUCTVERSION"] = numver(re.search(r"PRODUCTVERSION\s+(\d+),(\d+),(\d+),(\d+)", rc).groups())
-v["FileVersion string"] = re.sub(r"\.0\.0$", "", re.search(r'"FileVersion", "([^"]+)"', rc).group(1))
+def strver(x):   # 0.8.0.0 -> 0.8.0 ; 0.89.0.0 -> 0.89 ; 0.9.1.0 -> 0.9.1
+    x = re.sub(r"\.0\.0$", "", x)
+    return x[:-2] if re.fullmatch(r"\d+\.\d+\.\d+\.0", x) else x
+v["FileVersion string"] = strver(re.search(r'"FileVersion", "([^"]+)"', rc).group(1))
 v["ProductVersion string"] = re.search(r'"ProductVersion", "([^"]+)"', rc).group(1)
-v["manifest"] = re.sub(r"\.0\.0$", "", re.search(r'name="MiniMapQuest" version="([\d.]+)"', rd("src/MiniMapQuest.manifest")).group(1))
+v["manifest"] = strver(re.search(r'name="MiniMapQuest" version="([\d.]+)"', rd("src/MiniMapQuest.manifest")).group(1))
 v["signpath product-version"] = re.search(r'product-version="([^"]+)"', rd(".signpath/artifact-configuration.xml")).group(1)
 v["CHANGELOG top"] = re.search(r"^## (\d+\.\d+(?:\.\d+)?)", rd("CHANGELOG.md"), re.M).group(1)
 if "--tag" in sys.argv: v["git tag"] = sys.argv[sys.argv.index("--tag") + 1].lstrip("v")
