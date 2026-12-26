@@ -527,3 +527,85 @@ static int QuestSyncPreviewCli(const std::wstring& logs, const std::wstring& dat
     HANDLE h = CreateFileW(out.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); if (h == INVALID_HANDLE_VALUE) return 1; DWORD wr; WriteFile(h, o.data(), (DWORD)o.size(), &wr, nullptr); CloseHandle(h); return 0; }
 // Live inference: evidence = every quest event in all session folders (read only), so quests started earlier still count.
 static void QsInferLive(const std::wstring& logs, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3]) { QsPast allP; QsScanAll(logs, allP); QsInfer(allP.evs, tabs, st, dirty, true); }
+
+// ---- 0.9.2 --defaults-selftest <outdir>: fresh startup (no ini) has Loot by floor, Extracts and Locked doors ON; explicit ini values are kept; temporary Season 2 quests
+static int DefaultsSelfTest(const std::wstring& outdir) {
+    QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\defaults_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); Log(L"defaults selftest %ls %ls", ok ? L"PASS" : L"FAIL", w.c_str()); };
+    std::wstring oldIni = g_ini, oldDir = g_dir, oldQ = g_qDataOverride;
+    std::wstring base = outdir + L"\\fresh"; QMkDirs(base);
+    auto loadLikeStartup = [&]() {   // the same reads as wWinMain
+        WriteDefaultIni();
+        g_lootByFloor = IniD(L"floors", L"loot_by_floor", 1) != 0;
+        g_poi = ((int)IniD(L"poi", L"mask", 75) & 127) | ((((int)IniD(L"poi", L"spawns", 1)) & ((1 << SP_COUNT) - 1)) << SP_SHIFT);
+        LoadLayerStyles(); };
+    auto writeIni = [&](const std::wstring& path, const std::string& body) { DeleteFileW(path.c_str()); HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr); DWORD w = 0; WriteFile(h, body.data(), (DWORD)body.size(), &w, nullptr); CloseHandle(h); };
+    // 1. fresh install: no ini at all
+    { std::wstring d = base + L"\\a"; QMkDirs(d); g_dir = d; g_ini = d + L"\\MiniMapQuest.ini"; DeleteFileW(g_ini.c_str()); g_iniFresh = false;
+      loadLikeStartup();
+      C(g_iniFresh && GetFileAttributesW(g_ini.c_str()) != INVALID_FILE_ATTRIBUTES, L"fresh install: MiniMapQuest.ini created");
+      C(g_lootByFloor, L"fresh install: Loot by floor ON");
+      C(((g_poi >> 3) & 1) && LyOn(LY_EXTRACTS), L"fresh install: Extracts (exits + transits) ON");
+      C(((g_poi >> 6) & 1) && LyOn(LY_DOORS), L"fresh install: Locked doors ON");
+      C((g_poi & 3) == 3, L"fresh install: POI labels T1 + T2 unchanged");
+      C(LyOn(LY_UNTAR), L"fresh install: UNTAR Spawns still ON");
+      C(IniGet(g_ini, L"mini", L"ctrl_show", L"") == L"1" && IniGet(g_ini, L"mini", L"ctrl_scale", L"") == L"130", L"fresh install: mini map controls still ON at 130%");
+      std::string raw; ReadAll(g_ini, raw); C(IniGet(g_ini, L"floors", L"loot_by_floor", L"") == L"1" && IniGet(g_ini, L"poi", L"mask", L"") == L"75", L"fresh install: new ini written with loot_by_floor=1 and [poi] mask=75"); }
+    // 2. existing ini without these keys
+    { std::wstring d = base + L"\\b"; QMkDirs(d); g_dir = d; g_ini = d + L"\\MiniMapQuest.ini"; g_iniFresh = false;
+      writeIni(g_ini, "[overlay]\r\nopacity=0.9\r\n"); loadLikeStartup();
+      C(!g_iniFresh && g_lootByFloor && ((g_poi >> 3) & 1) && ((g_poi >> 6) & 1), L"existing ini without the keys: Loot by floor, Extracts and Locked doors ON"); }
+    // 3. explicit OFF in the ini is kept (still user-toggleable)
+    { std::wstring d = base + L"\\c"; QMkDirs(d); g_dir = d; g_ini = d + L"\\MiniMapQuest.ini"; g_iniFresh = false;
+      writeIni(g_ini, "[floors]\r\nloot_by_floor=0\r\n[poi]\r\nmask=3\r\n"); loadLikeStartup();
+      C(!g_lootByFloor && !((g_poi >> 3) & 1) && !((g_poi >> 6) & 1), L"ini with loot_by_floor=0 and [poi] mask=3: all three stay OFF as saved"); }
+    // 4. temporary Season 2 quests
+    { std::wstring d = base + L"\\q"; QMkDirs(d); g_qDataOverride = d;
+      auto reload = [&]() { for (int c = 0; c < 3; c++) { g_qc[c].loaded = false; g_qc[c].q.clear(); } QEnsureLoaded(); };
+      auto count = [&](int c, const wchar_t* trader) { int n = 0; for (auto& q : g_qc[c].q) if (TempS2IsTemp(q) && q.trader == trader) n++; return n; };
+      auto find = [&](int c, const std::wstring& id) -> Quest* { for (auto& q : g_qc[c].q) if (q.id == id) return &q; return nullptr; };
+      reload();
+      C(TempS2List().size() == 10, L"10 temporary Season 2 quests built in");
+      C(count(0, L"Jaeger") == 6 && count(0, L"Peacekeeper") == 0, L"PvE tab: 6 temporary Guiding Hand quests (Jaeger), no UNTAR Control quests (" + std::to_wstring(count(0, L"Jaeger")) + L")");
+      C(count(1, L"Jaeger") == 6 && count(1, L"Peacekeeper") == 0, L"PvP tab: 6 temporary Guiding Hand quests (Jaeger), no UNTAR Control quests (" + std::to_wstring(count(1, L"Jaeger")) + L")");
+      C(count(2, L"Jaeger") == 6 && count(2, L"Peacekeeper") == 4, L"PvP Seasonal tab: 4 temporary UNTAR Control quests (Peacekeeper) + 6 Guiding Hand quests (Jaeger)");
+      bool clean = true; for (int c = 0; c < 3; c++) for (auto& q : g_qc[c].q) if (TempS2IsTemp(q)) { if (q.name.empty() || q.objs.empty() || q.notes.find(L"Temporary Season 2 quest") == std::wstring::npos || q.source != L"temp_s2") clean = false; for (auto& o : q.objs) if (o.text.empty()) clean = false; }
+      C(clean, L"every temporary quest has a name, trader, objectives and a 'Temporary Season 2 quest' note, source temp_s2");
+      C(TempS2NormName(L"[UNTAR Control] Peace Begins with Me") == TempS2NormName(L"Peace Begins with Me") && TempS2NormName(L"Lay the Cable [UNTAR Control]") == L"lay the cable" && TempS2NormName(L"[UNTAR Control]") == L"untar control" && TempS2NormName(L"The Guiding Hand - Trails") == L"the guiding hand trails", L"normalized names: '[UNTAR Control]' tag and punctuation ignored");
+      // approximate map spots
+      { Quest* fr = find(0, L"temp_s2_guiding_hand_failed_retreat"); Quest* tr = find(2, L"temp_s2_guiding_hand_trails");
+        const QLTask* A = fr ? QLTaskOf(0, *fr) : nullptr; const QLTask* B = tr ? QLTaskOf(2, *tr) : nullptr;
+        C(A && QLCount(A, L"reserve") == 3, L"Failed Retreat: 3 approximate spots on Reserve");
+        C(B && QLCount(B, L"lighthouse") == 1 && QLCount(B, L"woods") == 1 && QLCount(B, L"customs") == 1, L"Trails: approximate spots on Lighthouse, Woods and Customs"); }
+      // saved temporary quests are not duplicated on the next load
+      for (int c = 0; c < 3; c++) QSave(c);
+      size_t n0 = g_qc[0].q.size(), n2 = g_qc[2].q.size(); reload();
+      C(g_qc[0].q.size() == n0 && g_qc[2].q.size() == n2 && count(2, L"Peacekeeper") == 4 && count(0, L"Jaeger") == 6, L"reload after save: temporary quests kept once, not added twice");
+      // official quest with the same name (different spelling of the tag) -> temporary one skipped
+      { std::string body = "{\"schema\":1,\"quests\":[{\"id\":\"local-off1\",\"taskId\":\"0123456789abcdef01234567\",\"source\":\"tarkov.dev\",\"name\":\"Peace Begins with Me\",\"trader\":\"Peacekeeper\",\"map\":\"Any\",\"status\":\"available\",\"objectives\":[]},"
+            "{\"id\":\"local-off2\",\"taskId\":\"0123456789abcdef01234568\",\"source\":\"tarkov.dev\",\"name\":\"the guiding hand: trails\",\"trader\":\"Jaeger\",\"map\":\"Any\",\"status\":\"available\",\"objectives\":[]}]}\n";
+        writeIni(d + L"\\quests_pvp_season.json", body); writeIni(d + L"\\quests_pve.json", body); reload();
+        bool s2pk = false, s2gh = false; for (auto& q : g_qc[2].q) if (TempS2IsTemp(q) && (q.id == L"temp_s2_peace_begins_with_me")) s2pk = true;
+        for (int c : {0, 2}) for (auto& q : g_qc[c].q) if (TempS2IsTemp(q) && q.id == L"temp_s2_guiding_hand_trails") s2gh = true;
+        C(!s2pk && count(2, L"Peacekeeper") == 3, L"PvP Seasonal: official 'Peace Begins with Me' present -> temporary '[UNTAR Control] Peace Begins with Me' skipped");
+        C(!s2gh && count(0, L"Jaeger") == 5 && count(2, L"Jaeger") == 5, L"official 'the guiding hand: trails' present -> temporary 'The Guiding Hand - Trails' skipped (PvE + PvP Seasonal)");
+        int same = 0; for (auto& q : g_qc[2].q) if (TempS2NormName(q.name) == L"peace begins with me") same++; C(same == 1, L"no duplicate Peace Begins with Me in the PvP Seasonal tab"); }
+      // Update quests from tarkov.dev: official task linked to the temporary quest by normalized name, no duplicate
+      { std::wstring d2 = base + L"\\r"; QMkDirs(d2); g_qDataOverride = d2; reload();
+        Quest* t = find(2, L"temp_s2_lay_the_cable"); if (t) { t->status = L"done"; QSave(2); }
+        QRTask r; r.id = L"abcdef0123456789abcdef01"; r.name = L"Lay the Cable"; r.trader = L"Peacekeeper"; r.mapTitle = L"Customs"; QRObj ro; ro.id = L"abcdef0123456789abcdef02"; ro.text = L"Plant the cable"; r.objs.push_back(ro);
+        int added = 0, updated = 0, meta = 0; bool dirty = false; std::set<std::wstring> vis, nw; QRMergeQuests(2, {r}, added, updated, meta, dirty, vis, nw); TempS2Dedup(2);
+        Quest* l = find(2, L"temp_s2_lay_the_cable"); int same = 0; for (auto& q : g_qc[2].q) if (TempS2NormName(q.name) == L"lay the cable") same++;
+        C(added == 0 && l && l->taskId == r.id && l->status == L"done" && same == 1 && count(2, L"Peacekeeper") == 3, L"Update quests: official 'Lay the Cable' links to the temporary 'Lay the Cable [UNTAR Control]' (progress kept), no duplicate");
+        QRTask r2; r2.id = L"abcdef0123456789abcdef03"; r2.name = L"The Guiding Hand - Blind Ones"; r2.trader = L"Jaeger";
+        // simulate an official task that was added separately (e.g. name changed by the user on the temporary one)
+        Quest off; off.id = L"local-off3"; off.taskId = r2.id; off.source = L"tarkov.dev"; off.name = r2.name; off.trader = L"Jaeger"; off.status = L"available"; off.extra = JV::Obj(); g_qc[1].q.push_back(off);
+        int dd = TempS2Dedup(1); C(dd == 1 && count(1, L"Jaeger") == 5 && !find(1, L"temp_s2_guiding_hand_blind_ones"), L"refresh dedup: temporary Blind Ones dropped when the official Blind Ones is in the tab"); }
+      // user deletes a temporary quest: it stays deleted
+      { std::wstring d3 = base + L"\\d"; QMkDirs(d3); g_qDataOverride = d3; reload();
+        TempS2RememberRemoved(0, {L"temp_s2_guiding_hand_the_mark"}); g_qc[0].q.erase(std::remove_if(g_qc[0].q.begin(), g_qc[0].q.end(), [](const Quest& q) { return q.id == L"temp_s2_guiding_hand_the_mark"; }), g_qc[0].q.end()); QSave(0);
+        reload(); C(!find(0, L"temp_s2_guiding_hand_the_mark") && count(0, L"Jaeger") == 5 && count(1, L"Jaeger") == 6, L"deleted temporary quest stays deleted after reload (other tabs unchanged)"); }
+    }
+    g_ini = oldIni; g_dir = oldDir; g_qDataOverride = oldQ; for (int c = 0; c < 3; c++) { g_qc[c].loaded = false; g_qc[c].q.clear(); }
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
+    return fails ? 1 : 0; }

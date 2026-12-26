@@ -1,6 +1,11 @@
 # Changelog
 
 ## 0.9.2
+- Defaults: Loot by floor, Extracts (exits + transits) and Locked doors are now ON by default on a fresh install and when the ini has no value for them (MiniMapQuest.ini [floors] loot_by_floor=1, [poi] mask=75). A value already saved in the ini is kept, and all three can still be switched off.
+- Temporary Season 2 quests: 10 Season 2 quests that tarkov.dev has not published yet are built in and marked as temporary (ids temp_s2_...): the 4 Peacekeeper UNTAR Control quests in the PvP Seasonal tab, and the 6 Jaeger The Guiding Hand quests in the PvE, PvP and PvP Seasonal tabs. Each has its trader, objectives and a note saying it is temporary.
+  - The Guiding Hand - Failed Retreat (Reserve) and The Guiding Hand - Trails (Lighthouse, Woods, Customs) show approximate spots on the map (transit points and barracks doors).
+  - When a quest with the same name arrives from tarkov.dev (Update quests) or is already in the quest files, the temporary one is skipped or linked to it, so there are no duplicates. Name matching ignores case, punctuation and the "[UNTAR Control]" tag.
+  - A temporary quest you delete stays deleted.
 - UNTAR Spawns: new layer showing the Season 2 (UNTAR Control) UNTAR spawn points from tarkov.dev (categories season02untar, season02untarqrf, season02untarsniper, season02untarsecurity).
   - Turn it on or off with Spawns > UNTAR Spawns, or Layers > UNTAR Spawns (on by default, saved in MiniMapQuest.ini [layer_styles] untar_on; size and colour can be changed there like the other layers). Spawns > All / None also switch it.
   - Markers are UN blue (#009EDB) with a white outline and a letter badge, and each type has its own shape: P = UNTAR Patrol (circle), Q = UNTAR QRF (diamond), S = UNTAR Sniper (triangle), G = UNTAR Security (square).

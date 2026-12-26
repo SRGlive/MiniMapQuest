@@ -219,9 +219,14 @@ static std::wstring QuestRefreshMetaLine(const Quest& q) {
     return s.empty() ? L"" : L"\r\n" + s;
 }
 static int QRFindTask(int c, const std::wstring& taskId) { for (int i = 0; i < (int)g_qc[c].q.size(); i++) if (g_qc[c].q[i].taskId == taskId) return i; return -1; }
+static bool TempS2IsTemp(const Quest& q); static std::wstring TempS2NormName(const std::wstring& name); static int TempS2Dedup(int c);   // TEMPORARY Season 2 quests (0.9.2), part_quest.cpp
 static int QRFindManual(int c, const std::wstring& name) {
     int found = -1; std::wstring n = Lower(QTrim(name));
     for (int i = 0; i < (int)g_qc[c].q.size(); i++) { if (!g_qc[c].q[i].taskId.empty()) continue; if (Lower(QTrim(g_qc[c].q[i].name)) != n) continue; if (found >= 0) return -1; found = i; }
+    if (found >= 0) return found;
+    // TEMPORARY Season 2 quests (0.9.2): link a temp_s2_ quest to the official task with the same normalized name (e.g. "Peace Begins with Me" = "[UNTAR Control] Peace Begins with Me")
+    std::wstring nn = TempS2NormName(name);
+    for (int i = 0; i < (int)g_qc[c].q.size(); i++) { if (!TempS2IsTemp(g_qc[c].q[i])) continue; if (TempS2NormName(g_qc[c].q[i].name) != nn) continue; if (found >= 0) return -1; found = i; }
     return found;
 }
 static void QRMergeQuests(int c, const std::vector<QRTask>& remote, int& added, int& updated, int& meta, bool& dirty, std::set<std::wstring>& visIds, std::set<std::wstring>& newIds) {
@@ -233,7 +238,7 @@ static void QRMergeQuests(int c, const std::vector<QRTask>& remote, int& added, 
             QRSetQuestMeta(q, r); q.updated = QNow(); g_qc[c].q.push_back(std::move(q)); added++; newIds.insert(r.id); dirty = true; continue; }
         q = g_qc[c].q[ix]; bool vis = false, md = false;
         if (q.taskId != r.id) { q.taskId = r.id; vis = true; }
-        if ((q.source.empty() || q.source == L"manual") && q.source != L"tarkov.dev") { q.source = L"tarkov.dev"; vis = true; }
+        if ((q.source.empty() || q.source == L"manual" || q.source == L"temp_s2") && q.source != L"tarkov.dev") { q.source = L"tarkov.dev"; vis = true; }   // temp_s2: TEMPORARY Season 2 quests (0.9.2)
         if (!r.name.empty() && q.name != r.name) { q.name = r.name; vis = true; }
         if (!r.trader.empty() && q.trader != r.trader) { q.trader = r.trader; vis = true; }
         if (!r.mapTitle.empty() && q.map != r.mapTitle) { q.map = r.mapTitle; vis = true; }
@@ -317,6 +322,7 @@ static bool QRApply(QRPack& pack, int& added, int& updated, int& meta, std::wstr
     for (int c = 0; c < 3; c++) if (!QRBuildLoc(c, pack.cat[c], locRoot[c], locDirty[c], locChanged, err)) return false;
     std::set<std::wstring> visIds, newIds; bool qDirty[3] = {};
     for (int c = 0; c < 3; c++) QRMergeQuests(c, pack.cat[c], added, updated, meta, qDirty[c], visIds, newIds);
+    for (int c = 0; c < 3; c++) if (TempS2Dedup(c)) qDirty[c] = true;   // TEMPORARY Season 2 quests (0.9.2): drop a temporary quest once the official one with the same name is there
     for (auto& id : locChanged) if (!newIds.count(id) && !visIds.count(id)) { updated++; visIds.insert(id); }
     for (int c = 0; c < 3; c++) if (qDirty[c] && !QSave(c)) { err = L"could not save " + QFile(c) + L". That file was left as it was"; QLoad(c); return false; }
     for (int c = 0; c < 3; c++) if (locDirty[c]) { std::string body; JWrite(locRoot[c], body, 0); body += '\n'; if (!QWriteAtomic(QLFile(c), body, err)) return false; }

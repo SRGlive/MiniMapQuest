@@ -26,7 +26,18 @@ static std::wstring QuestMapKey(const std::wstring& title) {   // quest "map" fi
     std::wstring s = Lower(QTrim(title)); if (s.empty() || s == L"any") return L"";
     if (s == L"night factory") s = L"factory"; else if (s == L"labs" || s == L"lab") s = L"the lab"; else if (s == L"streets") s = L"streets of tarkov"; else if (s == L"labyrinth") s = L"the labyrinth";
     for (auto& m : g_maps) if (Lower(m.title) == s || m.key == s) return m.key; return L""; }
-static const QLTask* QLTaskOf(int cat, const Quest& q) { QLLoad(cat); if (q.taskId.empty()) return nullptr; auto it = g_ql[cat].find(q.taskId); return it == g_ql[cat].end() ? nullptr : &it->second; }
+// TEMPORARY Season 2 quests (0.9.2): built-in approximate spots for the temporary quests (keyed by their temp_s2_ id)
+static const QLTask* TempS2Locs(int cat, const Quest& q) {
+    if (cat < 0 || cat > 2 || q.id.rfind(L"temp_s2_", 0) != 0) return nullptr;
+    static std::map<std::wstring, QLTask> cache[3]; static bool built[3] = {false, false, false};
+    if (!built[cat]) { built[cat] = true; for (auto& t : TempS2List()) { if (!TempS2InTab(t, cat)) continue; QLTask T; T.name = t.name; int k = 0;
+        for (auto& o : t.objs) { k++; if (!o.hasLoc || !FindMap(o.loc.map)) continue; QLObj O; O.id = std::wstring(t.id) + L"_o" + std::to_wstring(k); O.label = o.loc.label; O.type = L"visit";
+            QLoc L; L.map = o.loc.map; L.zone = false; L.x = o.loc.x; L.y = o.loc.y; L.z = o.loc.z; L.hasY = true; O.locs.push_back(L); T.objs.push_back(O);
+            if (std::find(T.maps.begin(), T.maps.end(), L.map) == T.maps.end()) T.maps.push_back(L.map); }
+        if (!T.objs.empty()) cache[cat][t.id] = T; } }
+    auto it = cache[cat].find(q.id); return it == cache[cat].end() ? nullptr : &it->second; }
+static const QLTask* QLTaskOf(int cat, const Quest& q) { QLLoad(cat); if (!q.taskId.empty()) { auto it = g_ql[cat].find(q.taskId); if (it != g_ql[cat].end()) return &it->second; }
+    return TempS2Locs(cat, q); }   // TEMPORARY Season 2 quests (0.9.2)
 static int QLCount(const QLTask* T, const std::wstring& k, int* objs = nullptr) { int n = 0, o = 0; if (T) for (auto& O : T->objs) { int a = 0; for (auto& L : O.locs) if (L.map == k) a++; n += a; o += a > 0; } if (objs) *objs = o; return n; }
 static std::wstring QTitle(const std::wstring& k) { MapDef* m = FindMap(k); return m ? m->title : k; }
 

@@ -150,16 +150,17 @@ static void QFromJson(int c, const JV& root) {
                 for (auto& p : x.o) if (p.first != "id" && p.first != "taskObjectiveId" && p.first != "text" && p.first != "done") ob.extra.o.push_back(p); q.objs.push_back(ob); }
         q.extra = JV::Obj(); for (auto& p : o.o) { bool kn = false; for (auto* s : qk) if (p.first == s) kn = true; if (!kn) q.extra.o.push_back(p); }
         k.q.push_back(q); } }
+static void TempS2Apply(int c); static void TempS2RememberRemoved(int c, const std::vector<std::wstring>& ids);   // TEMPORARY Season 2 quests (0.9.2), end of this file
 static bool QLoad(int c) {
     QCat& k = g_qc[c]; k.q.clear(); k.extra = JV::Obj(); k.err.clear(); k.loaded = true; std::wstring f = QFile(c); std::string raw;
-    if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) { Log(L"quests: %ls - no file yet (%ls)", k.label, f.c_str()); return true; }
+    if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) { TempS2Apply(c); Log(L"quests: %ls - no file yet (%ls)", k.label, f.c_str()); return true; }
     if (!ReadAll(f, raw)) { k.err = L"could not read " + f; Log(L"quests: %ls", k.err.c_str()); return false; }
-    JV root; JParser jp; if (raw.find_first_not_of(" \t\r\n") == std::string::npos) return true;
+    JV root; JParser jp; if (raw.find_first_not_of(" \t\r\n") == std::string::npos) { TempS2Apply(c); return true; }
     if (!jp.parse(raw, root) || root.t != JV::OBJ) {   // keep the damaged file: copy it to the backup folder and start this tab empty
         std::wstring bd = QBackupDir(); QMkDirs(bd); std::wstring dst = bd + L"\\" + std::wstring(k.file).substr(0, wcslen(k.file) - 5) + L"_" + QStamp() + L"_unreadable.json";
         CopyFileW(f.c_str(), dst.c_str(), FALSE); MoveFileExW(f.c_str(), (f + L".unreadable_" + QStamp()).c_str(), MOVEFILE_REPLACE_EXISTING);
-        k.err = L"quest file was unreadable (" + QW(jp.err.empty() ? "not a JSON object" : jp.err) + L"); a copy was saved to " + dst; Log(L"quests: %ls: %ls", k.label, k.err.c_str()); return false; }
-    QFromJson(c, root); Log(L"quests: loaded %ls (%d quests) from %ls", k.label, (int)k.q.size(), f.c_str()); return true; }
+        k.err = L"quest file was unreadable (" + QW(jp.err.empty() ? "not a JSON object" : jp.err) + L"); a copy was saved to " + dst; Log(L"quests: %ls: %ls", k.label, k.err.c_str()); TempS2Apply(c); return false; }
+    QFromJson(c, root); TempS2Apply(c); Log(L"quests: loaded %ls (%d quests) from %ls", k.label, (int)k.q.size(), f.c_str()); return true; }
 static void QEnsureLoaded() { for (int c = 0; c < 3; c++) if (!g_qc[c].loaded) QLoad(c); }
 static bool QSave(int c) {
     std::wstring d = QDataDir(); if (!QMkDirs(d)) { Log(L"quests: cannot create %ls", d.c_str()); return false; }
@@ -372,6 +373,7 @@ static void QDoDelete() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest updat
     if (!QAsk(g_qHwnd, L"Delete " + std::to_wstring(sel.size()) + L" quest(s) from the " + g_qc[c].label + L" tab?" + names + L"\n\nA backup of " + g_qc[c].file + L" is saved first.")) return;
     std::wstring b = QBackup(c, L"before_delete"); if (b.empty() && !QAsk(g_qHwnd, L"The backup could not be written. Delete anyway?")) return;
     std::vector<std::wstring> ids; for (int i : sel) ids.push_back(g_qc[c].q[i].id); auto& Q = g_qc[c].q;
+    TempS2RememberRemoved(c, ids);   // TEMPORARY Season 2 quests (0.9.2)
     Q.erase(std::remove_if(Q.begin(), Q.end(), [&](const Quest& q) { return std::find(ids.begin(), ids.end(), q.id) != ids.end(); }), Q.end());
     QSave(c); Log(L"quests: deleted %d from %ls", (int)ids.size(), g_qc[c].label); g_qFill = true; ListView_DeleteAllItems(GetDlgItem(g_qHwnd, QC_LIST)); g_qFill = false; QRefreshFilters(); QRefreshList(); }
 static void QDoToggleDone() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } auto sel = QSelected(); if (sel.empty()) return; int c = g_qTab; bool allDone = true; for (int i : sel) if (QStatusIdx(g_qc[c].q[i].status) != 3) allDone = false;
@@ -394,6 +396,7 @@ static void QDoReset() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update
 static void QDoClear() { if (QuestRefreshBusy()) { QInfo(g_qHwnd, L"Quest update is still running."); return; } int c = g_qTab; if (g_qc[c].q.empty()) return;
     if (!QAsk(g_qHwnd, L"Remove ALL " + std::to_wstring(g_qc[c].q.size()) + L" quests from the " + g_qc[c].label + L" tab?\n\nThe other tabs are not touched. A backup of " + g_qc[c].file + L" is saved first.")) return;
     std::wstring b = QBackup(c, L"before_clear"); if (b.empty() && !QAsk(g_qHwnd, L"The backup could not be written. Clear anyway?")) return;
+    { std::vector<std::wstring> ids; for (auto& q : g_qc[c].q) ids.push_back(q.id); TempS2RememberRemoved(c, ids); }   // TEMPORARY Season 2 quests (0.9.2)
     g_qc[c].q.clear(); QSave(c); Log(L"quests: cleared %ls", g_qc[c].label); g_qFill = true; ListView_DeleteAllItems(GetDlgItem(g_qHwnd, QC_LIST)); g_qFill = false; QRefreshFilters(); QRefreshList(); }
 
 static void QLayout() {
@@ -667,3 +670,104 @@ static int QuestSelfTest(const std::wstring& outdir) {
     { FILE* f = _wfopen((outdir + L"\\quest_selftest.txt").c_str(), L"w, ccs=UTF-8");
       if (f) { fwprintf(f, L"Mini Map Quest - quest manager self test  %ls\n%d checks, %d failed\n\n", QNow().c_str(), checks, fails); for (auto& s : res) fwprintf(f, L"%ls\n", s.c_str()); fclose(f); } }
     Log(L"---- quest selftest end: %d checks, %d failed", checks, fails); g_qTest = false; return fails ? 2 : 0; }
+
+// ================================================================ TEMPORARY Season 2 quests (0.9.2) -- BEGIN
+// tarkov.dev has no Season 2 tasks yet (checked 2026-12-26). These 10 quests were compiled from the wiki and community guides.
+// They are built into the exe (no data file), added in memory when a tab is loaded, and marked with ids "temp_s2_...".
+//   - UNTAR Control line (Peacekeeper, PvP Season only): PvP Seasonal tab.
+//   - The Guiding Hand line (Jaeger, all modes): PvE, PvP and PvP Seasonal tabs.
+// Deduplication: a temporary quest is skipped when the tab already has a quest that is not temporary with the same normalized name
+// (lower case, "[UNTAR Control]" tag removed, punctuation ignored), so "Peace Begins with Me" matches "[UNTAR Control] Peace Begins with Me".
+// Update quests links a temporary quest to the official tarkov.dev task by the same normalized name (QRFindManual), keeping its progress.
+// A temporary quest deleted by the user is remembered in the tab file (root key "tempS2Removed") and is not added again.
+// TO REMOVE LATER: delete this block (BEGIN..END), the TempS2* declarations above QLoad, the two TempS2Apply calls in QLoad,
+// the TempS2RememberRemoved calls in QDoDelete / QDoClear, the TempS2IsTemp test in QRFindManual, the TempS2Dedup call in QRApply,
+// and the TempS2Locs call in QLTaskOf (part_qview.cpp).
+struct TempS2Loc { const wchar_t* map; double x, y, z; const wchar_t* label; };
+struct TempS2Obj { const wchar_t* text; TempS2Loc loc; bool hasLoc; };
+struct TempS2Quest { const wchar_t* id; const wchar_t* name; const wchar_t* trader; const wchar_t* map; bool seasonOnly; const wchar_t* notes; std::vector<TempS2Obj> objs; };
+static const std::vector<TempS2Quest>& TempS2List() {
+    static const std::vector<TempS2Quest> L = {
+    {L"temp_s2_untar_control", L"[UNTAR Control]", L"Peacekeeper", L"Any", true,
+     L"Temporary Season 2 quest (compiled from the wiki / community guides; tarkov.dev has not published it yet). Intro step of the UNTAR Control line (PvP Season). Objectives are not published yet. Leads to [UNTAR Control] Peace Begins with Me and [UNTAR Control] Reshaping the Market.",
+     {{L"Objectives not published yet.", {}, false}}},
+    {L"temp_s2_peace_begins_with_me", L"[UNTAR Control] Peace Begins with Me", L"Peacekeeper", L"Any", true,
+     L"Temporary Season 2 quest (compiled from the wiki / community guides; tarkov.dev has not published it yet). Previous: [UNTAR Control]. Reward: 8,000 XP, 150 EUR, Colt M4A1, 3 STANAG 30-round magazines, 120 M855.",
+     {{L"Kill 5 Scavs on any Season maps. Do not touch UNTAR, otherwise the quest will be reset or failed.", {}, false}}},
+    {L"temp_s2_lay_the_cable", L"Lay the Cable [UNTAR Control]", L"Peacekeeper", L"Any", true,
+     L"Temporary Season 2 quest (compiled from the wiki / community guides; tarkov.dev has not published it yet). Maps: Customs, Interchange. No coordinates published. English community guides: bring any Electronics or Provisions; Russian community guides: Electronics or batteries. Killing UNTAR resets it. Reward: 13,000 XP, 750 EUR, 2 Dan Jackiel whiskey, 2 Salewa.",
+     {{L"Plant Electronics or Provisions at the UN observation post on Customs (two planting locations listed at the UN observation post).", {}, false},
+      {L"Plant at the UNTAR checkpoint on Interchange, on the tables under the tent.", {}, false}}},
+    {L"temp_s2_reshaping_the_market", L"[UNTAR Control] Reshaping the Market", L"Peacekeeper", L"Any", true,
+     L"Temporary Season 2 quest (compiled from the wiki / community guides; tarkov.dev has not published it yet). Global task (Peace Market): the Flea Market opens for everyone after it is completed. Previous: [UNTAR Control].",
+     {{L"Global task for all players: find and hand over fuel cans to unlock the Flea Market.", {}, false}}},
+    {L"temp_s2_guiding_hand_failed_retreat", L"The Guiding Hand - Failed Retreat", L"Jaeger", L"Reserve", false,
+     L"Temporary Season 2 quest (compiled from the wiki / community guides; tarkov.dev has not published it yet). Jaeger LL2, after contacting the port garrison on the intercom during the Tour story chapter. All three spots are in the north-west of Reserve near the armored train / depot. Map spots are approximate (transit point / barracks doors, not the quest zones). Reward: 28,000 XP, 275,000 RUB, 2 CMS. Next: The Guiding Hand - Trails.",
+     {{L"Investigate the Woods transit area on Reserve", {L"reserve", 215.99, -6.34, -202.36, L"Woods transit area (approx.)"}, true},
+      {L"Investigate the first guard barracks on Reserve", {L"reserve", 194.76, -5.8, -203.55, L"First guard barracks, RB-AO door (approx.)"}, true},
+      {L"Investigate the second guard barracks on Reserve", {L"reserve", 189.65, -5.8, -224.79, L"Second guard barracks, RB-VO door (approx.)"}, true}}},
+    {L"temp_s2_guiding_hand_trails", L"The Guiding Hand - Trails", L"Jaeger", L"Any", false,
+     L"Temporary Season 2 quest (compiled from the wiki / community guides; tarkov.dev has not published it yet). Maps: Lighthouse, Woods, Customs. Pick up each note and read it for the objective to count. Map spots are approximate (the transit points; the bodies are near them). Reward: 28,000 XP, 275,000 RUB, 3 Aquamari, 2 water filters.",
+     {{L"Find traces of Povodyr (Note about a mark) at the transition areas between Lighthouse and Shoreline", {L"lighthouse", -338.35, 17.54, -165.53, L"Lighthouse -> Shoreline transit (approx.)"}, true},
+      {L"Find traces of Povodyr (Note about the blind ones) at the transition areas between Lighthouse and Woods", {L"woods", 496.04, -16.73, 348.29, L"Woods -> Lighthouse transit (approx.)"}, true},
+      {L"Find traces of Povodyr (Note about a path in the night) at the transition areas between Customs and Reserve", {L"customs", 650.64, 1.59, 124.94, L"Customs -> Reserve transit (approx.)"}, true}}},
+    {L"temp_s2_guiding_hand_the_mark", L"The Guiding Hand - The Mark", L"Jaeger", L"Any", false,
+     L"Temporary Season 2 quest (compiled from community guides; tarkov.dev has not published it yet). Maps: Lighthouse, Reserve, Shoreline. The Killer's knife is bartered from Jaeger for a 6Kh5 bayonet + 2 dogtags. No coordinates published.",
+     {{L"Plant a Killer's knife on Lighthouse: on the rocks up from the blue chalet (lower of the two, closest to the water treatment plant), at a set of sandbags.", {}, false},
+      {L"Plant a Killer's knife on Reserve: behind the radar building (dome), near the cliff descent / Red Rebel extract, at a small container.", {}, false},
+      {L"Plant a Killer's knife on Shoreline: behind the resort at the admin end, follow the river down toward the extract, at a spruce tree.", {}, false}}},
+    {L"temp_s2_guiding_hand_blind_ones", L"The Guiding Hand - Blind Ones", L"Jaeger", L"Any", false,
+     L"Temporary Season 2 quest (compiled from community guides; tarkov.dev has not published it yet). Maps: Woods, Lighthouse, Reserve.",
+     {{L"Kill 2 PMCs in one of three locations (Woods, Lighthouse, Reserve) without dying.", {}, false}}},
+    {L"temp_s2_guiding_hand_master_of_the_dark", L"The Guiding Hand - Master of The Dark", L"Jaeger", L"Any", false,
+     L"Temporary Season 2 quest (compiled from community guides; tarkov.dev has not published it yet). Maps: Woods, Lighthouse, Customs, Interchange. English community guides: any 3 targets; Russian community guides: 3 targets on each of those maps.",
+     {{L"Eliminate targets between 22:00 and 06:00 on Woods, Lighthouse, Customs and Interchange.", {}, false}}},
+    {L"temp_s2_guiding_hand_in_beasts_skin", L"The Guiding Hand - In Beast's Skin", L"Jaeger", L"Any", false,
+     L"Temporary Season 2 quest (compiled from community guides; tarkov.dev has not published it yet). No specific objectives published.",
+     {{L"Complete the tasks that opened after completing The Guiding Hand - Trails.", {}, false}}},
+    };
+    return L; }
+static bool TempS2IsTemp(const Quest& q) { return q.id.rfind(L"temp_s2_", 0) == 0 && (q.taskId.empty() || q.taskId.rfind(L"temp_s2_", 0) == 0); }
+static bool TempS2InTab(const TempS2Quest& t, int c) { return !t.seasonOnly || c == 2; }
+// normalized quest name: lower case, the "[UNTAR Control]" tag removed, punctuation -> space, spaces collapsed
+static std::wstring TempS2NormName(const std::wstring& name) {
+    std::wstring s = Lower(name), out;
+    for (size_t i = 0; i < s.size();) { size_t a = s.find(L'[', i); if (a == std::wstring::npos) { out += s.substr(i); break; }
+        size_t b = s.find(L']', a); if (b == std::wstring::npos) { out += s.substr(i); break; }
+        std::wstring tag = s.substr(a + 1, b - a - 1); while (!tag.empty() && tag.front() == L' ') tag.erase(tag.begin()); while (!tag.empty() && tag.back() == L' ') tag.pop_back();
+        out += s.substr(i, a - i); if (tag != L"untar control") out += s.substr(a, b - a + 1); else out += L' '; i = b + 1; }
+    std::wstring r; bool sp = true;
+    for (wchar_t ch : out) { bool alnum = iswalnum(ch) != 0; if (alnum) { r += ch; sp = false; } else if (!sp) { r += L' '; sp = true; } }
+    while (!r.empty() && r.back() == L' ') r.pop_back();
+    if (r.empty()) { std::wstring l = Lower(QTrim(name)); if (l.find(L"untar control") != std::wstring::npos) return L"untar control"; }
+    return r; }
+static bool TempS2Removed(int c, const std::wstring& id) { const JV* a = g_qc[c].extra.t == JV::OBJ ? g_qc[c].extra.get("tempS2Removed") : nullptr;
+    if (a && a->t == JV::ARR) for (auto& v : a->a) if (v.t == JV::STR && QW(v.s) == id) return true; return false; }
+static void TempS2RememberRemoved(int c, const std::vector<std::wstring>& ids) {
+    QCat& k = g_qc[c]; if (k.extra.t != JV::OBJ) k.extra = JV::Obj();
+    for (auto& id : ids) { if (id.rfind(L"temp_s2_", 0) != 0 || TempS2Removed(c, id)) continue;
+        const JV* a = k.extra.get("tempS2Removed"); JV arr = a && a->t == JV::ARR ? *a : JV::Arr(); arr.a.push_back(JV::Str(QU8(id))); k.extra.set("tempS2Removed", arr);
+        Log(L"quests: temporary Season 2 quest %ls removed by the user (%ls); it will not be added again", id.c_str(), k.label); } }
+// drop temporary quests when an official / other quest with the same normalized name is in the tab. Returns how many were dropped.
+static int TempS2Dedup(int c) {
+    auto& Q = g_qc[c].q; std::set<std::wstring> official;
+    for (auto& q : Q) if (!TempS2IsTemp(q)) official.insert(TempS2NormName(q.name));
+    int dropped = 0; std::set<std::wstring> seenTemp;
+    for (size_t i = 0; i < Q.size();) { bool drop = false;
+        if (TempS2IsTemp(Q[i])) { std::wstring n = TempS2NormName(Q[i].name); if (official.count(n) || !seenTemp.insert(Q[i].id).second) drop = true; }
+        if (drop) { Log(L"quests: temporary Season 2 quest \"%ls\" skipped in %ls (same quest already present)", Q[i].name.c_str(), g_qc[c].label); Q.erase(Q.begin() + i); dropped++; } else i++; }
+    return dropped; }
+static void TempS2Apply(int c) {
+    if (c < 0 || c > 2) return; auto& Q = g_qc[c].q;
+    TempS2Dedup(c);
+    for (auto& t : TempS2List()) { if (!TempS2InTab(t, c) || TempS2Removed(c, t.id)) continue;
+        bool have = false; for (auto& q : Q) if (q.id == t.id) have = true; if (have) continue;
+        std::wstring n = TempS2NormName(t.name); bool dup = false; for (auto& q : Q) if (!TempS2IsTemp(q) && TempS2NormName(q.name) == n) dup = true;
+        if (dup) continue;
+        Quest q; q.id = t.id; q.taskId = t.id;   // taskId = temp id: only used to find the built-in approximate spots; Update quests treats it as a hand-entered quest
+        q.source = L"temp_s2"; q.name = t.name; q.trader = t.trader; q.map = t.map; q.status = L"available"; q.notes = t.notes; q.created = L"2026-12-26T00:00:00-05:00"; q.extra = JV::Obj();
+        q.extra.set("temporary", JV::Bool(true)); q.extra.set("season2", JV::Bool(true));
+        int k = 0; for (auto& o : t.objs) { QObj ob; ob.id = std::wstring(t.id) + L"_o" + std::to_wstring(++k); ob.text = o.text; ob.extra = JV::Obj(); q.objs.push_back(ob); }
+        Q.push_back(std::move(q)); }
+}
+// ================================================================ TEMPORARY Season 2 quests (0.9.2) -- END
