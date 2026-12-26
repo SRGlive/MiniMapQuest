@@ -1,6 +1,6 @@
 # Mini Map Quest - guide
 
-This guide matches the in-app help (the `?` button) with more detail. Version 0.9.1.
+This guide matches the in-app help (the `?` button) with more detail. Version 0.9.2.
 
 ## 1. What Mini Map Quest is
 Mini Map Quest (MMQ) is a Tarkov map overlay for Windows. It shows the current map with loot,
@@ -96,6 +96,10 @@ undoes. The first edit in any 10 minutes saves a copy of your pins first.
 
 Spawns: the Spawns menu turns spawn types on and off; under Bosses and Other each name has its own
 tick (for example hide one boss). Saved as [poi] spawn_hide.
+
+UNTAR Spawns (0.9.2): the Season 2 UNTAR spawn points from tarkov.dev. Spawns > UNTAR Spawns or Layers > UNTAR Spawns turns them on or off (on by default, saved as [layer_styles] untar_on).
+Markers are UN blue with a letter badge: P = UNTAR Patrol (circle), Q = UNTAR QRF (diamond), S = UNTAR Sniper (triangle), G = UNTAR Security (square).
+Hover a marker for its type and zone, for example "UNTAR Security - Bear Camp". Update loot from tarkov.dev also refreshes these points (saved in data\untar).
 
 Layers (Lyr): every map element on/off, size and colour. Quick Locate lives at the top of this panel. 'Party members (stub)' reads
 pins\party.txt; 'Shared traces (stub)' is a placeholder for multiplayer sharing (nothing is sent;

@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.9.2
+- UNTAR Spawns: new layer showing the Season 2 (UNTAR Control) UNTAR spawn points from tarkov.dev (categories season02untar, season02untarqrf, season02untarsniper, season02untarsecurity).
+  - Turn it on or off with Spawns > UNTAR Spawns, or Layers > UNTAR Spawns (on by default, saved in MiniMapQuest.ini [layer_styles] untar_on; size and colour can be changed there like the other layers). Spawns > All / None also switch it.
+  - Markers are UN blue (#009EDB) with a white outline and a letter badge, and each type has its own shape: P = UNTAR Patrol (circle), Q = UNTAR QRF (diamond), S = UNTAR Sniper (triangle), G = UNTAR Security (square).
+  - Hover a marker to see its type and zone, for example "UNTAR QRF - Dormitory". When zoomed in (4x or more) the type is written next to the marker.
+  - Shown on the main map and the mini map. Customs, Woods, Lighthouse, Shoreline, Interchange, Streets of Tarkov and Ground Zero (the Ground Zero 21+ spawns are shown on Ground Zero).
+  - The points are built into the program, so they show with any map-data pack, and they are kept separate from maps\<map>.poi.txt, so your own POI file (data\poi\<map>.json) does not hide them.
+  - Update loot from tarkov.dev also reads the UNTAR spawn categories from the same tarkov.dev map data and saves them in data\untar\<map>.untar.txt, so later changes on tarkov.dev arrive with the next loot update. A maps\<map>.untar.txt file in the map data is used if present and no tarkov.dev copy exists.
+
 ## 0.9.1
 - Custom zones: right-click the map > Draw Zone (Polygon)... or Draw Zone (Circle)... to draw and label areas such as UNTAR control points, new landmine fields and caution zones.
   - Polygon: click the corners; double-click or Enter finishes (3 or more corners), Backspace removes the last corner, Esc or a right-click cancels. A hint bar shows the controls while drawing.

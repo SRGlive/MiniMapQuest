@@ -198,13 +198,20 @@ static bool LaFetch(LaRaw& raw, const std::string& mode, std::wstring& err) {
     DlSay(L"Downloading loot data from json.tarkov.dev (3 of 4: item categories)..."); if (!LaGet(b + L"/items", raw.items, base, err)) return false; if (g_dlCancel) { err = L"Cancelled."; return false; }
     DlSay(L"Downloading loot data from json.tarkov.dev (4 of 4: key names)..."); if (!LaGet(b + L"/items_en", raw.itemsEn, base, err)) return false;
     return true; }
+// v0.9.2: UNTAR spawns from the same maps answer (part_untar.cpp)
+struct UntarLive { std::map<std::wstring, std::string> files; std::map<std::wstring, int> points; bool sawSpawns = false; };
+static bool UntarFromMapsJson(const std::string& raw, const std::wstring& date, const std::string& mode, UntarLive& out);
+static bool UntarSaveLive(const UntarLive& u, std::wstring& err);
+static UntarLive* g_untarPending = nullptr;
 static bool LaWorker(std::wstring& err) {
     DlSay(L"Downloading loot data from json.tarkov.dev..."); if (g_laUiDelayMs > 0) { for (int i = 0; i < 10; i++) { g_dlGot = (LONGLONG)(i + 1) * 350000; Sleep(g_laUiDelayMs / 10); } }
     LaRaw raw; LaRaw ui; if (!g_laUiFixture.empty()) { std::wstring d = Utf8(g_laUiFixture); ReadAll(d + L"\\maps.json", ui.maps); ReadAll(d + L"\\maps_en.json", ui.mapsEn); ReadAll(d + L"\\items.json", ui.items); ReadAll(d + L"\\items_en.json", ui.itemsEn); g_laFixture = &ui; }
     std::string mode = LaMode(); bool fetched = LaFetch(raw, mode, err); if (!g_laUiFixture.empty()) g_laFixture = nullptr; if (!fetched) return false;
     if (g_dlCancel) { err = L"Cancelled."; return false; }
     DlSay(L"Converting the loot data (locations and types only; prices are dropped)..."); LaResult* r = new LaResult();
-    bool ok = LaConvert(raw, g_laWant, LaToday(), mode, *r, err); raw = LaRaw(); if (!ok) { delete r; return false; }
+    bool ok = LaConvert(raw, g_laWant, LaToday(), mode, *r, err);
+    { UntarLive* u = new UntarLive(); if (ok && UntarFromMapsJson(raw.maps, LaToday(), mode, *u)) { delete g_untarPending; g_untarPending = u; } else delete u; }   // v0.9.2 UNTAR spawns (season02untar*)
+    raw = LaRaw(); if (!ok) { delete r; return false; }
     delete g_laRes; g_laRes = r; return true; }
 static void LaFallback(const std::wstring& err) {
     std::wstring cur = LootApiAnyCache() ? L"the tarkov.dev loot it downloaded before" : L"the loot from the map-data pack";
@@ -226,6 +233,7 @@ static void LootApiStart() {
     if (!ok) { Log(L"loot data: tarkov.dev update failed: %ls", msg.c_str()); if (g_dlCancel) { Notice(L"Loot update cancelled; nothing was changed."); if (g_hwnd) Present(); return; } LaFallback(msg); return; }
     std::wstring err; LaResult* r = g_laRes; g_laRes = nullptr;
     if (!r || !LaApply(*r, err)) { Log(L"loot data: could not save the tarkov.dev loot: %ls", err.c_str()); LaFallback(L"The download worked, but saving it failed: " + err); delete r; return; }
+    if (g_untarPending) { std::wstring ue; if (!UntarSaveLive(*g_untarPending, ue)) Log(L"untar: could not save UNTAR spawns: %ls", ue.c_str()); delete g_untarPending; g_untarPending = nullptr; }   // v0.9.2
     int c = 0, l = 0; for (auto& m : r->maps) { c += m.cont; l += m.loose + m.valuable + m.keys; }
     std::wstring sum = L"Loot updated from tarkov.dev: " + std::to_wstring(r->maps.size()) + L" maps, " + std::to_wstring(c) + L" containers, " + std::to_wstring(l) + L" loose-loot spots.";
     if (!r->missing.empty()) { sum += L"\nNot in tarkov.dev's answer (pack loot kept): "; for (size_t i = 0; i < r->missing.size(); i++) sum += (i ? L", " : L"") + r->missing[i]; }
