@@ -7,6 +7,8 @@ a private room (multiplayer).
 > Unofficial fan tool. Not affiliated with, endorsed by or connected to Battlestate Games. *Escape from Tarkov* is a
 > trademark of Battlestate Games Limited. No game assets are included.
 
+[![MMQ.live Discord](https://img.shields.io/badge/Discord-MMQ.live-5865F2?logo=discord&logoColor=white)](https://discord.gg/W92PBZqf2f)
+
 ## What it does
 
 - Map window (resizable, always-on-top option), mini HUD, and a large in-game map on the Tarkov monitor.
@@ -71,6 +73,10 @@ Multiplayer menu > *Allow multiplayer*). Details and third-party policies: [PRIV
 ## Build from source
 
 See [docs/BUILDING.md](docs/BUILDING.md). In short: MinGW-w64 (GCC 12+), `cd src && ./build.sh`. Releases and signing: [docs/RELEASING.md](docs/RELEASING.md).
+
+## Community & Support
+
+Questions, bug reports, setup help and updates: join the **[MMQ.live Discord](https://discord.gg/W92PBZqf2f)**.
 
 ## License
 
