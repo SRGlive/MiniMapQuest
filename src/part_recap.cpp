@@ -124,7 +124,7 @@ static void RecapOnBackup(const std::wstring& dir, const std::wstring& k, const 
 // MMQ start: raid folders made since the add-on was switched on (e.g. MMQ was closed when the raid ended), newest 5, only where no output folder exists yet
 static void RecapCatchUp() {
     if (!g_rc.enabled || !RcInstalled()) return; ULONGLONG since = (ULONGLONG)_wtoi64(IniGet(g_ini, L"recap", L"since", L"0").c_str()); if (!since) return;
-    std::vector<std::pair<ULONGLONG, std::wstring>> v; WIN32_FIND_DATAW fd; std::wstring root = g_dir + L"\\pin_backups"; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
+    std::vector<std::pair<ULONGLONG, std::wstring>> v; WIN32_FIND_DATAW fd; std::wstring root = BackupRootDir(); HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
     do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue; ULONGLONG t = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime;
         if (t > since && !DirExists(RcOutRoot() + L"\\" + fd.cFileName)) v.push_back({t, fd.cFileName}); } while (FindNextFileW(h, &fd)); FindClose(h);
     std::sort(v.begin(), v.end()); if (v.size() > 5) v.erase(v.begin(), v.end() - 5);
@@ -183,9 +183,9 @@ static bool RecapTrayCmd(int id) {
         else Notice(L"Raid summary map: " + g_rc.summary); S(L"summary_map", g_rc.summary.c_str()); return true; }
     if (id == ID_RC_SAVEPRESET) { wchar_t b[64]; swprintf(b, 64, L"%d,%d,%d", g_layers, g_poi, RcCurrentLy()); S(L"preset", b); Notice(L"Recap preset saved from your current filters (loot, POI, layers)"); return true; }
     if (id == ID_RC_OPEN) { std::wstring o = RcOutRoot(); QMkDirs(o); ShellExecuteW(nullptr, L"open", o.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return true; }
-    if (id == ID_RC_NOW) { std::wstring best; ULONGLONG bt = 0; WIN32_FIND_DATAW fd; std::wstring root = g_dir + L"\\pin_backups"; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (id == ID_RC_NOW) { std::wstring best; ULONGLONG bt = 0; WIN32_FIND_DATAW fd; std::wstring root = BackupRootDir(); HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue; ULONGLONG t = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime; if (t > bt) { bt = t; best = fd.cFileName; } } while (FindNextFileW(h, &fd)); FindClose(h); }
-        std::wstring why; if (best.empty()) Notice(L"No raid backups yet (pin_backups is empty)"); else if (RcLaunch(root + L"\\" + best, GetFileAttributesW((root + L"\\" + best + L"\\raid_summary_map.png").c_str()) != INVALID_FILE_ATTRIBUTES, &why)) Notice(L"Recap started for " + best + L" (runs quietly in the background; waits while Tarkov is running)"); else Notice(L"Recap not started: " + why); return true; }
+        std::wstring why; if (best.empty()) Notice(L"No raid backups yet (the raid save folder is empty)"); else if (RcLaunch(root + L"\\" + best, GetFileAttributesW((root + L"\\" + best + L"\\raid_summary_map.png").c_str()) != INVALID_FILE_ATTRIBUTES, &why)) Notice(L"Recap started for " + best + L" (runs quietly in the background; waits while Tarkov is running)"); else Notice(L"Recap not started: " + why); return true; }
     return true; }
 
 // ---- self-tests: --clearshots-selftest <dir> (temp folders only) and --recap-selftest <dir>

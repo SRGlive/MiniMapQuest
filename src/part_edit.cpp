@@ -730,7 +730,7 @@ static int TrackSelfTest(const std::wstring& out) {
         std::wstring pd = g_dir + L"\\pins"; CreateDirectoryW(pd.c_str(), nullptr);
         auto wr = [&](const std::wstring& path, const std::string& body) { FILE* o = _wfopen(path.c_str(), L"wb"); if (o) { fwrite(body.data(), 1, body.size(), o); fclose(o); } };
         auto rd = [&](const std::wstring& path) { std::string b; ReadAll(path, b); return b; };
-        auto backups = [&]() { int n = 0; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_dir + L"\\pin_backups\\*").c_str(), &fd); if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') n++; } while (FindNextFileW(h, &fd)); FindClose(h); } return n; };
+        auto backups = [&]() { int n = 0; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((BackupRootDir() + L"\\*").c_str(), &fd); if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') n++; } while (FindNextFileW(h, &fd)); FindClose(h); } return n; };
         const std::string pts = "1 10.000 0.000 0.000 0.00000 1.00000 t -1.00\n1 20.000 0.000 0.000 0.00000 1.00000 t -1.00\n1 30.000 0.000 0.000 0.00000 1.00000 t -1.00\n";
         auto setup = [&](const std::string& hdr) { DeleteFileW(PinsFile(L"customs").c_str()); wr(TrackFile(L"customs"), hdr + pts); g_pinsMap = L"woods"; g_trk.clear(); };   // force a fresh load from disk
         g_clearOnRaid = true; g_manual = L"auto"; g_logMap = L"customs";

@@ -6,6 +6,7 @@
 - The Custom size checkbox is gone. The top bar has one Full Screen toggle: on fills the monitor, off is a resizable window whose size and position are saved. Map Control and the tray use the same toggle.
 - Top-bar buttons share one height, gap and vertical centre: Numpad Lock, Mini, ?, minimise, Full Screen, exit.
 - Numpad Lock (top bar, Map Control and tray) disables numpad and laptop map keys together. Default is unlocked. Saved in `[controls] numpad_lock`.
+- Raid saves: Markers > Save every raid (on by default) and Open save location. Tray > Raid saves can set, open or reset the folder (`[pins] backup_dir`, default `pin_backups`) and toggle automatic saves (`[pins] auto_save_raid`).
 
 ## 0.9.3
 - Map extracts updated from tarkov.dev (json.tarkov.dev map data, 2026-12-26): the new Season 2 extracts and transits are on the maps.

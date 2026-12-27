@@ -99,8 +99,27 @@ static void LoadTrack(const std::wstring& k) {
         if (ln.rfind(L"raid=", 0) == 0) { g_trkRaid = ln.substr(5); continue; }   // v0.8.0 header (older files have none)
         TPt q; wchar_t t[64] = L""; if (swscanf(ln.c_str(), L"%d %lf %lf %lf %lf %lf %63ls %lf", &q.seg, &q.x, &q.y, &q.z, &q.fx, &q.fz, t, &q.gh) >= 6) { q.when = t; g_trk.push_back(q); } }
 }
-// ---- pin backups: before any clear, copy pins\<map>.txt (+ .track.txt when the track is cleared) to pin_backups\<Map>_YYYY-MM-DD_HHMM_<day|night|unknown>\
+// ---- pin backups: before any clear, copy pins\<map>.txt (+ .track.txt when the track is cleared) to the raid save folder
+// ([pins] backup_dir, or pin_backups next to the exe) as <Map>_YYYY-MM-DD_HHMM_<day|night|unknown>\
 // The copied files keep the live format, so restoring = copying them back into pins\.
+static bool g_autoSaveRaid = true;   // [pins] auto_save_raid: automatic BackupPins on new raid / Clear pins / Clear track
+static std::wstring BackupRootDir() {
+    std::wstring raw = IniGet(g_ini, L"pins", L"backup_dir", L"");
+    while (!raw.empty() && (raw.back() == L' ' || raw.back() == L'\t')) raw.pop_back();
+    while (!raw.empty() && (raw.front() == L' ' || raw.front() == L'\t')) raw.erase(raw.begin());
+    if (!raw.empty()) { std::wstring exp = Expand(raw); if (!exp.empty()) return exp; }
+    return g_dir + L"\\pin_backups";
+}
+static bool BackupDirCustom() {
+    std::wstring raw = IniGet(g_ini, L"pins", L"backup_dir", L"");
+    while (!raw.empty() && (raw.back() == L' ' || raw.back() == L'\t')) raw.pop_back();
+    return !raw.empty();
+}
+static bool EnsureBackupRoot() {
+    std::wstring root = BackupRootDir();
+    int r = SHCreateDirectoryExW(nullptr, root.c_str(), nullptr);
+    return r == ERROR_SUCCESS || r == ERROR_ALREADY_EXISTS || r == ERROR_FILE_EXISTS || DirExists(root);
+}
 static std::wstring DayNight(const std::vector<double>& hours) {   // EFT night ~22:00-05:00 in-game; majority vote over known hours
     int d = 0, n = 0; for (double h : hours) { if (h < 0) continue; if (h >= 5.0 && h < 22.0) d++; else n++; } return d + n == 0 ? L"unknown" : d >= n ? L"day" : L"night"; }
 static bool StartOverview(const std::wstring& dir, const std::wstring& k, const std::wstring& caption);
@@ -122,7 +141,7 @@ static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pi
     std::vector<double> hrs; for (auto& p : pins) hrs.push_back(p.gh); if (withTrack) for (auto& t : g_trk) hrs.push_back(t.gh);
     std::wstring dn = DayNight(hrs), M = k; if (!M.empty()) M[0] = towupper(M[0]);
     SYSTEMTIME st; GetLocalTime(&st); wchar_t nb[96]; swprintf(nb, 96, L"%ls_%04d-%02d-%02d_%02d%02d_%ls", M.c_str(), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, dn.c_str());
-    std::wstring root = g_dir + L"\\pin_backups"; CreateDirectoryW(root.c_str(), nullptr); std::wstring dir = root + L"\\" + nb;
+    std::wstring root = BackupRootDir(); if (!EnsureBackupRoot()) { Log(L"pin backup FAILED: cannot create %ls", root.c_str()); return L""; } std::wstring dir = root + L"\\" + nb;
     for (int i = 2; GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; i++) dir = root + L"\\" + nb + L"_" + std::to_wstring(i);
     if (!CreateDirectoryW(dir.c_str(), nullptr)) { Log(L"pin backup FAILED: cannot create %ls", dir.c_str()); return L""; }
     bool ok = true;
@@ -156,7 +175,7 @@ static void LoadPins(const std::wstring& k) {
     if (!havePins) fileRaid = g_trkRaid;   // v0.8.0: track-only map -> the raid comes from the track file header (empty for older track files)
     // pins belong to a raid: if the logs show a different raid on this map now, start fresh
     if (g_clearOnRaid && g_manual == L"auto" && g_logMap == k && !g_raid.empty() && fileRaid != g_raid && (!g_pins.empty() || !g_trk.empty())) {
-        bool t = !g_trk.empty(); BackupPins(k, g_pins, t, fileRaid, L"new raid auto-clear"); g_pins.clear(); SavePins();
+        bool t = !g_trk.empty(); if (g_autoSaveRaid) BackupPins(k, g_pins, t, fileRaid, L"new raid auto-clear"); g_pins.clear(); SavePins();
         if (t) { g_trk.clear(); g_trkNewSeg = true; SaveTrack(); Log(L"track cleared for the new raid"); } }
 }
 
