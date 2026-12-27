@@ -175,7 +175,14 @@ static void FindDrawPanel(Graphics& g, int W, int H) {
     g_findPanel = g_findEditR = g_findClearR = RectF(); for (int i = 0; i < FC_COUNT; i++) g_findChipR[i] = RectF();
     if (!g_findOn || g_collapsed) return;
     FindRefresh();
-    float pw = std::min(620.f, (float)W - 16.f), ph = 172.f, px = 8.f, py = (float)HEAD + 8.f;
+    float pw = std::min(620.f, (float)W - 16.f), ph = 172.f;
+    float barTop = (float)H - 36.f, findRight = (float)W - 10.f;
+    for (auto& b : Buttons(W, H, FindMap(CurMap()))) {
+        if (b.id == B_FIND) findRight = b.r.GetRight();
+        if (b.r.Y > (float)HEAD && b.id != B_LOOTBYFLOOR && !(b.id >= B_FLOOR0 && b.id < B_LYSUB0)) barTop = std::min(barTop, b.r.Y);
+    }
+    float px = std::clamp(findRight - pw, 8.f, std::max(8.f, (float)W - pw - 8.f));
+    float py = barTop - ph - 18.f; if (py < (float)HEAD + 4.f) py = (float)HEAD + 4.f;
     g_findPanel = RectF(px, py, pw, ph);
     SolidBrush bg(Color(235, 16, 18, 22)); g.FillRectangle(&bg, g_findPanel); Pen edge(Color(255, 255, 186, 70), 1.4f); g.DrawRectangle(&edge, g_findPanel);
     FontFamily ff(L"Segoe UI"); Font title(&ff, 13.f, FontStyleBold, UnitPixel), body(&ff, 12.f, FontStyleRegular, UnitPixel), chip(&ff, 11.f, FontStyleBold, UnitPixel);
@@ -207,7 +214,20 @@ static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H) {
     if (g_findBtr) { if (i < 0 || i >= (int)m->pois.size()) return; wx = m->pois[i].x; wz = m->pois[i].z; }
     else { if (i < 0 || i >= (int)m->pts.size()) return; wx = m->pts[i].x; wz = m->pts[i].z; }
     double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
-    EdgeGlowDrawOne(g, W, H, sx, sy, Color(255, 255, 176, 40));
+    Color gold(255, 255, 196, 40);
+    EdgeGlowDrawOne(g, W, H, sx, sy, gold);   // amber edge / corner glow
+    bool inside = sx >= 8.f && sy >= 8.f && sx < W - 8.f && sy < H - 8.f && MiniInside(W, H, sx, sy);
+    if (inside) return;   // player is on the target: the map ring is enough
+    float cx = W / 2.f, cy = H / 2.f, dx = sx - cx, dy = sy - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy));
+    float ux = dx / len, uy = dy / len, ax = cx, ay = cy;
+    for (float t = 1.f; t < (float)std::max(W, H); t += 0.75f) {
+        float x = cx + ux * t, y = cy + uy * t;
+        if (!MiniInside(W, H, x, y)) break;
+        ax = x; ay = y;
+    }
+    float px = -uy, py = ux;   // same triangle as the Extract off-screen arrow, pointed straight at the target
+    PointF tri[3] = {{ax + ux * 9.f, ay + uy * 9.f}, {ax - ux * 5.f + px * 7.f, ay - uy * 5.f + py * 7.f}, {ax - ux * 5.f - px * 7.f, ay - uy * 5.f - py * 7.f}};
+    SolidBrush fb(gold); Pen o(Color(230, 40, 28, 0), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
 }
 static int FindSelfTest(const std::wstring& outdir) {
     QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\find_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;

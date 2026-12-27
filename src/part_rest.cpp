@@ -401,7 +401,7 @@ static void PartyLoad() {
         pm.x = _wtof(l.substr(a + 1, b - a - 1).c_str()); pm.z = _wtof(l.substr(b + 1).c_str()); if (g_party.size() < 32) g_party.push_back(pm); }
     fclose(f); }
 // v0.6.6 window placement + Multiplayer button (part_win.cpp)
-static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void WinAdoptHwndPlacement(HWND h); static void WinAdoptMiniPlacement(HWND h); static void WinFitMainToMonitor(POINT pref); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
+static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void WinAdoptHwndPlacement(HWND h); static void WinAdoptMiniPlacement(HWND h); static void WinApplyDpiChanged(HWND h, const RECT* prc); static void WinApplyMiniDpiChanged(HWND h, const RECT* prc); static RECT WinDpiAdoptRect(const RECT& suggested, bool full); static void WinFitMainToMonitor(POINT pref); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
 static void ShotsPick(bool force);
 // v0.6.1 multiplayer (part_net.cpp)
 static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim); static std::wstring MpHeadSuffix();
@@ -685,7 +685,6 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
     if (QuestViewActive()) add(B_QCLEAR, L"\u2715 Clear quest", L"Clear the quest highlight (also Esc, clicking the QUEST banner, or picking the same quest again). The track is saved first; pins and track are kept.", Color(255, 255, 90, 200), true);
     int non = 0; for (int i = 0; i < L_COUNT; i++) if ((g_layers >> i) & 1) non++;
     add(B_LOOT, L"Loot " + std::to_wstring(non) + L"/" + std::to_wstring(L_COUNT) + L" \u25B4", L"Loot layers: one checkbox per loot type, plus All / None", Color(255, 255, 196, 0), g_menu == 1 || non > 0);
-    add(B_FIND, L"Find", L"Find loot: Food, Water, Meds, BTR... Ctrl+F. Esc closes.", Color(255, 255, 196, 70), g_findOn);
     int pon = 0; for (int i : {0, 1, 2, 3, 4, 6}) if ((g_poi >> i) & 1) pon++;
     add(B_POI, L"POI " + std::to_wstring(pon) + L"/6 \u25B4", L"Points of interest: label tiers T1/T2/T3, exits, BTR stops, locked doors", Color(255, 255, 236, 190), g_menu == 2 || pon > 0);
     { int son = 0, first = -1; for (int c : SPPRIO) if (SpOn(c)) { son++; if (first < 0) first = c; }
@@ -699,8 +698,14 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
     add(B_TRACK, g_markerMode == 2 ? L"Markers: Off \u25B4" : g_trackOn ? L"Markers: Track \u25B4" : L"Markers: Pins \u25B4",
         L"Screenshot tracking. Tracks (default) extends your route, Pins drops a pin, Off pauses capture. Clear pins, clear track, and clear multiplayer pins are in this menu.",
         g_markerMode == 2 ? Color(255, 170, 174, 180) : g_trackOn ? Color(255, 90, 230, 255) : Color(255, 255, 176, 70), g_menu == 4 || g_markerMode != 2);
-    add(B_QUESTS, L"Quests", L"Open the quest manager (PvE / PvP / PvP Seasonal). Same as the tray menu. If it is already open, bring it to the front.", Color(255, 180, 160, 255), g_qHwnd != nullptr);
-    { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }   // last on the bar
+    { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }
+    {   // Quests and Find sit on the bottom-right, away from the left-side bar buttons
+        float questW = TextW(L"Quests", fs, true) + 2 * pad, findW = TextW(L"Find", fs, true) + 2 * pad;
+        float findX = (float)W - 10.f - findW, questX = findX - gap - questW;
+        if (questX < x + 8.f) { x = 10.f; y += ROWH; rows++; }
+        v.push_back({B_QUESTS, RectF(questX, y, questW, bh), L"Quests", L"Open the quest manager (PvE / PvP / PvP Seasonal). Same as the tray menu. If it is already open, bring it to the front.", Color(255, 180, 160, 255), g_qHwnd != nullptr, -1});
+        v.push_back({B_FIND, RectF(findX, y, findW, bh), L"Find", L"Find loot: Food, Water, Meds, BTR... Ctrl+F. Esc closes.", Color(255, 255, 196, 70), g_findOn, -1});
+    }
     int foot = rows * ROWH + 8; if (footOut) *footOut = foot;
     for (auto& b : v) b.r.Y += (float)(H - foot + 3);
     {   // top-right chrome: Numpad Lock, Mini, ?, minimise, Full Screen, exit. Same height, gap and vertical centre.
@@ -818,7 +823,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     const float rh = 21.f;
     if (g_menu == 7) {   // v0.5.0 Layers panel: one row per element type: [x] name   - size +   colour swatch (click = next colour, last = default)
         for (auto& b : bs) if (b.id == B_LAYERS) anchor = b.r;
-        float pw = 420, ph = 30 + (LY_COUNT + 2) * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float pw = 420, ph = 30 + (LY_COUNT + 2) * rh + 34, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_LYRESET, RectF(px + pw - 120, py + 5, 114, 20), L"Reset defaults", L"", Color(255, 230, 230, 230), false, -1});
         v.push_back({B_QL_ON, RectF(px + 6, py + 30, 168, rh - 1), L"Quick Locate", L"Highlight the closest container, or a teammate, on the mini map and the main map", Color(255, 255, 210, 90), g_qlOn, -7});
         { std::wstring cn = g_qlCat < 0 ? L"Teammate" : LTITLE[std::clamp(g_qlCat, 0, L_COUNT - 1)]; Color cc = g_qlCat < 0 ? Color(255, 120, 210, 255) : LCOL[g_qlCat];
@@ -833,14 +838,14 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     if (g_menu == 6) {   // Map picker: Auto + every loaded map (two columns when long)
         for (auto& b : bs) if (b.id == B_MAP) anchor = b.r;
         int n = (int)g_maps.size() + 1, cols = n > 8 ? 2 : 1, rows = (n + cols - 1) / cols; float cw = 190.f, pw = cols * cw + 12, ph = 30 + rows * rh + 8;
-        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         for (int i = 0; i < n; i++) { std::wstring lab = i == 0 ? L"Auto (EFT logs)" : g_maps[i - 1].title; bool cur = i == 0 ? g_manual == L"auto" : g_manual == g_maps[i - 1].key;
             if (i == 0 && FindMap(g_logMap)) lab += L": " + FindMap(g_logMap)->title;
             v.push_back({B_MMAP0 + i, RectF(px + 6 + (i / rows) * cw, py + 30 + (i % rows) * rh, cw - 4, rh - 1), lab, L"", Color(255, 230, 200, 120), cur, -5}); }
         return v; }
     if (g_menu == 4) {
         for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
-        float pw = 380, ph = 30 + 11 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float pw = 380, ph = 30 + 11 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_MK_TRACK, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Tracks (default)", L"", Color(255, 90, 230, 255), g_markerMode == 0, -5});
         v.push_back({B_MK_PINS, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Pins", L"", Color(255, 255, 176, 70), g_markerMode == 1, -5});
         v.push_back({B_MK_OFF, RectF(px + 6, py + 30 + 2 * rh, pw - 12, rh - 1), L"Off (pause capture)", L"", Color(255, 180, 180, 186), g_markerMode == 2, -5});
@@ -862,7 +867,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         float pw = lw + rw + 8.f; pw = std::min(pw, (float)W - 8.f); rw = pw - lw - 8.f;
         const int lrows = 3 + 1 + NHK + 1 + 5 + 1 + 6 + 1, rrows = 1 + nmaps;   // left: schemes, bindings, features, mini HUD control buttons, menu size; right: Map header + Auto + maps
         const float noteH = 50.f;
-        float ph = 30 + std::max(lrows, rrows) * rh + 6 + noteH + 6, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float ph = 30 + std::max(lrows, rrows) * rh + 6 + noteH + 6, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_CKRESET, RectF(px + pw - 158, py + 5, 150, 20), L"Reset custom keys", L"", Color(255, 230, 230, 230), false, -1});
         const float lx = px + 6, lwid = lw - 16, rx = px + lw + 8, rwid = rw - 16;
         float y = py + 30;
@@ -894,7 +899,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 5) {   // Spawns: one checkbox per type (icon + colour = legend), All / None; v0.5.9: each boss / other AI name nested below its type
         auto bn = SpNameList(m, SP_BOSS), on = SpNameList(m, SP_OTHER); g_spRows = SP_COUNT + 1 + (int)bn.size() + (int)on.size();   // + UNTAR Spawns row (v0.9.2)
-        float pw = 340, ph = 30 + g_spRows * rh + 48, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float pw = 340, ph = 30 + g_spRows * rh + 48, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_SPALL, RectF(px + pw - 104, py + 5, 46, 20), L"All", L"", Color(255, 230, 230, 230), (g_poi & SP_ALLMASK) == SP_ALLMASK && LyOn(LY_UNTAR), -1});
         v.push_back({B_SPNONE, RectF(px + pw - 54, py + 5, 48, 20), L"None", L"", Color(255, 230, 230, 230), (g_poi & SP_ALLMASK) == 0 && !LyOn(LY_UNTAR), -1});
         int row = 0, k = 0;
@@ -906,7 +911,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 3) {
         for (auto& b : bs) if (b.id == B_CLEAR) anchor = b.r;
-        float pw = 290, ph = 30 + 3 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float pw = 290, ph = 30 + 3 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_MCLRSHOTS, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Also clear screenshots folder", L"", Color(255, 255, 160, 120), g_clearShots, -5});
         v.push_back({B_MCLRTRACK, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Also clear track (" + std::to_wstring(g_trk.size()) + L" points)", L"", Color(255, 90, 230, 255), g_clearTrack, -5});
         v.push_back({B_MCLRNOW, RectF(px + 6, py + 32 + 2 * rh, pw - 12, rh - 1), g_clearShots ? L"Clear pins + screenshots now" : L"Clear pins now", L"", Color(255, 255, 120, 100), false, -6});
@@ -915,7 +920,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     if (g_menu == 8) {   // v0.5.8 extract picker: faction filter, only-selected toggle, None, matching exits / transits
         ExtLoad(); auto ex = ExtList(m); float pw = 300;   // widened to the longest extract name (label starts 42 px into the row, 10 px right margin)
         for (auto& e : ex) pw = std::max(pw, TextW(e->text, 12.f, false) + 42.f + 16.f + 10.f); pw = std::max(pw, TextW(L"Extract (ring + distance on every view)", 12.f, true) + 20.f); pw = std::min(pw, (float)W - 8.f);
-        float ph = 30 + (ex.size() + 6) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float ph = 30 + (ex.size() + 6) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         for (int i = 0; i < 4; i++) v.push_back({B_EXTF0 + i, RectF(px + 6, py + 30 + i * rh, pw - 12, rh - 1), EXFLAB[i], L"Show all extracts and transits, or only PMC, Scav, or Transit markers. Saved in [poi] extract_filter.", Color(255, 90, 255, 120), g_extFilter == i, -5});
         v.push_back({B_EXTONLY, RectF(px + 6, py + 30 + 4 * rh, pw - 12, rh - 1), L"Only show selected extracts", L"When checked and at least one extract is selected, hide the others.", Color(255, 90, 255, 120), g_extOnly, -5});
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear selected", L"Uncheck every selected extract on this map. The menu stays open.", Color(255, 220, 220, 225), false, -6});
@@ -926,7 +931,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         MpFillMenu(v, panel, anchor.X, barTop, W); return v; }
     if (g_menu == 1) {
         int rows = (L_COUNT + 1) / 2, flRow = (m && !m->floors.empty()) ? 1 : 0, tyRows = (LT_COUNT + 2) / 2; float cw = 230.f, pw = 2 * cw + 12, ph = 30 + (rows + 4 + flRow + 1 + tyRows) * rh + 8;
-        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_MHOVER, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Hover labels (name under the mouse)", L"", Color(255, 250, 245, 200), g_hoverOn, -5});
         if (flRow) v.push_back({B_LOOTBYFLOOR, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Loot by floor (only active floor)", L"When ON, only loot and locked doors on the selected floor are shown. When OFF, all are shown (off-floor loot faded).", Color(255, 150, 235, 170), g_lootByFloor, -5});
         v.push_back({B_MALL, RectF(px + pw - 104, py + 5, 46, 20), L"All", L"", Color(255, 230, 230, 230), (g_layers & L_ALLMASK) == L_ALLMASK, -1});
@@ -955,7 +960,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         int extN = 0; if (m) for (auto& p : m->pois) if ((p.kind == P_EXIT || p.kind == P_TRANSIT) && ExtPassFilter(p)) extN++;
         int counts[6] = {CountPoi(m, P_PLACE, 1), CountPoi(m, P_PLACE, 2), CountPoi(m, P_PLACE, 3), extN, CountPoi(m, P_BTR), CountPoi(m, P_DOOR)};
         static const int icon[6] = {-2, -3, -4, 100 + P_EXIT, 100 + P_BTR, 100 + P_DOOR};
-        float pw = 260, ph = 30 + 7 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 10; panel = RectF(px, py, pw, ph);
+        float pw = 260, ph = 30 + 7 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         { auto sel = ExtSelAll(m); std::wstring lab = sel.empty() ? L"none" : sel.size() == 1 ? sel[0]->text : (std::to_wstring(sel.size()) + L" selected");
           v.push_back({B_EXTPICK, RectF(px + 6, py + 32 + 6 * rh, pw - 12, rh - 1), L"Extract: " + lab + L"  \u25B8", L"", Color(255, 90, 255, 120), false, -6}); }   // v0.5.8
         for (int k = 0; k < 6; k++) { Color c = k < 3 ? (k == 0 ? Color(255, 255, 240, 205) : k == 1 ? Color(255, 220, 228, 238) : Color(255, 180, 192, 205)) : PCOL[k == 3 ? P_EXIT : k == 4 ? P_BTR : P_DOOR];
@@ -1411,13 +1416,13 @@ static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>&
         if (!g_full && !g_ig) { Pen gp(Color(255, 150, 150, 158), 1.4f); for (int i = 0; i < 3; i++) { float o = 3.f + i * 4.f; g.DrawLine(&gp, (REAL)W - 2.f, (REAL)H - 2.f - o, (REAL)W - 2.f - o, (REAL)H - 2.f); } }   // corner grip in windowed mode
         { Pen ep(Color(255, 60, 62, 68), 1.f); g.DrawRectangle(&ep, 0.f, 0.f, (REAL)W - 1, (REAL)H - 1); }
     }
-    // tooltip for the hovered button. Bottom-bar tips sit above the whole bar so they never cover neighbouring buttons or the footer.
-    for (auto& b : bs) if (b.id == g_hover && !b.tip.empty()) {
+    // tooltip for the hovered button. Bottom-bar tips sit well above the whole bar, and stay hidden while a popup menu or Find is open.
+    if (!g_menu && !g_findOn) for (auto& b : bs) if (b.id == g_hover && !b.tip.empty()) {
         FontFamily ff(L"Segoe UI"); Font f(&ff, 12.f, FontStyleRegular, UnitPixel); RectF tr; g.MeasureString(b.tip.c_str(), -1, &f, PointF(0, 0), &tr);
         float tx = std::min(b.r.X, W - tr.Width - 12), ty = g_collapsed ? b.r.Y + b.r.Height + 2 : b.r.Y - tr.Height - 8; if (g_collapsed) ty = 2, tx = 8;
         if (!g_collapsed && b.r.Y > (float)HEAD) {
-            float barTop = (float)H; for (auto& bb : bs) if (bb.r.Y > (float)HEAD) barTop = std::min(barTop, bb.r.Y);
-            ty = barTop - tr.Height - 14.f; if (ty < (float)HEAD + 2.f) ty = (float)HEAD + 2.f;
+            float barTop = (float)H; for (auto& bb : bs) if (bb.r.Y > (float)HEAD && bb.id != B_LOOTBYFLOOR && !(bb.id >= B_FLOOR0 && bb.id < B_LYSUB0)) barTop = std::min(barTop, bb.r.Y);
+            ty = barTop - tr.Height - 28.f; if (ty < (float)HEAD + 2.f) ty = (float)HEAD + 2.f;
         }
         SolidBrush tbg(Color(250, 250, 245, 200)); g.FillRectangle(&tbg, tx, ty, tr.Width + 8, tr.Height + 4); SolidBrush tt(Color(255, 20, 20, 20)); g.DrawString(b.tip.c_str(), -1, &f, PointF(tx + 4, ty + 2), &tt);
     }
@@ -2103,7 +2108,7 @@ static LRESULT CALLBACK MiniProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_ENTERMENULOOP: g_popupOpen++; return 0;
     case WM_EXITMENULOOP: if (g_popupOpen > 0) g_popupOpen--; return 0;
     case WM_ACTIVATE: if (g_mRel && LOWORD(w) == WA_INACTIVE && !g_mInMenu && g_popupOpen == 0) MiniReleaseEnd(false, L"focus changed"); return 0;
-    case WM_DPICHANGED: WinAdoptMiniPlacement(h); return 0;   // keep the HUD pixel size; accept a system move onto the new monitor
+    case WM_DPICHANGED: WinApplyMiniDpiChanged(h, (const RECT*)l); return 0;   // adopt the suggested monitor rect; do not snap back to the old monitor
     case WM_WINDOWPOSCHANGED: WinAdoptMiniPlacement(h); break;
     case WM_SETCURSOR: { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_mRsz ? g_mRsz : MiniZone(p.x, p.y);
         if (!g_mRsz && ((g_mLbfR.Width > 0 && g_mLbfR.Contains((REAL)p.x, (REAL)p.y)) || (g_mFlR.Width > 0 && g_mFlR.Contains((REAL)p.x, (REAL)p.y)) || (z == 0 && MiniCtrlAt(p.x, p.y) >= 0))) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
@@ -3016,7 +3021,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_NCLBUTTONDBLCLK: if (w == HTCAPTION) return 0; break;   // full screen is the default; custom size is only in Map Control / the tray
     case WM_MOVING: if (g_full || g_ig || !l) break; WinSoftClamp((RECT*)l); return TRUE;   // v0.6.6: the title strip can not be dragged off the monitor
     case WM_EXITSIZEMOVE: g_moving = false; if (g_full) { WinAdoptHwndPlacement(h); return 0; } { RECT wr; if (!IsIconic(h) && GetWindowRect(h, &wr) && wr.left > -30000) { g_X = wr.left; g_Y = wr.top; if (!g_collapsed) { g_W = wr.right - wr.left; g_H = wr.bottom - wr.top; } } } WinClampMain(L"after drag", true, true); IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H)); return 0;
-    case WM_DPICHANGED: MenuScaleUpdate(true); WinAdoptHwndPlacement(h); Log(L"dpi change -> %u (physical pixels; full screen re-fits to the monitor)", (unsigned)HIWORD(w)); return 0;
+    case WM_DPICHANGED: MenuScaleUpdate(true); WinApplyDpiChanged(h, (const RECT*)l); Log(L"dpi change -> %u (physical pixels; adopt the suggested monitor rect)", (unsigned)HIWORD(w)); return 0;
     case WM_DISPLAYCHANGE: MenuScaleUpdate(true); SetTimer(h, 31, 700, nullptr); return 0;   // v0.6.6: monitors changed -> fit the window again (debounced)
     case WM_NCMOUSEMOVE: if (g_hover) { g_hover = 0; Present(); } break;
     case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_rsz ? g_rsz : ResizeZone(p.x, p.y); SetCursor(LoadCursorW(nullptr, z ? ZoneCursor(z) : IDC_ARROW)); return TRUE; } break;
@@ -3363,7 +3368,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
             RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true, nores = true; std::wstring bad;
             for (int s = 0;; s = std::min(maxS, s + 21)) { g_menuScroll = s; auto it = MenuItems(g_curW, g_curH, m, p);
                 if (p.X < 0 || p.Y < 0 || p.GetRight() > g_curW || p.GetBottom() > g_curH) { inside = false; bad = L"panel outside"; }
-                { float barY = 1e9f; for (auto& bb : Buttons(g_curW, g_curH, m)) if (bb.id == B_LOOT || bb.id == B_POI || bb.id == B_SPAWNS || bb.id == B_LAYERS || bb.id == B_MAPCTRL || bb.id == B_ZOOM || bb.id == B_TRACK || bb.id == B_QUESTS || bb.id == B_MPLAY) barY = std::min(barY, bb.r.Y);
+                { float barY = 1e9f; for (auto& bb : Buttons(g_curW, g_curH, m)) if (bb.id == B_LOOT || bb.id == B_POI || bb.id == B_SPAWNS || bb.id == B_LAYERS || bb.id == B_MAPCTRL || bb.id == B_ZOOM || bb.id == B_TRACK || bb.id == B_QUESTS || bb.id == B_FIND || bb.id == B_MPLAY) barY = std::min(barY, bb.r.Y);
                   if (p.Height < 30.f || p.GetBottom() > barY + 0.5f) { inside = false; bad = L"panel not above the bottom bar"; } }   // popups open anchored just above the bar, never at a negative height
                 for (auto& b : it) { seen.insert(b.id); if (b.r.X < p.X - 0.5f || b.r.Y < p.Y - 0.5f || b.r.GetRight() > p.GetRight() + 0.5f || b.r.GetBottom() > p.GetBottom() + 0.5f || b.r.Y < 0 || b.r.GetBottom() > g_curH) { inside = false; bad = L"row '" + b.label + L"'"; }
                     int cx = (int)(b.r.X + b.r.Width / 2), cy = (int)(b.r.Y + b.r.Height / 2); if (HitButton(cx, cy) != b.id) { hits = false; bad = L"hit '" + b.label + L"'"; } if (ResizeZone(cx, cy)) { nores = false; bad = L"resize at '" + b.label + L"'"; } }

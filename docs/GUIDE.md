@@ -71,8 +71,9 @@ each checked extract gets a green ring, and an arrow points to it when it is off
 stays open while you check extracts, switch All / PMC only / Scav only / Transit only, or tick
 Only show selected extracts. Clear selected unchecks them. Esc, an outside click, or Extract again
 closes the menu. The filter is saved in `[poi] extract_filter`.
-Find (bottom bar, or Ctrl+F) searches loot and BTR stops. Category chips and typed slang such as
-hungry, salewa or btr pick the nearest match, ring it, and point the mini-map edge glow at it.
+Find (bottom-right of the bottom bar, or Ctrl+F) searches loot and BTR stops. Quests is beside it.
+Category chips and typed slang such as hungry, salewa or btr pick the nearest match, ring it, and
+point the mini-map edge glow at it.
 
 Mini HUD. Num* (or the Mini button) shows a small always-on-top map with the same pins and route as
 the main window, including the name and floor labels (`Name -g`). Right-click it for shape, zoom

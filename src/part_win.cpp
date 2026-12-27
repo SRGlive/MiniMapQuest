@@ -94,6 +94,50 @@ static void WinAdoptHwndPlacement(HWND h) {   // Windows moved / snapped / Win+S
     Log(L"window adopted system placement: %dx%d at %d,%d", g_collapsed ? COLLAPSED_W : g_W, FrameHeight(FindMap(CurMap())), g_X, g_Y);
     Present();
 }
+static bool WinRectOk(const RECT* r) { return r && r->right - r->left >= 8 && r->bottom - r->top >= 8 && r->left > -30000 && r->top > -30000; }
+static RECT WinDpiPickMonitor(const RECT& suggested, const std::vector<RECT>& mons) {
+    long long best = 0; const RECT* hit = nullptr;
+    for (auto& m : mons) { long long o = WinOverlap(suggested, m); if (o > best) { best = o; hit = &m; } }
+    if (hit) return *hit;
+    if (mons.empty()) return suggested;
+    double cx = (suggested.left + suggested.right) / 2.0, cy = (suggested.top + suggested.bottom) / 2.0, bd = 1e30; const RECT* closest = &mons[0];
+    for (auto& m : mons) { double dx = cx < m.left ? m.left - cx : cx > m.right ? cx - m.right : 0, dy = cy < m.top ? m.top - cy : cy > m.bottom ? cy - m.bottom : 0; double d = dx * dx + dy * dy; if (d < bd) { bd = d; closest = &m; } }
+    return *closest;
+}
+static RECT WinDpiAdoptRect(const RECT& suggested, bool full) {   // WM_DPICHANGED: use the suggested rect / its monitor, never the stale old-monitor rect
+    if (!full) return suggested;
+    MONITORINFO mi = {sizeof mi}; RECT out = suggested;
+    if (GetMonitorInfoW(MonitorFromRect(&suggested, MONITOR_DEFAULTTONEAREST), &mi)) out = mi.rcMonitor;
+    return out;
+}
+static void WinApplyDpiChanged(HWND h, const RECT* prc) {
+    if (!h || h != g_hwnd || g_ig || IsIconic(h) || !g_visible) return;
+    if (!WinRectOk(prc)) { WinAdoptHwndPlacement(h); return; }
+    if (g_full) {
+        RECT mon = WinDpiAdoptRect(*prc, true);
+        int X = mon.left, Y = mon.top, W = mon.right - mon.left, H = mon.bottom - mon.top;
+        g_X = X; g_Y = Y; g_W = W; g_H = H;
+        SetWindowPos(h, nullptr, X, Y, W, H, SWP_NOZORDER | SWP_NOACTIVATE);
+        MenuScaleUpdate(false); Present();
+        Log(L"dpi change: full screen adopted monitor %dx%d at %d,%d", W, H, X, Y); return;
+    }
+    g_X = prc->left; g_Y = prc->top;
+    if (!g_collapsed) { g_W = prc->right - prc->left; g_H = prc->bottom - prc->top; }
+    int W = g_collapsed ? COLLAPSED_W : g_W, H = g_collapsed ? FrameHeight(FindMap(CurMap())) : g_H;
+    SetWindowPos(h, nullptr, g_X, g_Y, W, H, SWP_NOZORDER | SWP_NOACTIVATE);
+    MenuScaleUpdate(false);
+    IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y));
+    if (!g_collapsed) { IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H)); }
+    Log(L"dpi change: window adopted suggested rect %dx%d at %d,%d", W, H, g_X, g_Y);
+    Present();
+}
+static void WinApplyMiniDpiChanged(HWND h, const RECT* prc) {
+    if (!h || h != g_miniHwnd) return;
+    if (!WinRectOk(prc)) { WinAdoptMiniPlacement(h); return; }
+    g_mX = prc->left; g_mY = prc->top;
+    SetWindowPos(h, nullptr, g_mX, g_mY, g_mW, g_mH, SWP_NOZORDER | SWP_NOACTIVATE);
+    SaveMini(); if (IsWindowVisible(h)) PresentMini();
+}
 static void WinAdoptMiniPlacement(HWND h) {
     if (!h || h != g_miniHwnd || g_inPresent || g_mDrag || g_mRsz) return;
     RECT r; if (!GetWindowRect(h, &r) || r.left <= -30000) return;
@@ -153,7 +197,26 @@ static int WinSelfTest(const std::wstring& dir) {
             C(ex->r.GetRight() <= (float)W - 4.f && lock->r.X >= 8.f, L"top-right buttons stay inside the title strip");
             auto hit = [&](const Btn* b) { return HitButton((int)(b->r.X + b->r.Width / 2), (int)(b->r.Y + b->r.Height / 2)) == b->id; };
             C(hit(lock) && hit(mini) && hit(help) && hit(mn) && hit(full) && hit(ex), L"each top-right button hit-tests to its own id");
+            const Btn* quests = nullptr, *find = nullptr, *loot = nullptr;
+            for (auto& b : bs) { if (b.id == B_QUESTS) quests = &b; else if (b.id == B_FIND) find = &b; else if (b.id == B_LOOT) loot = &b; }
+            C(quests && find && loot && quests->r.X < find->r.X && find->r.GetRight() <= (float)W - 6.f && loot->r.GetRight() < quests->r.X,
+                L"Quests and Find sit on the bottom-right, Find at the far right");
         };
         checkBar(1100, 400); checkBar(760, 260); checkBar(1920, 400);
         g_collapsed = oldCol; g_curW = oldW; g_curH = oldH; }
+    {   // WM_DPICHANGED must follow the suggested rect onto the new monitor, not the stale old-monitor rect
+        RECT oldMon = {0, 0, 5120, 2088}, newMon = {5120, -14, 7040, 1066};
+        RECT stale = {2726, 200, 2726 + 1783, 200 + 1109};   // still on the 5K2K
+        RECT suggested = {5300, 40, 5300 + 1280, 40 + 800};  // Windows suggested the 1080p monitor
+        RECT adopted = WinDpiAdoptRect(suggested, false);
+        C(adopted.left == suggested.left && adopted.top == suggested.top && adopted.left >= newMon.left && adopted.left < newMon.right,
+            L"windowed DPI change adopts the suggested rect on the new monitor");
+        C(!(adopted.left == stale.left && adopted.top == stale.top), L"windowed DPI change does not keep the stale old-monitor rect");
+        RECT fullSug = {5300, 40, 6580, 840};
+        RECT fullAd = WinDpiPickMonitor(fullSug, {oldMon, newMon});
+        C(fullAd.left == newMon.left && fullAd.top == newMon.top && fullAd.right == newMon.right && fullAd.bottom == newMon.bottom,
+            L"full-screen DPI change targets the monitor of the suggested rect, not the old monitor");
+        RECT staleFull = WinDpiPickMonitor(stale, {oldMon, newMon});
+        C(staleFull.left == oldMon.left, L"a stale full-screen rect still on the old monitor is recognised as the old monitor");
+    }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 2 : 0; }
