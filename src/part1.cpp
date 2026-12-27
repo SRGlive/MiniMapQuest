@@ -1,10 +1,10 @@
-// Mini Map Quest 0.9.2 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
+// Mini Map Quest 0.9.3 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
 // It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
 // Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
 #define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
 #define MMQ_OSS 1      // open-source build: no PowerShell add-on, first-run privacy choice, map-data download
-#define MMQ_VER L"0.9.2"
-#define MMQ_VER_A "0.9.2"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
+#define MMQ_VER L"0.9.3"
+#define MMQ_VER_A "0.9.3"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -165,6 +165,7 @@ static int g_laUiDelayMs = 0; static std::string g_laUiFixture;   // --ui-lootap
 static void ApplyLootEdits(MapDef& m); static void ApplyLootTypes(MapDef& m); static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst); static int LootEditSelfTest(const std::wstring& out); static int LootE2E(const std::wstring& bus, const std::wstring& role);
 static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
+static void ApplySeasonExtracts(MapDef& m);   // v0.9.3 new tarkov.dev extracts / transits built into the exe (part_extracts.cpp)
 static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
 static void ApplyOwnNotes(MapDef& m); // data\notes\<map>.json (additive user notes/pins)
 static void ApplyOwnZones(MapDef& m); // v0.9.1 data\zones\<map>.json (custom polygon / circle zones)
@@ -257,6 +258,7 @@ static void LoadMaps() {
         ApplyLootTypes(m);   // v0.7.7: pre-filled loose-loot type tags (maps\<map>.loottypes.txt)
         ApplyLootEdits(m);
         ApplyOwnPoi(m);
+        ApplySeasonExtracts(m);   // v0.9.3
         ApplyOwnNotes(m);
         ApplyOwnZones(m);   // v0.9.1
         AssignDoorFloors(m);

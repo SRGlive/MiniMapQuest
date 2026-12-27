@@ -3209,6 +3209,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     g_menu = 0; if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 2 : 0; }
 
 static int DefaultsSelfTest(const std::wstring& outdir);   // 0.9.2, part_qsync.cpp
+static int ExtractsSelfTest(const std::wstring& outdir);   // 0.9.3, part_extracts.cpp
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); g_dir = exe; g_dir = g_dir.substr(0, g_dir.find_last_of(L'\\'));
     g_ini = g_dir + L"\\MiniMapQuest.ini"; g_log = g_dir + L"\\MiniMapQuest.log";
@@ -3326,6 +3327,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--net-selftest") == 0) { int r = NetSelfTest(argv[2], argc >= 4 && wcscmp(argv[3], L"online") == 0); GdiplusShutdown(gtok); return r; }   // v0.6.1
     if (argc >= 3 && wcscmp(argv[1], L"--stub-selftest") == 0) { int r = StubSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.0
     if (argc >= 3 && wcscmp(argv[1], L"--track-selftest") == 0) { g_raid = L"selftest"; int r = TrackSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.5.9
+    if (argc >= 3 && wcscmp(argv[1], L"--extracts-selftest") == 0) { g_noPinWrites = true; int r = ExtractsSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // 0.9.3
     if (argc >= 3 && wcscmp(argv[1], L"--defaults-selftest") == 0) { g_noPinWrites = true; int r = DefaultsSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // 0.9.2
     if (argc >= 3 && wcscmp(argv[1], L"--untar-selftest") == 0) { g_noPinWrites = true; int r = UntarSelfTest(argv[2], argc >= 4 ? std::wstring(argv[3]) : L""); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // v0.9.2
     if (argc >= 3 && wcscmp(argv[1], L"--zone-selftest") == 0) { g_noPinWrites = true; int r = ZoneSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // v0.9.1 --zone-selftest <outdir>

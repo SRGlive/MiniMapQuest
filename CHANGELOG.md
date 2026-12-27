@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.9.3
+- Map extracts updated from tarkov.dev (json.tarkov.dev map data, 2026-12-26): the new Season 2 extracts and transits are on the maps.
+  - Customs: UN Dorms V-Ex (PMC).
+  - Woods: Village Ford (PMC), Abandoned UN Post, UN Bridge V-Ex (PMC); transits: two Transit to End of the Line points.
+  - Lighthouse: Passage to Shoreline, UN Road to Reserve V-Ex (PMC).
+  - Shoreline: UN Road to North V-Ex (PMC).
+  - Interchange: Power plant transformer (Scav), Exit to Railway (PMC), Roadside Pipeline, UN Power Station V-Ex (PMC).
+  - Streets of Tarkov: UN Primorsky V-Ex (PMC). tarkov.dev also lists a shared Sewer River extract at the same spot as the existing Sewer River (PMC); it is not drawn twice.
+  - Ground Zero: UN Police Cordon V-Ex (PMC), Meat Truck Hatch.
+  - The new points are in the map-data pack (maps\<map>.poi.txt) and also built into the program, so they show with an older map-data pack and when your own POI file (data\poi\<map>.json) replaces poi.txt. A point that is already on the map is not added twice.
+  - Locked doors: tarkov.dev removed some locked trunks (Lighthouse, Shoreline, Streets of Tarkov, Ground Zero). Trunks are not part of the Locked doors layer, so the locked doors on the maps are unchanged.
+  - End of the Line: tarkov.dev now lists 2 extracts, 1 transit and 1 locked door for it, but tarkov.dev has no map image or map definition for End of the Line yet, so it is not a map in Mini Map Quest.
+- Included from 0.9.2: Loot by floor, Extracts (exits + transits) and Locked doors ON by default on a fresh install.
+- Included from 0.9.2: 10 temporary Season 2 quests (4 Peacekeeper UNTAR Control in PvP Seasonal, 6 Jaeger The Guiding Hand in PvE, PvP and PvP Seasonal), removed or linked automatically by name when the official tarkov.dev quest arrives. We are still waiting on official Season 2 quest data from tarkov.dev.
+
 ## 0.9.2
 - Defaults: Loot by floor, Extracts (exits + transits) and Locked doors are now ON by default on a fresh install and when the ini has no value for them (MiniMapQuest.ini [floors] loot_by_floor=1, [poi] mask=75). A value already saved in the ini is kept, and all three can still be switched off.
 - Temporary Season 2 quests: 10 Season 2 quests that tarkov.dev has not published yet are built in and marked as temporary (ids temp_s2_...): the 4 Peacekeeper UNTAR Control quests in the PvP Seasonal tab, and the 6 Jaeger The Guiding Hand quests in the PvE, PvP and PvP Seasonal tabs. Each has its trader, objectives and a note saying it is temporary.
