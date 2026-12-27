@@ -84,7 +84,7 @@ static void WinAdoptHwndPlacement(HWND h) {   // Windows moved / snapped / Win+S
         g_X = X; g_Y = Y; g_W = W; g_H = H; MenuScaleUpdate(false); Present(); return;
     }
     bool moved = r.left != g_X || r.top != g_Y;
-    bool sized = g_customSize && !g_collapsed && (nw != g_curW || nh != g_curH) && g_curW > 0;
+    bool sized = !g_full && !g_collapsed && (nw != g_curW || nh != g_curH) && g_curW > 0;
     if (!moved && !sized) return;
     g_X = r.left; g_Y = r.top;
     if (sized) { g_W = nw; g_H = nh; IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H)); }

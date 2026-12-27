@@ -46,12 +46,13 @@ Ctrl+Z                   Undo the last track edit (up to 30)
 F1                       Help overlay with every key (F1 or Esc closes)
 ```
 
-The main map opens full screen on the monitor chosen in the tray (Full screen monitor). Map Control
-or the tray > Custom window size turns on a resizable window; drag the corner grip then. Top right:
-yellow Mini, ? (Getting started), minimise, exit.
+The main map opens full screen on the monitor chosen in the tray (Full screen monitor). The Full
+Screen button in the top bar turns that off; the window is then resizable, and its size and
+position are saved. Top right: Numpad Lock, Full Screen, yellow Mini, ? (Getting started),
+minimise, exit. Numpad Lock disables numpad and laptop map keys together (default unlocked).
 
-Bottom buttons: Loot, POI, Spawns, Lyr, Map Control (map list and custom window size are in this
-menu), Zoom, Markers (Clear pins, Clear track, Clear multiplayer pins), Quests, Multiplayer.
+Bottom buttons: Loot, POI, Spawns, Lyr, Map Control (map list, full screen and Numpad Lock are in
+this menu), Zoom, Markers (Clear pins, Clear track, Clear multiplayer pins), Quests, Multiplayer.
 Clear multiplayer pins removes teammates' pins only. The Getting
 started window opens on every launch until you tick "Don't show this on startup". The ? button
 still opens it after that. Hover a button for a tooltip. Floor buttons on the right switch floors
@@ -134,8 +135,9 @@ OBS mode is on out of the box: the windows are plain so OBS Window Capture can s
 
 The **Map Control** button on the bottom bar (next to Multiplayer) opens one panel. Pick one scheme.
 Only that scheme is registered. Numpad is the default and is unchanged. Choosing Laptop turns the
-numpad keys off until you switch back. The same panel toggles the mini HUD, the in-game map and sync
-zoom (the Mini button on the bar is the same mini HUD switch).
+numpad keys off until you switch back. The same panel toggles the mini HUD, the in-game map, sync
+zoom, full screen and Numpad Lock (the Mini button on the top bar is the same mini HUD switch).
+Numpad Lock disables both the numpad keys and the laptop keys until you unlock it.
 
 ```
 Numpad (NumLock on)                      Laptop (arrow keys)
