@@ -543,11 +543,13 @@ static void DrawSpawnIcon(Graphics& g, int c, float x, float y, Color col) {
 
 // ---- buttons (bottom strip; in collapsed mode the single strip holds title + Show + Shots)
 enum { B_NONE = 0, B_HIDE, B_ALL, B_L0, B_L4 = B_L0 + 4, B_ZOOM, B_MAP, B_CLEAR, B_SHOTS, B_SHOW, B_T1, B_T2, B_T3, B_EXITS, B_BTR, B_SPAWNS, B_DOORS, B_LOOT, B_POI,
-       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_NLOCK = 2163, B_AUTOSAVE = 2164, B_OPENSAVE = 2165, B_CLRSAVE = 2166, B_CLRSHOTMK = 2167, B_FIND = 2168, B_SOS = 2169, B_EXTF0 = 2170, B_SOSFOOD = 2175, B_SOSWATER = 2176, B_SOSHEALTH = 2177, B_SOSCLEAR = 2178, B_EXTNAVCLR = 2179 /* + 0 All, 1 PMC, 2 Scav, 3 Transit */, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
+       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_NLOCK = 2163, B_AUTOSAVE = 2164, B_OPENSAVE = 2165, B_CLRSAVE = 2166, B_CLRSHOTMK = 2167, B_FIND = 2168, B_SOS = 2169, B_EXTF0 = 2170, B_SOSFOOD = 2175, B_SOSWATER = 2176, B_SOSHEALTH = 2177, B_SOSCLEAR = 2178, B_EXTNAVCLR = 2179, B_STORAGE = 2180, B_STCAP = 2181, B_STTRIM = 2182, B_STCLREFT = 2183, B_STCLRPIN = 2184 /* + 0 All, 1 PMC, 2 Scav, 3 Transit */, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
 static bool g_qlOn = false, g_qlRoute = true, g_qlActive = false;   // [mini] quick_locate / quick_locate_route; category below
 static int g_qlCat = 0, g_qlRank = 0, g_qlPt = -1;   // g_qlCat: loot layer, or -1 = Teammate
 static std::wstring g_qlMap, g_qlBuddy;
-static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 11 = SOS; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
+static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 11 = SOS; 12 = Storage; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
+static void StorageLoad(); static void StorageTick(); static bool StorageOverCap(); static std::wstring StorageAlertText();
+static std::wstring StorageLine(int which); static void StorageClearAsk(bool eft); static void StorageCycleCap(); static void StorageToggleTrim(); static int StorageSelfTest(const std::wstring& outdir);
 static bool g_findOn = false;   // Find loot panel (part_find.cpp)
 static int g_sos = -1;   // SOS emergency track: -1 off, 0 Food, 1 Water, 2 Health (FC_* in part_find.cpp)
 static void FindOpen(bool on); static bool FindKey(WPARAM w); static bool FindChar(wchar_t c); static bool FindClick(int x, int y);
@@ -888,7 +890,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         return v; }
     if (g_menu == 4) {
         for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
-        float pw = 380, ph = 30 + 11 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
+        float pw = 380, ph = 30 + 12 * rh + 16, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_MK_TRACK, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Tracks (default)", L"", Color(255, 90, 230, 255), g_markerMode == 0, -5});
         v.push_back({B_MK_PINS, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Pins", L"", Color(255, 255, 176, 70), g_markerMode == 1, -5});
         v.push_back({B_MK_OFF, RectF(px + 6, py + 30 + 2 * rh, pw - 12, rh - 1), L"Off (pause capture)", L"", Color(255, 180, 180, 186), g_markerMode == 2, -5});
@@ -900,6 +902,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         v.push_back({B_OPENSAVE, RectF(px + 6, py + 32 + 8 * rh, pw - 12, rh - 1), L"Open save location", L"Open the raid save folder in Explorer. Tray > Raid saves can change the folder.", Color(255, 180, 210, 255), false, -6});
         v.push_back({B_CLRSAVE, RectF(px + 6, py + 32 + 9 * rh, pw - 12, rh - 1), g_mkArm == 1 ? L"Click again to clear save location" : L"Clear save location", L"Two clicks while this menu stays open. Raid backup items go to the Recycle Bin. The save folder itself is kept.", g_mkArm == 1 ? Color(255, 255, 90, 80) : Color(255, 255, 140, 110), false, -6});
         v.push_back({B_CLRSHOTMK, RectF(px + 6, py + 32 + 10 * rh, pw - 12, rh - 1), g_mkArm == 2 ? L"Click again to clear Tarkov screenshots" : L"Clear Tarkov screenshot folder", L"Two clicks while this menu stays open. Direct .png / .jpg / .jpeg files go to the Recycle Bin.", g_mkArm == 2 ? Color(255, 255, 90, 80) : Color(255, 255, 140, 110), false, -6});
+        v.push_back({B_STORAGE, RectF(px + 6, py + 32 + 11 * rh, pw - 12, rh - 1), L"Storage / Screenshots", L"Screenshot folder sizes, the storage cap, auto-trim, and the two clear buttons.", Color(255, 180, 210, 255), StorageOverCap(), -6});
         return v; }
     if (g_menu == 10) {   // Map Control: one scheme (numpad / laptop / custom), that scheme's bindings, map-feature toggles. Two columns: settings left, Map list right; the screenshot note goes under the taller column.
         for (auto& b : bs) if (b.id == B_MAPCTRL) anchor = b.r;
@@ -969,6 +972,18 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear selected", L"Uncheck every selected extract on this map. The menu stays open.", Color(255, 220, 220, 225), false, -6});
         v.push_back({B_EXTNAVCLR, RectF(px + 6, py + 30 + 6 * rh, pw - 12, rh - 1), L"Clear nav", L"Unpin extract quick-navigation targets on this map. The menu stays open.", Color(255, 120, 230, 150), ExtNavCount(m) > 0, -6});
         for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (7 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"Click to check or uncheck. The Extracts menu stays open.", PCOL[ex[i]->kind], ExtIsSel(m, ex[i]->text), -5});
+        return v; }
+    if (g_menu == 12) {   // Storage / Screenshots
+        for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
+        StorageTick();
+        float pw = 420, ph = 30 + 7 * rh + 12, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
+        v.push_back({B_PANEL, RectF(px + 6, py + 30, pw - 12, rh - 1), StorageLine(0), L"Live Escape from Tarkov screenshots folder", Color(255, 220, 220, 225), false, -6});
+        v.push_back({B_PANEL, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), StorageLine(1), L"Mini Map Quest pin_backups / raid save folder", Color(255, 220, 220, 225), false, -6});
+        v.push_back({B_STCAP, RectF(px + 6, py + 30 + 2 * rh, pw - 12, rh - 1), StorageLine(2), L"Click to cycle the per-folder cap: 5, 10, 20 GB. Saved in [storage] cap_gb.", Color(255, 255, 210, 90), StorageOverCap(), -6});
+        v.push_back({B_STTRIM, RectF(px + 6, py + 30 + 3 * rh, pw - 12, rh - 1), StorageLine(3), L"Off = alert only. On = delete oldest screenshot images until under the cap. Saved in [storage] auto_trim.", Color(255, 180, 220, 160), false, -5});
+        v.push_back({B_STCLREFT, RectF(px + 6, py + 30 + 4 * rh, pw - 12, rh - 1), L"Clear EFT Screenshots", L"Asks first. Deletes only .png / .jpg / .jpeg files in the EFT Screenshots folder.", Color(255, 255, 140, 110), false, -6});
+        v.push_back({B_STCLRPIN, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear MMQ Pin Backups", L"Asks first. Deletes only screenshot images and empty raid folders inside pin_backups.", Color(255, 255, 140, 110), false, -6});
+        v.push_back({B_PANEL, RectF(px + 6, py + 30 + 6 * rh, pw - 12, rh - 1), StorageOverCap() ? L"Over the storage cap" : L"Under the storage cap", L"", StorageOverCap() ? Color(255, 255, 170, 80) : Color(255, 160, 200, 160), false, -6});
         return v; }
     if (g_menu == 11) {   // SOS: Food / Water / Health / Clear
         for (auto& b : bs) if (b.id == B_SOS) anchor = b.r;
@@ -1104,7 +1119,7 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
             { Pen dv(Color(255, 60, 62, 70), 1.f); g.DrawLine(&dv, p.X + g_mc10DivX, p.Y + g_mc10DivTop - sy, p.X + g_mc10DivX, p.Y + g_mc10DivBot - sy); }   // subtle divider between the settings column and the Map column
             g.DrawString(L"Screenshots are not taken for you. Pressing that key from inside Mini Map Quest would send input into Tarkov, and MMQ never does that. Press your screenshot key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside the app.", -1, &fs, (g_menuNoteR = RectF(p.X + 8, p.Y + g_mc10NoteY - sy, p.Width - 20, 50), g_menuNoteOn = true, g_menuNoteR), nullptr, &gb); g.Restore(fs0); }
         DrawMenuScrollHint(g, p); return; }
-    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 11 ? L"SOS" : g_menu == 4 ? L"Markers" : g_menu == 9 ? L"Multiplayer" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
+    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 11 ? L"SOS" : g_menu == 12 ? L"Storage / Screenshots" : g_menu == 4 ? L"Markers" : g_menu == 9 ? L"Multiplayer" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
     for (auto& b : items) {
         bool hov = b.id == g_hover;
         if (b.id == B_MALL || b.id == B_MNONE || b.id == B_SPALL || b.id == B_SPNONE) { SolidBrush br(hov ? Color(255, 70, 72, 78) : Color(255, 44, 46, 52)); g.FillRectangle(&br, b.r); Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r);
@@ -1179,6 +1194,7 @@ static std::wstring HeadText(MapDef* m) {
       else if (sel.size() > 1) { const Poi* e = ExtSel(m); std::wstring d = ExtDist(m); s += L"   \u25B6 " + std::to_wstring(sel.size()) + L" extracts" + (e ? L"  nearest " + e->text : L"") + (d.empty() ? L"" : L"  " + d); } }
     s += MpHeadSuffix();   // v0.6.1
     if (!g_notice.empty() && GetTickCount64() < g_noticeUntil) s += L"   - " + g_notice;
+    if (StorageOverCap()) s += L"   - " + StorageAlertText();
     return s;
 }
 
@@ -1762,6 +1778,31 @@ static void QlCycleCat() {
     int cur = L_COUNT; for (int i = 0; i <= L_COUNT; i++) if (seq[i] == g_qlCat) cur = i;
     g_qlCat = seq[(cur + 1) % (L_COUNT + 1)]; g_qlActive = false; g_qlPt = -1; g_qlRank = 0; g_qlBuddy.clear(); g_qlMap.clear(); SaveQl();
     Notice(std::wstring(L"Quick Locate: ") + (g_qlCat < 0 ? L"Teammate" : LTITLE[g_qlCat])); }
+static bool MiniInside(int W, int H, float x, float y);
+static bool MiniCtrlOverlap(float x, float y, float pad) {
+    RectF a(x - pad, y - pad, pad * 2.f, pad * 2.f);
+    for (int i = 0; i < MC_N; i++) if (g_mCtrl[i].Width > 1.f && g_mCtrl[i].IntersectsWith(a)) return true;
+    if (g_mFlR.Width > 1.f && g_mFlR.IntersectsWith(a)) return true;
+    if (g_mLbfR.Width > 1.f && g_mLbfR.IntersectsWith(a)) return true;
+    return false;
+}
+static bool MiniNavArrowPos(int W, int H, float sx, float sy, float inset, float& ax, float& ay, float& ux, float& uy) {
+    float cx = W / 2.f, cy = H / 2.f, dx = sx - cx, dy = sy - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy));
+    ux = dx / len; uy = dy / len; ax = cx; ay = cy;
+    for (float t = 1.f; t < (float)std::max(W, H); t += 0.75f) {
+        float x = cx + ux * t, y = cy + uy * t;
+        if (!MiniInside(W, H, x, y)) break;
+        ax = x; ay = y;
+    }
+    for (int k = 0; k < 8; k++) {
+        float ix = ax - ux * inset, iy = ay - uy * inset;
+        if (!MiniInside(W, H, ix, iy)) break;
+        ax = ix; ay = iy;
+        if (!MiniCtrlOverlap(ax, ay, 12.f)) break;
+        inset = 8.f;   // still on a control: keep stepping inward
+    }
+    return MiniInside(W, H, ax, ay);
+}
 static bool MiniInside(int W, int H, float x, float y) {
     if (x < 1.f || y < 1.f || x > W - 1.f || y > H - 1.f) return false;
     if (g_mShape == 1) return true;
@@ -2619,7 +2660,7 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_NLOCK = 265, ID_MCTRLSHOW = 264, ID_MENUSIZE0 = 270, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229, ID_QAUTOSYNC = 240, ID_QPASTLOGS = 241, ID_AUTOSAVE = 280, ID_SAVESET = 281, ID_SAVEOPEN = 282, ID_SAVERESET = 283, ID_SAVESTAT = 284, ID_LIMOFF = 285, ID_LIM5 = 286, ID_LIM10 = 287, ID_LIM20 = 288 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_NLOCK = 265, ID_MCTRLSHOW = 264, ID_MENUSIZE0 = 270, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229, ID_QAUTOSYNC = 240, ID_QPASTLOGS = 241, ID_AUTOSAVE = 280, ID_SAVESET = 281, ID_SAVEOPEN = 282, ID_SAVERESET = 283, ID_SAVESTAT = 284, ID_LIMOFF = 285, ID_LIM5 = 286, ID_LIM10 = 287, ID_LIM20 = 288, ID_STORAGE = 289 };
 static int LootApiSelfTest(const std::wstring& outdir, const std::wstring& fixture, bool live, bool real); static int MapDataDownloadSelfTest(const std::wstring& outdir);   // part_lootapi.cpp
 static std::wstring BackupSizeText();   // part_recap.cpp
 static void TrayMenu() {
@@ -2660,6 +2701,7 @@ static void TrayMenu() {
         std::wstring cap = g_backupLimitGb ? (L"Size limit: " + std::to_wstring(g_backupLimitGb) + L" GB" + (g_backupLimitAuto ? L" (auto-delete)" : L" (warn only)")) : L"Size limit: Off";
         AppendMenuW(sm, MF_POPUP, (UINT_PTR)lm, cap.c_str()); }
       AppendMenuW(m, MF_POPUP, (UINT_PTR)sm, L"Raid saves"); }
+    AppendMenuW(m, MF_STRING, ID_STORAGE, StorageOverCap() ? L"Storage / Screenshots  (over cap)" : L"Storage / Screenshots");
     { HMENU fm = CreatePopupMenu(); AppendMenuW(fm, MF_STRING | (g_fsMon.empty() ? MF_CHECKED : 0), ID_FSFOLLOW, L"Follow the mini HUD / map window");
         auto mons = Monitors(); for (size_t i = 0; i < mons.size() && i < 9; i++) { wchar_t t[160]; const RECT& r = mons[i].second;
             swprintf(t, 160, L"Monitor %d  %ldx%ld at %ld,%ld%ls", (int)i + 1, r.right - r.left, r.bottom - r.top, r.left, r.top, i == 0 ? L"  (primary)" : L"");
@@ -2936,7 +2978,12 @@ static void OnButton(int id) {
     if (id == B_QCLEAR) { g_menu = 0; WatchOutside(); QuestViewEnd(L"Clear quest button", true); return; }
     if (id == B_LAYERS) { g_menu = g_menu == 7 ? 0 : 7; WatchOutside(); Present(); return; }
     if (id == B_MAPCTRL) { g_menu = g_menu == 10 ? 0 : 10; WatchOutside(); Present(); return; }
-    if (id == B_TRACK) { if (g_collapsed) { SetMarkerMode((g_markerMode + 1) % 3); return; } g_menu = g_menu == 4 ? 0 : 4; WatchOutside(); Present(); return; }
+    if (id == B_TRACK) { if (g_collapsed) { SetMarkerMode((g_markerMode + 1) % 3); return; } g_menu = g_menu == 4 ? 0 : 4; g_mkArm = 0; WatchOutside(); Present(); return; }
+    if (id == B_STORAGE) { g_menu = 12; WatchOutside(); Present(); return; }
+    if (id == B_STCAP) { StorageCycleCap(); g_menu = 12; Present(); return; }
+    if (id == B_STTRIM) { StorageToggleTrim(); g_menu = 12; Present(); return; }
+    if (id == B_STCLREFT) { StorageClearAsk(true); g_menu = 12; Present(); return; }
+    if (id == B_STCLRPIN) { StorageClearAsk(false); g_menu = 12; Present(); return; }
     if (id == B_MK_TRACK || id == B_MK_PINS || id == B_MK_OFF) { SetMarkerMode(id == B_MK_TRACK ? 0 : id == B_MK_PINS ? 1 : 2); return; }
     if (id >= B_SCH0 && id < B_SCH0 + 3) { SetScheme(id - B_SCH0); Present(); return; }   // popup stays open
     if (id == B_CKRESET) { ResetCustom(); Present(); return; }
@@ -3167,6 +3214,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         else if (id == ID_LIM5) BackupLimitAsk(5);
         else if (id == ID_LIM10) BackupLimitAsk(10);
         else if (id == ID_LIM20) BackupLimitAsk(20);
+        else if (id == ID_STORAGE) { g_menu = 12; WatchOutside(); Present(); }
         else if (id == ID_INGAME) IngameSet(!g_ig, L"tray / --ingame");
         else if (id == ID_CYCLE) { if (g_ig) IngameSet(false, L"tray cycle"); NumFullToggle(); }
         else if (id == ID_FSFOLLOW) { g_fsMon.clear(); IniSet(L"overlay", L"fs_monitor", L"follow"); Notice(L"full screen: follows the mini HUD / map window"); Present(); }
@@ -3204,6 +3252,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_TIMER:
         if (w == 30) { MpOnTimer(); return 0; }
         if (w == 43) { MiniReleaseTick(); return 0; }
+        if (w == 44) { StorageTick(); if (StorageOverCap()) Present(); return 0; }
         if (w == 41) { KillTimer(h, 41); LootApiStart(); return 0; }
         if (w == 42) { KillTimer(h, 42); TrayMenu(); return 0; }
         if (w == 31) { KillTimer(h, 31); WinOnDisplayChange(); return 0; }
@@ -3542,7 +3591,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--export-mapdata") == 0) { std::wstring e, info; g_dlRoot = g_dir; bool ok = OssExportZip(g_dir, argv[2], e, info); Log(L"export map data: %ls %ls", ok ? info.c_str() : e.c_str(), argv[2]); GdiplusShutdown(gtok); return ok ? 0 : 1; }
     WriteDefaultIni(); LoadMaps();
     g_W = (int)IniD(L"overlay", L"width", 760); g_maxH = (int)IniD(L"overlay", L"max_height", 900); g_H = (int)IniD(L"overlay", L"height", 0); g_X = (int)IniD(L"overlay", L"x", -1); g_Y = (int)IniD(L"overlay", L"y", -1);
-    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_autoSaveRaid = IniD(L"pins", L"auto_save_raid", 1) != 0; BackupLimitLoad(); g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 1) != 0; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 1) != 0;   // 0.9.2: Loot by floor ON by default when the key is missing; an explicit 0 in the ini is kept
+    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_autoSaveRaid = IniD(L"pins", L"auto_save_raid", 1) != 0; BackupLimitLoad(); StorageLoad(); g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 1) != 0; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 1) != 0;   // 0.9.2: Loot by floor ON by default when the key is missing; an explicit 0 in the ini is kept
     g_mini = IniD(L"mini", L"on", 0) != 0; g_mX = (int)IniD(L"mini", L"x", -1); g_mY = (int)IniD(L"mini", L"y", -1); g_mW = std::clamp((int)IniD(L"mini", L"w", 260), 120, 1200); g_mH = std::clamp((int)IniD(L"mini", L"h", 260), 120, 1200);
     { std::wstring sh = Lower(IniGet(g_ini, L"mini", L"shape", g_iniFresh ? L"square" : L"circle")); for (int i = 0; i < 4; i++) if (sh == MSHAPE[i]) g_mShape = i; }
     g_mZoom = ZOOMS[ZoomIndex((int)IniD(L"mini", L"zoom", 4))]; g_mOpacity = std::clamp(IniD(L"mini", L"opacity", 0.9), 0.3, 1.0);
@@ -3698,7 +3747,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (IniGet(g_ini, L"quests", L"autosync", L"").empty()) IniSet(L"quests", L"autosync", L"1");   // questsync: on by default, visible in the ini
     g_logsDir = FindLogsDir(); Log(L"EFT logs: %ls", g_logsDir.empty() ? L"(not found)" : g_logsDir.c_str());
     DetectFromLogs(); LoadPins(FindMap(CurMap()) ? CurMap() : L""); CenterOnLatest(FindMap(CurMap())); ScanScreenshots(true);
-    SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr);
+    SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr); SetTimer(g_hwnd, 44, 15000, nullptr); StorageTick();
     WinClampMain(L"start", false, false);   // v0.6.6: the saved position may belong to a monitor layout that no longer exists
     { bool oldCustom = IniGet(g_ini, L"overlay", L"custom_size", L"") == L"1"; bool wantFull = !oldCustom && IniGet(g_ini, L"overlay", L"fullscreen", L"1") != L"0";
       if (wantFull && !g_collapsed && !g_mini) { g_full = false; g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); }   // full screen unless fullscreen=0 (or an old custom_size=1 ini)

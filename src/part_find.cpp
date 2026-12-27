@@ -106,6 +106,14 @@ static std::wstring SosHoverSuffix(const LPoint& p) {
     const wchar_t* mode = g_sos == FC_FOOD ? L"food" : g_sos == FC_WATER ? L"water" : L"health";
     return std::wstring(L" (") + SOS_TIERN[tier] + L" " + mode + L")";
 }
+static bool SosRingDashed(int tier) { return tier == SOS_LOW; }   // High and Medium stay solid; only Low is dashed
+static int SosVisibleCap() { return 12; }
+static bool SosFloorFade(const MapDef* m, const LPoint& p, bool& fade) {
+    fade = false; if (!m || m->floors.empty()) return true;
+    if (p.fl == CurFloor(m)) return true;
+    if (g_lootByFloor) return false;   // same rule as loot markers: hide other floors
+    fade = true; return true;          // loot-by-floor off: keep the ring, but fade it
+}
 static int FindTier(int cat, const LPoint& p) {   // 0 primary, 1 secondary, -1 no match
     const std::wstring& n = p.text;
     auto any = [&](const wchar_t* const* t, int ntok) { for (int i = 0; i < ntok; i++) if (FindNameHas(n, t[i])) return true; return false; };
@@ -229,18 +237,26 @@ static void SosSet(int cat) {
     Present(); if (g_mini) PresentMini();
 }
 static void SosClear() { g_sos = -1; g_sosHits.clear(); g_sosTier.clear(); Notice(L"SOS: off"); Present(); if (g_mini) PresentMini(); }
+static int SosDrawnCount(MapDef* m) {
+    if (!m) return 0; int n = 0, cap = std::min(SosVisibleCap(), (int)g_sosHits.size());
+    for (int k = 0; k < cap; k++) { int i = g_sosHits[k]; if (i < 0 || i >= (int)m->pts.size()) continue; bool fade = false; if (SosFloorFade(m, m->pts[i], fade)) n++; }
+    return n;
+}
 static void SosDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
-    int n = (int)g_sosHits.size();
+    int n = std::min(SosVisibleCap(), (int)g_sosHits.size());   // score every candidate, draw only the 12 best
     for (int k = n - 1; k >= 0; k--) {
         int i = g_sosHits[k]; if (i < 0 || i >= (int)m->pts.size()) continue;
-        auto& p = m->pts[i]; double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
-        bool best = k == 0; int tier = k < (int)g_sosTier.size() ? g_sosTier[k] : SOS_LOW;
+        auto& p = m->pts[i]; bool fade = false; if (!SosFloorFade(m, p, fade)) continue;
+        double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
+        bool best = k == 0; int tier = k < (int)g_sosTier.size() ? g_sosTier[k] : SosChanceTier(g_sos, p);
         float R = best ? (mini ? 10.f : 14.f) : (mini ? 6.f : 9.f);
-        Color col = best ? Color(255, 255, 196, 40) : (tier == SOS_LOW ? Color(120, 255, 186, 70) : Color(210, 255, 186, 70));
-        if (best) { Pen glow(Color(90, 255, 180, 40), mini ? 6.f : 8.f); g.DrawEllipse(&glow, sx - R - 3, sy - R - 3, 2 * (R + 3), 2 * (R + 3)); }
-        Pen sh(Color(best ? 180 : 110, 0, 0, 0), best ? 3.4f : 2.0f); g.DrawEllipse(&sh, sx - R, sy - R, 2 * R, 2 * R);
-        Pen rp(col, best ? 2.2f : 1.4f); if (!best && tier == SOS_LOW) rp.SetDashStyle(DashStyleDash);
+        BYTE a = fade ? 90 : 255;
+        Color col = best ? Color(a, 255, 196, 40) : (tier == SOS_LOW ? Color(fade ? 70 : 120, 255, 186, 70) : Color(fade ? 90 : 210, 255, 186, 70));
+        if (best) { Pen glow(Color(fade ? 40 : 90, 255, 180, 40), mini ? 6.f : 8.f); g.DrawEllipse(&glow, sx - R - 3, sy - R - 3, 2 * (R + 3), 2 * (R + 3)); }
+        Pen sh(Color(fade ? 70 : (best ? 180 : 110), 0, 0, 0), best ? 3.4f : 2.0f); g.DrawEllipse(&sh, sx - R, sy - R, 2 * R, 2 * R);
+        Pen rp(col, best ? 2.2f : 1.4f); if (SosRingDashed(tier)) rp.SetDashStyle(DashStyleDash);   // Low, including a Low winner
         g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R);
+        if (best && tier == SOS_LOW) Text(g, L"Low", sx + R + 3.f, sy - 7.f, mini ? 9.f : 11.f, Color(a, 255, 210, 90), true);
     }
 }
 static void FindDrawHits(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini, const std::vector<int>& hits, bool btr) {
@@ -311,15 +327,10 @@ static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H) {
     EdgeGlowDrawOne(g, W, H, sx, sy, gold);   // amber edge / corner glow
     bool inside = sx >= 8.f && sy >= 8.f && sx < W - 8.f && sy < H - 8.f && MiniInside(W, H, sx, sy);
     if (inside) return;   // player is on the target: the map ring is enough
-    float cx = W / 2.f, cy = H / 2.f, dx = sx - cx, dy = sy - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy));
-    float ux = dx / len, uy = dy / len, ax = cx, ay = cy;
-    for (float t = 1.f; t < (float)std::max(W, H); t += 0.75f) {
-        float x = cx + ux * t, y = cy + uy * t;
-        if (!MiniInside(W, H, x, y)) break;
-        ax = x; ay = y;
-    }
+    float ux = 0, uy = 0, ax = 0, ay = 0;
+    if (!MiniNavArrowPos(W, H, sx, sy, 18.f, ax, ay, ux, uy)) return;
     float px = -uy, py = ux;   // same triangle as the Extract off-screen arrow, pointed straight at the target
-    PointF tri[3] = {{ax + ux * 9.f, ay + uy * 9.f}, {ax - ux * 5.f + px * 7.f, ay - uy * 5.f + py * 7.f}, {ax - ux * 5.f - px * 7.f, ay - uy * 5.f - py * 7.f}};
+    PointF tri[3] = {{ax + ux * 8.f, ay + uy * 8.f}, {ax - ux * 5.f + px * 6.5f, ay - uy * 5.f + py * 6.5f}, {ax - ux * 5.f - px * 6.5f, ay - uy * 5.f - py * 6.5f}};
     SolidBrush fb(gold); Pen o(Color(230, 40, 28, 0), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
 }
 static int FindSelfTest(const std::wstring& outdir) {
@@ -388,6 +399,21 @@ static int FindSelfTest(const std::wstring& outdir) {
     C(FindTier(FC_TECH, pc) == 0 && FindTier(FC_VAL, safe) == 0, L"Tech matches PC Block; Valuables matches Safe");
     C(FindHas(Lower(L"Ration Supply Crate"), L"ration") && FindHas(Lower(L"Dead Scav"), L"dead scav"), L"container-name substring matching");
     C(EdgeGlowSector(0.f, -1.f) == 0 && EdgeGlowSector(1.f, 0.f) == 2 && EdgeGlowSector(-0.7071f, -0.7071f) == 7, L"8-direction sectors: N, E, NW");
+    C(!SosRingDashed(SOS_HIGH) && !SosRingDashed(SOS_MED) && SosRingDashed(SOS_LOW), L"SOS rings: High and Medium solid, Low dashed");
+    C(SosChanceTier(FC_FOOD, ground) == SOS_MED && !SosRingDashed(SosChanceTier(FC_FOOD, ground)), L"Ground Cache in Food mode is Medium and draws a solid ring");
+    C(SosRingDashed(SOS_LOW), L"a Low-tier SOS winner uses a dashed ring");
+    { MapDef* ic = FindMap(L"interchange"); if (!ic) ic = FindMap(L"customs"); if (ic) { std::wstring old = g_manual; g_manual = ic->key; bool oldL = g_lootByFloor;
+        SosSet(FC_FOOD); C((int)g_sosHits.size() > 12 && SosDrawnCount(ic) <= 12, L"SOS draws at most the 12 best-scoring rings");
+        MapDef* flm = FindMap(L"customs"); if (flm && !flm->floors.empty()) { g_manual = flm->key; int other = 0;
+            SetFloor(flm, other, L"self test"); g_lootByFloor = true; SosSet(FC_FOOD); if (g_sos != FC_FOOD) SosSet(FC_FOOD);
+            bool hid = true; int cap = std::min(12, (int)g_sosHits.size());
+            for (int k = 0; k < cap; k++) { bool fade = false; auto& p = flm->pts[g_sosHits[k]]; if (p.fl != CurFloor(flm) && SosFloorFade(flm, p, fade)) hid = false; }
+            C(hid && SosDrawnCount(flm) <= 12, L"loot-by-floor hides SOS rings on other floors");
+            g_lootByFloor = false; bool faded = false; LPoint off; off.fl = -1; if (CurFloor(flm) == -1) off.fl = 0; SosFloorFade(flm, off, faded); C(faded, L"with loot-by-floor off, other-floor SOS rings fade");
+            SetFloor(flm, -1, L"self test");
+        }
+        g_lootByFloor = oldL; SosClear(); g_manual = old; } }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
+    fails += StorageSelfTest(outdir);
     return fails ? 1 : 0;
 }

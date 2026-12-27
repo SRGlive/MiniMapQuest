@@ -387,3 +387,158 @@ static int RecapSelfTest(const std::wstring& dir) {
     IniSet(L"recap", L"preset", L""); std::wstring pr2 = RcFilterSpec(L"preset"); C(pr2.rfind(L"flt=current", 0) == 0, L"empty preset falls back to current filters");
     g_layers = 0; g_poi = 3; for (int i = 0; i < LY_COUNT; i++) g_ly[i].on = true; RecapApplyFilter(L"flt=minimal,0,11,49"); C(g_poi == 11 && g_ly[LY_TRACK].on && g_ly[LY_POI].on && g_ly[LY_EXTRACTS].on && !g_ly[LY_LOOT].on && !g_ly[LY_SPAWNS].on && !g_ly[LY_PINS].on && g_trackOn, L"the renderer applies a filter spec to the layer switches");
     g_ini = ini; g_dir = dsave; if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 1 : 0; }
+
+// ---- screenshot storage limiter: EFT Screenshots + MMQ pin_backups
+static int g_storeCapGb = 10; static bool g_storeTrim = false;
+struct StoreStat { int files = 0; ULONGLONG bytes = 0; std::wstring path; bool ok = false; };
+static StoreStat g_storeEft, g_storePin; static ULONGLONG g_storeTick = 0;
+static bool StorageImageName(const std::wstring& name) {
+    std::wstring ln = Lower(name); size_t d = ln.find_last_of(L'.'); if (d == std::wstring::npos) return false;
+    std::wstring ext = ln.substr(d); return ext == L".png" || ext == L".jpg" || ext == L".jpeg";
+}
+static bool StorageLooksOk(const std::wstring& dir, bool eft) {
+    std::wstring s = Lower(RcLowerNorm(dir));
+    if (eft) return s.find(L"screenshot") != std::wstring::npos;
+    size_t sl = s.find_last_of(L'\\'); std::wstring leaf = sl == std::wstring::npos ? s : s.substr(sl + 1);
+    return leaf.find(L"pin_backups") != std::wstring::npos;
+}
+static bool StorageFolderOk(const std::wstring& dir, bool eft, std::wstring* why) {
+    if (eft) { if (!ClearShotsFolderOk(dir, why)) return false; }
+    else { if (!ClearBackupFolderOk(dir, why)) return false; }
+    if (!StorageLooksOk(dir, eft)) { if (why) *why = eft ? L"the folder does not look like a Screenshots folder" : L"the folder does not look like a pin_backups folder"; return false; }
+    return true;
+}
+static bool StorageLocked(const std::wstring& path) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h != INVALID_HANDLE_VALUE) { CloseHandle(h); return false; }
+    DWORD e = GetLastError(); return e == ERROR_SHARING_VIOLATION || e == ERROR_LOCK_VIOLATION;
+}
+struct StoreFile { std::wstring path; ULONGLONG size = 0; FILETIME written{}; };
+static void StorageCollect(const std::wstring& dir, bool recurse, std::vector<StoreFile>& out) {
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
+    do {
+        if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;
+        std::wstring p = dir + L"\\" + fd.cFileName;
+        if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) { if (recurse) StorageCollect(p, true, out); continue; }
+        if (!StorageImageName(fd.cFileName)) continue;
+        StoreFile f; f.path = p; f.size = ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; f.written = fd.ftLastWriteTime; out.push_back(f);
+    } while (FindNextFileW(h, &fd));
+    FindClose(h);
+}
+static StoreStat StorageScan(const std::wstring& dir, bool eft) {
+    StoreStat s; s.path = dir; std::wstring why; if (!StorageFolderOk(dir, eft, &why)) return s;
+    std::vector<StoreFile> v; StorageCollect(dir, !eft, v); s.ok = true; s.files = (int)v.size(); for (auto& f : v) s.bytes += f.size; return s;
+}
+static void StorageLoad() {
+    int gb = (int)IniD(L"storage", L"cap_gb", 10); g_storeCapGb = (gb == 5 || gb == 10 || gb == 20) ? gb : 10;
+    if (IniGet(g_ini, L"storage", L"cap_gb", L"").empty()) IniSet(L"storage", L"cap_gb", L"10");
+    if (IniGet(g_ini, L"storage", L"auto_trim", L"").empty()) IniSet(L"storage", L"auto_trim", L"0");
+    g_storeTrim = IniD(L"storage", L"auto_trim", 0) != 0;
+}
+static int StorageDeleteOldest(const std::wstring& dir, bool eft, ULONGLONG cap, int& skipped) {
+    skipped = 0; std::wstring why; if (!StorageFolderOk(dir, eft, &why)) return 0;
+    std::vector<StoreFile> v; StorageCollect(dir, !eft, v);
+    std::sort(v.begin(), v.end(), [](const StoreFile& a, const StoreFile& b) { LONG c = CompareFileTime(&a.written, &b.written); if (c) return c < 0; return Lower(a.path) < Lower(b.path); });
+    ULONGLONG used = 0; for (auto& f : v) used += f.size; int n = 0;
+    for (auto& f : v) {
+        if (used <= cap) break;
+        if (StorageLocked(f.path)) { skipped++; continue; }
+        if (DeleteFileW(f.path.c_str())) { used -= std::min(used, f.size); n++; }
+        else skipped++;
+    }
+    return n;
+}
+static void StorageRemoveEmptyDirs(const std::wstring& root) {
+    std::vector<std::wstring> dirs, stack; stack.push_back(root);
+    while (!stack.empty()) {
+        std::wstring dir = stack.back(); stack.pop_back(); WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) continue;
+        do { if (fd.cFileName[0] == L'.' && (fd.cFileName[1] == 0 || (fd.cFileName[1] == L'.' && fd.cFileName[2] == 0))) continue;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && !(fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) { std::wstring p = dir + L"\\" + fd.cFileName; dirs.push_back(p); stack.push_back(p); }
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(dirs.begin(), dirs.end(), [](const std::wstring& a, const std::wstring& b) { return a.size() > b.size(); });
+    for (auto& d : dirs) RemoveDirectoryW(d.c_str());   // only succeeds when the raid folder is empty
+}
+static void StorageTick() {
+    ULONGLONG now = GetTickCount64(); if (g_storeTick && now - g_storeTick < 4000) return; g_storeTick = now;
+    g_storeEft = StorageScan(g_shotDir, true);
+    g_storePin = StorageScan(BackupRootDir(), false);
+    if (!g_storeTrim) return;
+    ULONGLONG cap = (ULONGLONG)g_storeCapGb << 30; int skip = 0;
+    if (g_storeEft.ok && g_storeEft.bytes > cap) StorageDeleteOldest(g_storeEft.path, true, cap, skip);
+    if (g_storePin.ok && g_storePin.bytes > cap) { StorageDeleteOldest(g_storePin.path, false, cap, skip); StorageRemoveEmptyDirs(g_storePin.path); }
+    g_storeEft = StorageScan(g_shotDir, true); g_storePin = StorageScan(BackupRootDir(), false);
+}
+static bool StorageOverCap() {
+    ULONGLONG cap = (ULONGLONG)g_storeCapGb << 30;
+    return (g_storeEft.ok && g_storeEft.bytes > cap) || (g_storePin.ok && g_storePin.bytes > cap);
+}
+static std::wstring StorageAlertText() { return L"STORAGE OVER CAP"; }
+static std::wstring StorageLine(int which) {
+    if (which == 0) return g_storeEft.ok ? (L"EFT Screenshots: " + std::to_wstring(g_storeEft.files) + L" files, " + BackupSizeLabel(g_storeEft.bytes)) : L"EFT Screenshots: folder not ready";
+    if (which == 1) return g_storePin.ok ? (L"MMQ pin_backups: " + std::to_wstring(g_storePin.files) + L" files, " + BackupSizeLabel(g_storePin.bytes)) : L"MMQ pin_backups: folder not ready";
+    if (which == 2) return L"Storage cap: " + std::to_wstring(g_storeCapGb) + L" GB per folder   (click: next)";
+    return g_storeTrim ? L"Auto-trim: ON (oldest images first)" : L"Auto-trim: OFF (alert only)";
+}
+static void StorageCycleCap() { g_storeCapGb = g_storeCapGb == 5 ? 10 : g_storeCapGb == 10 ? 20 : 5; IniSet(L"storage", L"cap_gb", std::to_wstring(g_storeCapGb)); Notice(L"Storage cap: " + std::to_wstring(g_storeCapGb) + L" GB"); }
+static void StorageToggleTrim() { g_storeTrim = !g_storeTrim; IniSet(L"storage", L"auto_trim", g_storeTrim ? L"1" : L"0"); Notice(g_storeTrim ? L"Storage auto-trim: ON" : L"Storage auto-trim: OFF (alert only)"); }
+static int StorageClearImages(const std::wstring& dir, bool eft, int& skipped, std::wstring* why) {
+    skipped = 0; if (!StorageFolderOk(dir, eft, why)) return -1;
+    std::vector<StoreFile> v; StorageCollect(dir, !eft, v); int n = 0;
+    for (auto& f : v) {
+        if (StorageLocked(f.path)) { skipped++; continue; }
+        if (DeleteFileW(f.path.c_str())) n++; else skipped++;
+    }
+    if (!eft) StorageRemoveEmptyDirs(dir);
+    if (GetFileAttributesW(dir.c_str()) == INVALID_FILE_ATTRIBUTES) { if (why) *why = L"the folder itself disappeared - stopped"; return -1; }
+    return n;
+}
+static void StorageClearAsk(bool eft) {
+    StorageTick(); StoreStat& s = eft ? g_storeEft : g_storePin; std::wstring dir = eft ? g_shotDir : BackupRootDir(); std::wstring why;
+    if (!StorageFolderOk(dir, eft, &why)) { MessageBoxW(g_hwnd, (L"Nothing was deleted.\n\n" + why).c_str(), L"Mini Map Quest - Storage", MB_OK | MB_ICONINFORMATION); return; }
+    s = StorageScan(dir, eft);
+    std::wstring q = L"Delete " + std::to_wstring(s.files) + L" screenshot image(s), " + BackupSizeLabel(s.bytes) + L", from\n" + dir +
+        L"\n\nOnly .png / .jpg / .jpeg files are removed. The folder itself and other files stay. Locked files are skipped.\n\nDelete them?";
+    if (MessageBoxW(g_hwnd, q.c_str(), eft ? L"Mini Map Quest - Clear EFT Screenshots" : L"Mini Map Quest - Clear MMQ Pin Backups", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) { Notice(L"Storage clear cancelled"); return; }
+    int skipped = 0; int n = StorageClearImages(dir, eft, skipped, &why);
+    if (n < 0) Notice(L"Storage clear skipped: " + why);
+    else Notice(std::wstring(eft ? L"EFT Screenshots: " : L"MMQ pin_backups: ") + std::to_wstring(n) + L" deleted, " + std::to_wstring(skipped) + L" skipped");
+    g_storeTick = 0; StorageTick();
+}
+static bool StorageWriteTiny(const std::wstring& path, const char* body) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr); if (h == INVALID_HANDLE_VALUE) return false;
+    DWORD w = 0; WriteFile(h, body, (DWORD)strlen(body), &w, nullptr); CloseHandle(h); return true;
+}
+static int StorageSelfTest(const std::wstring& outdir) {
+    int fails = 0, checks = 0; FILE* f = _wfopen((outdir + L"\\storage_selftest.txt").c_str(), L"w, ccs=UTF-8");
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); };
+    std::wstring why;
+    C(!StorageFolderOk(L"", true, &why) && !StorageFolderOk(L"C:\\", true, &why) && !StorageFolderOk(L"Screenshots", true, &why), L"storage refuses empty, drive-root, and relative screenshot paths");
+    std::wstring root = outdir + L"\\store_tmp"; QMkDirs(root);
+    std::wstring shots = root + L"\\Screenshots", pins = root + L"\\pin_backups", other = root + L"\\Documents";
+    QMkDirs(shots); QMkDirs(pins); QMkDirs(other);
+    why.clear(); C(StorageFolderOk(shots, true, &why), L"temp Screenshots folder is accepted: " + why);
+    why.clear(); C(StorageFolderOk(pins, false, &why), L"temp pin_backups folder is accepted: " + why);
+    why.clear(); C(!StorageFolderOk(other, true, &why) && !StorageFolderOk(other, false, &why), L"a folder that is not Screenshots or pin_backups is refused");
+    StorageWriteTiny(shots + L"\\old.png", "old"); StorageWriteTiny(shots + L"\\new.jpg", "new!"); StorageWriteTiny(shots + L"\\note.txt", "keep");
+    HANDLE hold = CreateFileW((shots + L"\\old.png").c_str(), GENERIC_READ, 0, nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+    FILETIME oldT{}, newT{}; GetSystemTimeAsFileTime(&newT); oldT = newT; ULARGE_INTEGER u; u.LowPart = oldT.dwLowDateTime; u.HighPart = oldT.dwHighDateTime; u.QuadPart -= 600000000ULL; oldT.dwLowDateTime = u.LowPart; oldT.dwHighDateTime = u.HighPart;
+    HANDLE ht = CreateFileW((shots + L"\\new.jpg").c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (ht != INVALID_HANDLE_VALUE) { SetFileTime(ht, nullptr, nullptr, &newT); CloseHandle(ht); }
+    int skipped = 0; int n = StorageDeleteOldest(shots, true, 1, skipped);
+    C(hold != INVALID_HANDLE_VALUE && skipped >= 1, L"auto-trim skips a locked screenshot");
+    if (hold != INVALID_HANDLE_VALUE) CloseHandle(hold);
+    C(GetFileAttributesW((shots + L"\\note.txt").c_str()) != INVALID_FILE_ATTRIBUTES, L"auto-trim leaves non-image files untouched");
+    skipped = 0; n = StorageClearImages(shots, true, skipped, &why);
+    C(n >= 1 && GetFileAttributesW((shots + L"\\note.txt").c_str()) != INVALID_FILE_ATTRIBUTES && DirExists(shots), L"Clear EFT Screenshots deletes images only and keeps the folder");
+    std::wstring raid = pins + L"\\Customs_raid"; QMkDirs(raid); StorageWriteTiny(raid + L"\\shot.png", "png"); StorageWriteTiny(raid + L"\\pins.txt", "pins");
+    skipped = 0; n = StorageClearImages(pins, false, skipped, &why);
+    C(n == 1 && GetFileAttributesW((raid + L"\\pins.txt").c_str()) != INVALID_FILE_ATTRIBUTES && DirExists(pins), L"Clear MMQ Pin Backups deletes images, keeps pin_backups and non-image files");
+    StorageWriteTiny(shots + L"\\a.png", "aaaa"); StorageWriteTiny(shots + L"\\b.png", "bbbbbbbb");
+    HANDLE ha = CreateFileW((shots + L"\\a.png").c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ, nullptr, OPEN_EXISTING, 0, nullptr); if (ha != INVALID_HANDLE_VALUE) { SetFileTime(ha, nullptr, nullptr, &oldT); CloseHandle(ha); }
+    skipped = 0; StorageDeleteOldest(shots, true, 8, skipped);
+    C(GetFileAttributesW((shots + L"\\a.png").c_str()) == INVALID_FILE_ATTRIBUTES && GetFileAttributesW((shots + L"\\b.png").c_str()) != INVALID_FILE_ATTRIBUTES, L"auto-trim deletes the oldest screenshot image first");
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
+    return fails;
+}

@@ -364,16 +364,10 @@ static void DrawExtNavMini(Graphics& g, MapDef* m, int W, int H) {
         EdgeGlowDrawOne(g, W, H, sx, sy, green);
         bool inside = sx >= 8.f && sy >= 8.f && sx < W - 8.f && sy < H - 8.f && MiniInside(W, H, sx, sy);
         if (inside) continue;
-        float cx = W / 2.f, cy = H / 2.f, dx = sx - cx, dy = sy - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy));
-        float ux = dx / len, uy = dy / len, ax = cx, ay = cy;
-        for (float t = 1.f; t < (float)std::max(W, H); t += 0.75f) {
-            float x = cx + ux * t, y = cy + uy * t;
-            if (!MiniInside(W, H, x, y)) break;
-            ax = x; ay = y;
-        }
-        ax -= ux * 12.f; ay -= uy * 12.f;   // sit just inside the gold Find/SOS arrow when both point the same way
+        float ux = 0, uy = 0, ax = 0, ay = 0;
+        if (!MiniNavArrowPos(W, H, sx, sy, 28.f, ax, ay, ux, uy)) continue;   // inset past the gold Find/SOS arrow and the mini-map border
         float px = -uy, py = ux;
-        PointF tri[3] = {{ax + ux * 9.f, ay + uy * 9.f}, {ax - ux * 5.f + px * 7.f, ay - uy * 5.f + py * 7.f}, {ax - ux * 5.f - px * 7.f, ay - uy * 5.f - py * 7.f}};
+        PointF tri[3] = {{ax + ux * 8.f, ay + uy * 8.f}, {ax - ux * 5.f + px * 6.5f, ay - uy * 5.f + py * 6.5f}, {ax - ux * 5.f - px * 6.5f, ay - uy * 5.f - py * 6.5f}};
         SolidBrush fb(green); Pen o(Color(230, 0, 40, 10), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
     }
 }
