@@ -642,21 +642,23 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
     { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }   // last on the bar
     int foot = rows * ROWH + 8; if (footOut) *footOut = foot;
     for (auto& b : v) b.r.Y += (float)(H - foot + 3);
-    {   // top-right chrome: Numpad Lock, Full Screen, Mini, ?, minimise, exit. Same height, gap and vertical centre.
+    {   // top-right chrome: Numpad Lock, Mini, ?, minimise, Full Screen, exit. Same height, gap and vertical centre.
         const float cg = 4.f, ch = 18.f, cy = ((float)HEAD - ch) / 2.f, ib = 22.f;
-        float lockW = TextW(L"Lock", fs, true) + 22.f, fullW = 26.f, miniW = TextW(L"Mini", fs, true) + 2 * pad;
-        float need = lockW + cg + fullW + cg + miniW + cg + ib + cg + ib + cg + ib, rx = (float)W - 8.f - need;
+        float lockTw = TextW(L"Numpad Lock", fs, true); if (lockTw < 72.f) lockTw = 80.f;   // keep the label from clipping if the UI font measure is short
+        float lockW = 8.f + 14.f + 4.f + lockTw + 10.f, fullW = 26.f, miniW = TextW(L"Mini", fs, true) + 2 * pad;
+        if (miniW < 36.f) miniW = 40.f;
+        float need = lockW + cg + miniW + cg + ib + cg + ib + cg + fullW + cg + ib, rx = (float)W - 8.f - need;
         if (rx < 8.f) rx = 8.f;
-        v.push_back({B_NLOCK, RectF(rx, cy, lockW, ch), L"Lock", g_keysLocked ? L"Numpad Lock: ON. Numpad and laptop map keys are disabled, so accidental presses do not pan, zoom or change floor. Click to unlock." : L"Numpad Lock: OFF. Numpad and laptop map keys are active. Click to lock them so accidental presses or overlapping game binds do not move the map.", Color(255, 255, 196, 90), g_keysLocked, -1});
+        v.push_back({B_NLOCK, RectF(rx, cy, lockW, ch), L"Numpad Lock", g_keysLocked ? L"Numpad Lock: ON. Numpad and laptop map keys are disabled, so accidental presses do not pan, zoom or change floor. Click to unlock." : L"Numpad Lock: OFF. Numpad and laptop map keys are active. Click to lock them so accidental presses or overlapping game binds do not move the map.", Color(255, 255, 196, 90), g_keysLocked, -1});
         rx += lockW + cg;
-        v.push_back({B_FULL, RectF(rx, cy, fullW, ch), L"", g_full ? L"Full screen: ON. Click to leave full screen and use a resizable window. Win+Shift+Arrow still moves full screen to another monitor." : L"Full screen: OFF. The window is resizable; drag an edge or the corner grip. Click to fill the monitor.", Color(255, 180, 210, 255), g_full, -1});
-        rx += fullW + cg;
         v.push_back({B_MINI, RectF(rx, cy, miniW, ch), L"Mini", L"Mini-map: a small always-on-top HUD next to this window (press Mini again to close it)", Color(255, 255, 214, 40), g_mini, -1});
         rx += miniW + cg;
         v.push_back({B_HELP, RectF(rx, cy, ib, ch), L"?", L"Getting started / help. Opens every launch unless you tick Don't show this on startup. This button still opens it after that (also tray > Getting started / Help; F1 = key overview).", Color(255, 120, 200, 255), false, -1});
         rx += ib + cg;
         v.push_back({B_MIN, RectF(rx, cy, ib, ch), L"\u2013", L"Minimise to the taskbar", Color(255, 220, 220, 220), false, -1});
         rx += ib + cg;
+        v.push_back({B_FULL, RectF(rx, cy, fullW, ch), L"", g_full ? L"Full screen: ON. Click to leave full screen and use a resizable window. Win+Shift+Arrow still moves full screen to another monitor." : L"Full screen: OFF. The window is resizable; drag an edge or the corner grip. Click to fill the monitor.", Color(255, 180, 210, 255), g_full, -1});
+        rx += fullW + cg;
         v.push_back({B_EXIT, RectF(rx, cy, ib, ch), L"\u2715", L"Exit Mini Map Quest (saves settings)", Color(255, 255, 90, 90), false, -1});
     }
     if (m && m->img && !m->floors.empty() && H > HEAD + 120) {   // floor selector: a column on the right edge of the map, top floor first (also Num9 / Num3, tray, right-click)
@@ -687,7 +689,9 @@ static void DrawButtons(Graphics& g, const std::vector<Btn>& bs) {
             g.DrawRectangle(&lp, lx, ly, 9.f, 7.f); g.FillRectangle(&lb, lx + 3.5f, ly + 2.5f, 2.f, 2.5f);
             if (b.lit) g.DrawArc(&lp, lx + 1.5f, b.r.Y + 3.f, 6.f, 6.f, 200.f, 140.f);
             else { g.DrawArc(&lp, lx + 2.5f, b.r.Y + 3.f, 6.f, 6.f, 200.f, 110.f); }
-            SolidBrush ct(b.lit ? Color(255, 255, 220, 140) : Color(255, 190, 190, 196)); g.DrawString(b.label.c_str(), -1, &f, PointF(b.r.X + 18.f, b.r.Y + 2.f), &ct); continue; }
+            SolidBrush ct(b.lit ? Color(255, 255, 220, 140) : Color(255, 190, 190, 196));
+            StringFormat lf; lf.SetAlignment(StringAlignmentNear); lf.SetLineAlignment(StringAlignmentCenter); lf.SetTrimming(StringTrimmingNone);
+            RectF lr(b.r.X + 18.f, b.r.Y, std::max(8.f, b.r.Width - 24.f), b.r.Height); g.DrawString(b.label.c_str(), -1, &f, lr, &lf, &ct); continue; }
         if (b.id == B_FULL) { Pen ip(b.lit ? Color(255, 180, 220, 255) : Color(255, 225, 225, 225), 1.4f); float cx = b.r.X + b.r.Width / 2, cy = b.r.Y + b.r.Height / 2;
             if (!g_full) g.DrawRectangle(&ip, cx - 5.5f, cy - 5.f, 11.f, 10.f);
             else { g.DrawRectangle(&ip, cx - 5.5f, cy - 2.5f, 8.f, 7.5f); g.DrawLine(&ip, cx - 3.f, cy - 5.f, cx + 5.5f, cy - 5.f); g.DrawLine(&ip, cx + 5.5f, cy - 5.f, cx + 5.5f, cy + 2.5f); }

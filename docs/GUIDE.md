@@ -48,8 +48,8 @@ F1                       Help overlay with every key (F1 or Esc closes)
 
 The main map opens full screen on the monitor chosen in the tray (Full screen monitor). The Full
 Screen button in the top bar turns that off; the window is then resizable, and its size and
-position are saved. Top right: Numpad Lock, Full Screen, yellow Mini, ? (Getting started),
-minimise, exit. Numpad Lock disables numpad and laptop map keys together (default unlocked).
+position are saved. Top right: Numpad Lock, yellow Mini, ? (Getting started),
+minimise, Full Screen, exit. Numpad Lock disables numpad and laptop map keys together (default unlocked).
 
 Bottom buttons: Loot, POI, Spawns, Lyr, Map Control (map list, full screen and Numpad Lock are in
 this menu), Zoom, Markers (Clear pins, Clear track, Clear multiplayer pins), Quests, Multiplayer.

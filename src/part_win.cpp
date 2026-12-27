@@ -138,4 +138,22 @@ static int WinSelfTest(const std::wstring& dir) {
     auto live = WinWorkAreas(); bool allIn = true; int n = 0; for (int tx : {-20000, -3000, 0, 2500, 6000, 20000}) for (int ty : {-20000, -600, 0, 900, 3000, 20000}) { int a = tx, b = ty, cw = 1200, ch = 700; WinFitCore(a, b, cw, ch, 480, 260, live, nullptr); n++; bool in = false; for (auto& wa : live) if (a >= wa.left && b >= wa.top && a + cw <= wa.right && b + ch <= wa.bottom) in = true; if (!in) allIn = false; }
     wchar_t lb[200]; swprintf(lb, 200, L"this PC: %d monitor work area(s); %d random saved positions all end fully inside one", (int)live.size(), n); C(allIn, lb);
     { RECT a = {-5000, -900, -4000, -200}; WinSoftClamp(&a); C(a.right - a.left == 1000 && a.bottom - a.top == 700, L"soft clamp keeps the size"); }
+    {   // top-right chrome order and Numpad Lock label (hit-testing uses the same Buttons() rects)
+        bool oldCol = g_collapsed; g_collapsed = false; int oldW = g_curW, oldH = g_curH;
+        auto checkBar = [&](int W, int H) {
+            g_curW = W; g_curH = H; auto bs = Buttons(W, H, nullptr); const Btn* lock = nullptr, *mini = nullptr, *help = nullptr, *mn = nullptr, *full = nullptr, *ex = nullptr;
+            for (auto& b : bs) { if (b.id == B_NLOCK) lock = &b; else if (b.id == B_MINI) mini = &b; else if (b.id == B_HELP) help = &b; else if (b.id == B_MIN) mn = &b; else if (b.id == B_FULL) full = &b; else if (b.id == B_EXIT) ex = &b; }
+            bool have = lock && mini && help && mn && full && ex;
+            C(have, L"top bar has Numpad Lock, Mini, ?, minimise, Full Screen and exit at " + std::to_wstring(W) + L"x" + std::to_wstring(H));
+            if (!have) return;
+            C(lock->label == L"Numpad Lock", L"lock button label is Numpad Lock");
+            C(lock->r.Width >= 108.f, L"Numpad Lock button is wide enough for the icon and label (" + std::to_wstring((int)lock->r.Width) + L" px)");
+            C(lock->r.X < mini->r.X && mini->r.X < help->r.X && help->r.X < mn->r.X && mn->r.X < full->r.X && full->r.X < ex->r.X,
+                L"top-right order is Numpad Lock, Mini, ?, minimise, Full Screen, exit");
+            C(ex->r.GetRight() <= (float)W - 4.f && lock->r.X >= 8.f, L"top-right buttons stay inside the title strip");
+            auto hit = [&](const Btn* b) { return HitButton((int)(b->r.X + b->r.Width / 2), (int)(b->r.Y + b->r.Height / 2)) == b->id; };
+            C(hit(lock) && hit(mini) && hit(help) && hit(mn) && hit(full) && hit(ex), L"each top-right button hit-tests to its own id");
+        };
+        checkBar(1100, 400); checkBar(760, 260); checkBar(1920, 400);
+        g_collapsed = oldCol; g_curW = oldW; g_curH = oldH; }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } return fails ? 2 : 0; }
