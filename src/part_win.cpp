@@ -64,6 +64,42 @@ static void WinOnDisplayChange() {   // monitors added / removed / re-arranged /
     if (g_full && !g_ig) { bool nf = g_numFull; g_numFull = false; SetFull(false); g_numFull = nf; SetFull(true); }   // re-target the full-screen monitor (SetFull(false) already fits the windowed geometry)
     else if (!g_ig && !IsIconic(g_hwnd)) WinClampMain(L"display change", false, true);
     WinClampMini(); }
+static void WinFitMainToMonitor(POINT pref) {   // keep the windowed map on the monitor that contains pref
+    if (!g_hwnd || g_full || g_ig) return;
+    MapDef* m = FindMap(CurMap()); auto ws = WinWorkAreas();
+    int W = g_collapsed ? COLLAPSED_W : g_W, H = FrameHeight(m); int x = g_X, y = g_Y, w = W, h = H;
+    WinFitCore(x, y, w, h, g_collapsed ? W : 480, g_collapsed ? H : 260, ws, &pref);
+    if (!g_collapsed) { if (w != W) g_W = w; if (h != H) g_H = h; }
+    if (x != g_X || y != g_Y) { g_X = x; g_Y = y; IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); }
+}
+static void WinAdoptHwndPlacement(HWND h) {   // Windows moved / snapped / Win+Shift+Arrow'd the window: keep it, do not let Present snap it back
+    if (!h || h != g_hwnd || g_inPresent || g_moving || g_rsz || g_ig || IsIconic(h) || !g_visible) return;
+    RECT r; if (!GetWindowRect(h, &r) || r.left <= -30000) return;
+    int nw = r.right - r.left, nh = r.bottom - r.top; if (nw < 8 || nh < 8) return;
+    if (g_full) {
+        MONITORINFO mi = {sizeof mi}; if (!GetMonitorInfoW(MonitorFromWindow(h, MONITOR_DEFAULTTONEAREST), &mi)) return;
+        int X = mi.rcMonitor.left, Y = mi.rcMonitor.top, W = mi.rcMonitor.right - mi.rcMonitor.left, H = mi.rcMonitor.bottom - mi.rcMonitor.top;
+        if (g_X == X && g_Y == Y && g_W == W && g_H == H && r.left == X && r.top == Y && nw == W && nh == H) return;
+        Log(L"full screen moved to monitor %dx%d at %d,%d (was %dx%d at %d,%d)", W, H, X, Y, g_W, g_H, g_X, g_Y);
+        g_X = X; g_Y = Y; g_W = W; g_H = H; MenuScaleUpdate(false); Present(); return;
+    }
+    bool moved = r.left != g_X || r.top != g_Y;
+    bool sized = !g_full && !g_collapsed && (nw != g_curW || nh != g_curH) && g_curW > 0;
+    if (!moved && !sized) return;
+    g_X = r.left; g_Y = r.top;
+    if (sized) { g_W = nw; g_H = nh; IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H)); }
+    MenuScaleUpdate(false);
+    WinClampMain(L"system move", false, false);
+    IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y));
+    Log(L"window adopted system placement: %dx%d at %d,%d", g_collapsed ? COLLAPSED_W : g_W, FrameHeight(FindMap(CurMap())), g_X, g_Y);
+    Present();
+}
+static void WinAdoptMiniPlacement(HWND h) {
+    if (!h || h != g_miniHwnd || g_inPresent || g_mDrag || g_mRsz) return;
+    RECT r; if (!GetWindowRect(h, &r) || r.left <= -30000) return;
+    if (r.left == g_mX && r.top == g_mY) return;
+    g_mX = r.left; g_mY = r.top; WinClampMini(); SaveMini(); if (IsWindowVisible(h)) PresentMini();
+}
 static void WinKeepTick() {   // every 4 s: if the title strip became unreachable for any reason, bring the window back
     if (!g_hwnd || g_full || g_ig || g_moving || g_rsz || IsIconic(g_hwnd) || !g_visible) return;
     int W = g_collapsed ? COLLAPSED_W : g_W; if (g_X == -1 && g_Y == -1) return;

@@ -401,7 +401,7 @@ static void PartyLoad() {
         pm.x = _wtof(l.substr(a + 1, b - a - 1).c_str()); pm.z = _wtof(l.substr(b + 1).c_str()); if (g_party.size() < 32) g_party.push_back(pm); }
     fclose(f); }
 // v0.6.6 window placement + Multiplayer button (part_win.cpp)
-static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
+static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void WinAdoptHwndPlacement(HWND h); static void WinAdoptMiniPlacement(HWND h); static void WinFitMainToMonitor(POINT pref); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
 static void ShotsPick(bool force);
 // v0.6.1 multiplayer (part_net.cpp)
 static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim); static std::wstring MpHeadSuffix();
@@ -543,7 +543,7 @@ static void DrawSpawnIcon(Graphics& g, int c, float x, float y, Color col) {
 
 // ---- buttons (bottom strip; in collapsed mode the single strip holds title + Show + Shots)
 enum { B_NONE = 0, B_HIDE, B_ALL, B_L0, B_L4 = B_L0 + 4, B_ZOOM, B_MAP, B_CLEAR, B_SHOTS, B_SHOW, B_T1, B_T2, B_T3, B_EXITS, B_BTR, B_SPAWNS, B_DOORS, B_LOOT, B_POI,
-       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
+       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_NLOCK = 2163, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
 static bool g_qlOn = false, g_qlRoute = true, g_qlActive = false;   // [mini] quick_locate / quick_locate_route; category below
 static int g_qlCat = 0, g_qlRank = 0, g_qlPt = -1;   // g_qlCat: loot layer, or -1 = Teammate
 static std::wstring g_qlMap, g_qlBuddy;
@@ -557,7 +557,7 @@ static int g_hkCapture = -1;   // custom scheme: hotkey index waiting for a key,
 static bool g_numpad = true;   // [numpad] on. Legacy off switch for the numpad scheme; Laptop and Custom ignore it.
 static bool g_ig = false;   // v0.4.2 In-game map: the large map window snapped topmost onto the Tarkov monitor
 static bool g_syncZoom = false;   // v0.5.8 [mini] sync_zoom: mini HUD and map window share one zoom (off by default)
-static bool g_full = false, g_customSize = false; static int g_fsX = 0, g_fsY = 0, g_fsW = 0, g_fsH = 0;   // full screen is the default; custom_size opts into a resizable window
+static bool g_full = false, g_keysLocked = false; static int g_fsX = 0, g_fsY = 0, g_fsW = 0, g_fsH = 0;   // full screen is the default; windowed mode is always resizable. g_keysLocked disables numpad + laptop map keys.
 struct Card { bool on = false; int layer = 0; double x = 0, z = 0; std::wstring text; RectF r, xr; }; static Card g_card;
 struct Tip { bool on = false; std::wstring text; double wx = 0, wz = 0; }; static Tip g_tip, g_mTip;
 static bool g_hoverOn = true; static POINT g_tipPt = {-1, -1}, g_mTipPt = {-1, -1};
@@ -642,20 +642,22 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
     { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }   // last on the bar
     int foot = rows * ROWH + 8; if (footOut) *footOut = foot;
     for (auto& b : v) b.r.Y += (float)(H - foot + 3);
-    {   // top-right chrome only: yellow Mini, ?, minimise, exit. No full-screen or resize button.
-        const float cg = 3.f, ch = 22.f, cy = 0.f;
-        float mw = TextW(L"Mini", fs, true) + 2 * pad, need = mw + cg + 26.f + cg + 26.f + cg + 26.f, rx = (float)W - 8.f - need;
-        v.push_back({B_MINI, RectF(rx, cy, mw, ch), L"Mini", L"Mini-map: a small always-on-top HUD next to this window (press Mini again to close it)", Color(255, 255, 214, 40), g_mini, -1});
-        rx += mw + cg;
-        v.push_back({B_HELP, RectF(rx, cy, 26.f, ch), L"?", L"Getting started / help. Opens every launch unless you tick Don't show this on startup. This button still opens it after that (also tray > Getting started / Help; F1 = key overview).", Color(255, 120, 200, 255), false, -1});
-        rx += 26.f + cg;
-        v.push_back({B_MIN, RectF(rx, cy, 26.f, ch), L"\u2013", L"Minimise to the taskbar", Color(255, 220, 220, 220), false, -1});
-        rx += 26.f + cg;
-        v.push_back({B_EXIT, RectF(rx, cy, 26.f, ch), L"\u2715", L"Exit Mini Map Quest (saves settings)", Color(255, 255, 90, 90), false, -1});
-        {   // v0.7.7: "Custom size" checkbox just left of the corner buttons (same setting as Map Control / tray custom window size). The corner buttons above are not moved.
-            float cbw = 18.f + TextW(L"Custom size", fs, true) + 8.f, cx0 = (float)W - 8.f - need - cg - cbw;
-            if (cx0 > 4.f) v.push_back({B_CSIZE, RectF(cx0, cy, cbw, ch), L"Custom size", L"Custom window size: on = a resizable window, off = full screen (same as Map Control / tray > Custom window size)", Color(255, 200, 210, 160), g_customSize, -1});
-        }
+    {   // top-right chrome: Numpad Lock, Full Screen, Mini, ?, minimise, exit. Same height, gap and vertical centre.
+        const float cg = 4.f, ch = 18.f, cy = ((float)HEAD - ch) / 2.f, ib = 22.f;
+        float lockW = TextW(L"Lock", fs, true) + 22.f, fullW = 26.f, miniW = TextW(L"Mini", fs, true) + 2 * pad;
+        float need = lockW + cg + fullW + cg + miniW + cg + ib + cg + ib + cg + ib, rx = (float)W - 8.f - need;
+        if (rx < 8.f) rx = 8.f;
+        v.push_back({B_NLOCK, RectF(rx, cy, lockW, ch), L"Lock", g_keysLocked ? L"Numpad Lock: ON. Numpad and laptop map keys are disabled, so accidental presses do not pan, zoom or change floor. Click to unlock." : L"Numpad Lock: OFF. Numpad and laptop map keys are active. Click to lock them so accidental presses or overlapping game binds do not move the map.", Color(255, 255, 196, 90), g_keysLocked, -1});
+        rx += lockW + cg;
+        v.push_back({B_FULL, RectF(rx, cy, fullW, ch), L"", g_full ? L"Full screen: ON. Click to leave full screen and use a resizable window. Win+Shift+Arrow still moves full screen to another monitor." : L"Full screen: OFF. The window is resizable; drag an edge or the corner grip. Click to fill the monitor.", Color(255, 180, 210, 255), g_full, -1});
+        rx += fullW + cg;
+        v.push_back({B_MINI, RectF(rx, cy, miniW, ch), L"Mini", L"Mini-map: a small always-on-top HUD next to this window (press Mini again to close it)", Color(255, 255, 214, 40), g_mini, -1});
+        rx += miniW + cg;
+        v.push_back({B_HELP, RectF(rx, cy, ib, ch), L"?", L"Getting started / help. Opens every launch unless you tick Don't show this on startup. This button still opens it after that (also tray > Getting started / Help; F1 = key overview).", Color(255, 120, 200, 255), false, -1});
+        rx += ib + cg;
+        v.push_back({B_MIN, RectF(rx, cy, ib, ch), L"\u2013", L"Minimise to the taskbar", Color(255, 220, 220, 220), false, -1});
+        rx += ib + cg;
+        v.push_back({B_EXIT, RectF(rx, cy, ib, ch), L"\u2715", L"Exit Mini Map Quest (saves settings)", Color(255, 255, 90, 90), false, -1});
     }
     if (m && m->img && !m->floors.empty() && H > HEAD + 120) {   // floor selector: a column on the right edge of the map, top floor first (also Num9 / Num3, tray, right-click)
         auto st = FloorStack(m); int cur = CurFloor(m); float w = 0; for (int fi : st) w = std::max(w, TextW(FloorName(m, fi), fs, true) + 2 * pad);
@@ -679,15 +681,21 @@ static void DrawButtons(Graphics& g, const std::vector<Btn>& bs) {
         float tx = b.r.X + 6; if (b.layer == 520) { UntarIcon(g, 0, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; } else if (b.layer >= 500) { DrawSpawnIcon(g, b.layer - 500, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; }
         else if (b.layer >= 100) { DrawPoiIcon(g, b.layer - 100, b.r.X + 12, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += b.layer == 100 + P_BTR ? 16 : 14; }
         else if (b.layer >= 0) { DrawMarker(g, b.layer, b.r.X + 11, b.r.Y + b.r.Height / 2, b.lit ? b.col : Color(255, 110, 110, 110)); tx += 14; }
-        if (b.id == B_CSIZE) {   // checkbox + label
-            float bx = b.r.X + 4, by = b.r.Y + (b.r.Height - 12.f) / 2; Pen cp(Color(255, 190, 190, 196), 1.2f); g.DrawRectangle(&cp, bx, by, 12.f, 12.f);
-            if (b.lit) { Pen ck(Color(255, 120, 230, 120), 2.f); g.DrawLine(&ck, bx + 2.5f, by + 6.f, bx + 5.f, by + 9.f); g.DrawLine(&ck, bx + 5.f, by + 9.f, bx + 10.f, by + 3.f); }
-            SolidBrush ct(b.lit ? Color(255, 200, 230, 170) : Color(255, 190, 190, 196)); g.DrawString(b.label.c_str(), -1, &f, PointF(b.r.X + 20, b.r.Y + 3), &ct); continue; }
-        if (b.id == B_FULL) { Pen ip(Color(255, 225, 225, 225), 1.4f); float cx = b.r.X + b.r.Width / 2, cy = b.r.Y + b.r.Height / 2;
+        if (b.id == B_NLOCK) {   // lock body + shackle: closed and lit when map keys are locked
+            float lx = b.r.X + 5.f, ly = b.r.Y + 7.f; Color lc = b.lit ? Color(255, 255, 196, 90) : Color(255, 190, 190, 196);
+            Pen lp(lc, 1.4f); SolidBrush lb(lc);
+            g.DrawRectangle(&lp, lx, ly, 9.f, 7.f); g.FillRectangle(&lb, lx + 3.5f, ly + 2.5f, 2.f, 2.5f);
+            if (b.lit) g.DrawArc(&lp, lx + 1.5f, b.r.Y + 3.f, 6.f, 6.f, 200.f, 140.f);
+            else { g.DrawArc(&lp, lx + 2.5f, b.r.Y + 3.f, 6.f, 6.f, 200.f, 110.f); }
+            SolidBrush ct(b.lit ? Color(255, 255, 220, 140) : Color(255, 190, 190, 196)); g.DrawString(b.label.c_str(), -1, &f, PointF(b.r.X + 18.f, b.r.Y + 2.f), &ct); continue; }
+        if (b.id == B_FULL) { Pen ip(b.lit ? Color(255, 180, 220, 255) : Color(255, 225, 225, 225), 1.4f); float cx = b.r.X + b.r.Width / 2, cy = b.r.Y + b.r.Height / 2;
             if (!g_full) g.DrawRectangle(&ip, cx - 5.5f, cy - 5.f, 11.f, 10.f);
             else { g.DrawRectangle(&ip, cx - 5.5f, cy - 2.5f, 8.f, 7.5f); g.DrawLine(&ip, cx - 3.f, cy - 5.f, cx + 5.5f, cy - 5.f); g.DrawLine(&ip, cx + 5.5f, cy - 5.f, cx + 5.5f, cy + 2.5f); }
             continue; }
-        SolidBrush tb(b.id == B_MINI ? Color(255, 255, 220, 70) : (b.lit ? b.col : (b.id == B_MPLAY ? Color(255, 245, 170, 175) : Color(255, 170, 170, 170)))); g.DrawString(b.label.c_str(), -1, &f, PointF(tx, b.r.Y + 3), &tb);
+        bool topIcon = b.id == B_HELP || b.id == B_MIN || b.id == B_EXIT;
+        float ty = b.r.Y + (b.r.Height - 14.f) / 2.f;
+        if (topIcon) { StringFormat cs; cs.SetAlignment(StringAlignmentCenter); cs.SetLineAlignment(StringAlignmentCenter); SolidBrush tb(b.lit ? b.col : Color(255, 220, 220, 220)); g.DrawString(b.label.c_str(), -1, &f, b.r, &cs, &tb); continue; }
+        SolidBrush tb(b.id == B_MINI ? Color(255, 255, 220, 70) : (b.lit ? b.col : (b.id == B_MPLAY ? Color(255, 245, 170, 175) : Color(255, 170, 170, 170)))); g.DrawString(b.label.c_str(), -1, &f, PointF(tx, b.id == B_MINI ? ty : b.r.Y + 3), &tb);
     }
 }
 
@@ -708,7 +716,8 @@ static float AutoMenuScale(float mh, float ds) {   // monitor height -> scale: 1
     float a; if (mh <= 1080) a = 1.f; else if (mh <= 1440) a = 1.f + (mh - 1080) / 360.f * 0.25f; else if (mh <= 2160) a = 1.25f + (mh - 1440) / 720.f * 0.5f; else a = 1.75f + (mh - 2160) / 720.f * 0.5f;
     return std::max(a, ds); }
 static float MenuScaleCalc() {
-    HMONITOR hm = g_hwnd ? MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR hm = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (g_hwnd) { RECT wr = {}; if (GetWindowRect(g_hwnd, &wr) && wr.left > -30000) hm = MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST); else hm = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST); }
     MONITORINFO mi = {}; mi.cbSize = sizeof mi; float mh = 1080.f; if (GetMonitorInfoW(hm, &mi)) mh = (float)(mi.rcMonitor.bottom - mi.rcMonitor.top);
     UINT dpi = 96; typedef HRESULT (WINAPI *GDFM)(HMONITOR, int, UINT*, UINT*); typedef UINT (WINAPI *GDFS)(void);
     bool got = false; if (HMODULE sc = LoadLibraryW(L"shcore.dll")) { if (auto f = (GDFM)GetProcAddress(sc, "GetDpiForMonitor")) { UINT dx = 0, dy = 0; if (SUCCEEDED(f(hm, 0, &dx, &dy)) && dy) { dpi = dy; got = true; } } }
@@ -724,13 +733,22 @@ static std::wstring MenuPctLabel() { std::wstring eff = std::to_wstring((int)lro
 
 static RectF g_menuNoteR; static bool g_menuNoteOn = false;   // menu selftest: the footer note rect drawn by the last DrawMenu (same units as the panel)
 static float g_mc10NoteY = 0, g_mc10DivX = 0, g_mc10DivTop = 0, g_mc10DivBot = 0;   // Map Control: screenshot note offset from the panel top, column divider (set by MenuItems0)
+static int g_menuPhysW = 0, g_menuPhysH = 0;   // physical window size while DrawMenu lays out in logical units
+static float MenuUiScale() { return g_uiS > 0.05f ? g_uiS : 1.f; }
 static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
-    auto bs = Buttons(W, H, m); const float us = g_menuLogical ? 1.f : (g_uiS > 0.05f ? g_uiS : 1.f);   // v0.7.7 menu size: lay out in logical units
-    if (us != 1.f) { W = (int)floor(W / us); H = (int)floor(H / us); for (auto& b : bs) { b.r.X /= us; b.r.Y /= us; b.r.Width /= us; b.r.Height /= us; } }
+    const float us = MenuUiScale();
+    // Toolbar buttons are always laid out in physical pixels. Menu rows are laid out in logical units, so the
+    // physical button rects are converted with the same scale DrawMenu applies. Using Buttons(logical W, H)
+    // left the popup shifted by the scale factor on ultrawide / high-DPI monitors.
+    int physW = W, physH = H;
+    if (g_menuLogical && us != 1.f) { physW = g_menuPhysW > 0 ? g_menuPhysW : (int)lround(W * us); physH = g_menuPhysH > 0 ? g_menuPhysH : (int)lround(H * us); }
+    auto bs = Buttons(physW, physH, m);
+    if (us != 1.f) { W = (int)floor(physW / us); H = (int)floor(physH / us); for (auto& b : bs) { b.r.X /= us; b.r.Y /= us; b.r.Width /= us; b.r.Height /= us; } }
+    else { W = physW; H = physH; }
     RectF anchor; for (auto& b : bs) if (b.id == (g_menu == 1 ? B_LOOT : g_menu == 5 ? B_SPAWNS : B_POI)) anchor = b.r;
     float barTop = 1e9f;   // top of the bottom toolbar only. Floor buttons sit on the right, near the top; they must not pull popups up there.
-    for (auto& b : bs) { if (b.id == B_LOOTBYFLOOR || (b.id >= B_FLOOR0 && b.id < B_LYSUB0)) continue; if (b.id == B_MINI || b.id == B_HELP || b.id == B_MIN || b.id == B_EXIT || b.id == B_FULL || b.id == B_CSIZE) continue; barTop = std::min(barTop, b.r.Y); }   // the top-right corner buttons (Mini, ?, minimise, exit) sit at y=0 and are not part of the bottom bar: counting them put barTop at 0 and collapsed every popup to a negative height
+    for (auto& b : bs) { if (b.id == B_LOOTBYFLOOR || (b.id >= B_FLOOR0 && b.id < B_LYSUB0)) continue; if (b.id == B_MINI || b.id == B_HELP || b.id == B_MIN || b.id == B_EXIT || b.id == B_FULL || b.id == B_NLOCK || b.id == B_CSIZE) continue; barTop = std::min(barTop, b.r.Y); }   // the top-right corner buttons (Mini, ?, minimise, exit) sit at y=0 and are not part of the bottom bar: counting them put barTop at 0 and collapsed every popup to a negative height
     if (barTop > 1e8f) barTop = (float)H - 36.f;
     const float rh = 21.f;
     if (g_menu == 7) {   // v0.5.0 Layers panel: one row per element type: [x] name   - size +   colour swatch (click = next colour, last = default)
@@ -773,7 +791,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         { float need = TextW(L"Auto (EFT logs)", 12.f, false); for (auto& mm : g_maps) need = std::max(need, TextW(mm.title, 12.f, false)); if (FindMap(g_logMap)) need = std::max(need, TextW(L"Auto (EFT logs): " + FindMap(g_logMap)->title, 12.f, false));
           rw = std::max(rw, need + 22.f + 16.f + 14.f); }   // checkbox + padding; wide enough for "Auto (EFT logs): <map>"
         float pw = lw + rw + 8.f; pw = std::min(pw, (float)W - 8.f); rw = pw - lw - 8.f;
-        const int lrows = 3 + 1 + NHK + 1 + 4 + 1 + 6 + 1, rrows = 1 + nmaps;   // left: schemes, bindings, features, mini HUD control buttons, menu size; right: Map header + Auto + maps
+        const int lrows = 3 + 1 + NHK + 1 + 5 + 1 + 6 + 1, rrows = 1 + nmaps;   // left: schemes, bindings, features, mini HUD control buttons, menu size; right: Map header + Auto + maps
         const float noteH = 50.f;
         float ph = 30 + std::max(lrows, rrows) * rh + 6 + noteH + 6, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 4; panel = RectF(px, py, pw, ph);
         v.push_back({B_CKRESET, RectF(px + pw - 158, py + 5, 150, 20), L"Reset custom keys", L"", Color(255, 230, 230, 230), false, -1});
@@ -788,7 +806,8 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         v.push_back({B_FEAT_MINI, RectF(lx, y, lwid, rh - 1), L"Mini HUD", L"", Color(255, 120, 220, 255), g_mini, -5}); y += rh;
         v.push_back({B_FEAT_IG, RectF(lx, y, lwid, rh - 1), L"In-game map", L"", Color(255, 230, 200, 120), g_ig, -5}); y += rh;
         v.push_back({B_FEAT_SYNC, RectF(lx, y, lwid, rh - 1), L"Sync zoom (mini HUD and map window)", L"", Color(255, 180, 210, 255), g_syncZoom, -5}); y += rh;
-        v.push_back({B_FEAT_SIZE, RectF(lx, y, lwid, rh - 1), L"Custom window size", L"", Color(255, 200, 210, 160), g_customSize, -5}); y += rh;
+        v.push_back({B_FULL, RectF(lx, y, lwid, rh - 1), L"Full screen", L"On = fill the monitor. Off = a resizable window. Same as the Full Screen button in the top bar.", Color(255, 180, 210, 255), g_full, -5}); y += rh;
+        v.push_back({B_NLOCK, RectF(lx, y, lwid, rh - 1), L"Numpad Lock", L"When locked, numpad and laptop map keys are both disabled. Saved in [controls] numpad_lock.", Color(255, 255, 196, 90), g_keysLocked, -5}); y += rh;
         v.push_back({B_PANEL, RectF(lx, y, lwid, rh - 1), L"Mini HUD control buttons", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
         v.push_back({B_MCTRL_SHOW, RectF(lx, y, lwid, rh - 1), L"Show the control buttons on the mini HUD", L"Off hides the zoom / pan / centre buttons on the mini HUD. Mouse release, clicking loot, the wheel and dragging still work.", Color(255, 120, 220, 255), g_mcShow, -5}); y += rh;
         v.push_back({B_MCTRL_SIZE, RectF(lx, y, lwid, rh - 1), L"Control button size: " + std::to_wstring(g_mcScale) + L"%   (click: next)", L"50% to 250%. 130% is the default look.", Color(255, 230, 230, 230), false, -6}); y += rh;
@@ -878,7 +897,15 @@ static int g_menuScroll = 0, g_menuScrollMax = 0, g_menuLast = 0; static const f
 static std::vector<Btn> MenuItems(int W, int H, MapDef* m, RectF& panel) {
     auto v = MenuItems0(W, H, m, panel); if (v.empty()) { g_menuScrollMax = 0; return v; }
     if (g_menu != g_menuLast) { g_menuLast = g_menu; g_menuScroll = 0; }
-    const float margin = 4.f, left = margin, right = (float)W - margin, minTop = margin, maxBot = (float)H - margin;
+    const float us = MenuUiScale();
+    int layW = W, layH = H;   // clamp in the same logical units MenuItems0 used
+    if (!g_menuLogical && us != 1.f) {
+        int physW = W, physH = H;
+        layW = (int)floor(physW / us); layH = (int)floor(physH / us);
+    } else if (g_menuLogical && us != 1.f && g_menuPhysW > 0) {
+        layW = (int)floor(g_menuPhysW / us); layH = (int)floor(g_menuPhysH / us);
+    }
+    const float margin = 4.f, left = margin, right = (float)layW - margin, minTop = margin, maxBot = (float)layH - margin;
     float dx = 0; if (panel.GetRight() > right) dx = right - panel.GetRight(); if (panel.X + dx < left) dx = left - panel.X;
     panel.X += dx; for (auto& b : v) b.r.X += dx;
     if (panel.Width > right - left) panel.Width = right - left;
@@ -900,7 +927,8 @@ static void DrawMenuScrollHint(Graphics& g, const RectF& p) {   // small up / do
     SolidBrush tb(Color(200, 160, 160, 170)); g.FillRectangle(&tb, x - 1.5f, ty, 3.f, th); }
 static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
     static bool inLogical = false; if (!inLogical && g_uiS > 0.05f && g_uiS != 1.f) { const float us = g_uiS; GraphicsState us0 = g.Save(); g.ScaleTransform(us, us); g_menuLogical = true;
-        inLogical = true; DrawMenu(g, (int)floor(W / us), (int)floor(H / us), m); inLogical = false; g_menuLogical = false; g.Restore(us0); return; }   // v0.7.7 menu size
+        g_menuPhysW = W; g_menuPhysH = H;
+        inLogical = true; DrawMenu(g, (int)floor(W / us), (int)floor(H / us), m); inLogical = false; g_menuLogical = false; g_menuPhysW = g_menuPhysH = 0; g.Restore(us0); return; }   // v0.7.7 menu size
     g_menuNoteOn = false;
     RectF p; auto items = MenuItems(W, H, m, p); if (items.empty()) return; GraphicsState mst = g.Save(); g.SetClip(p); struct MenuRestore { Graphics& g; GraphicsState s; ~MenuRestore() { g.Restore(s); } } mres{g, mst};
     const float sy = (float)g_menuScroll;
@@ -1306,7 +1334,7 @@ static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>&
             Text(g, m ? L"map image missing" : L"No supported map detected - use the Map button to pick one.", 10, HEAD + 40, 13, Color(255, 240, 180, 80));
         }
         DrawButtons(g, bs); DrawMenu(g, W, H, m);
-        if (g_customSize && !g_full && !g_ig) { Pen gp(Color(255, 150, 150, 158), 1.4f); for (int i = 0; i < 3; i++) { float o = 3.f + i * 4.f; g.DrawLine(&gp, (REAL)W - 2.f, (REAL)H - 2.f - o, (REAL)W - 2.f - o, (REAL)H - 2.f); } }   // corner grip only in custom window size
+        if (!g_full && !g_ig) { Pen gp(Color(255, 150, 150, 158), 1.4f); for (int i = 0; i < 3; i++) { float o = 3.f + i * 4.f; g.DrawLine(&gp, (REAL)W - 2.f, (REAL)H - 2.f - o, (REAL)W - 2.f - o, (REAL)H - 2.f); } }   // corner grip in windowed mode
         { Pen ep(Color(255, 60, 62, 68), 1.f); g.DrawRectangle(&ep, 0.f, 0.f, (REAL)W - 1, (REAL)H - 1); }
     }
     // tooltip for the hovered button
@@ -1414,7 +1442,7 @@ static void UpdateExtraKeys() {
     auto set = [&](bool& have, int id, UINT vk, bool want, const wchar_t* nm) { if (want == have) return;
         if (want) { have = RegisterHotKey(g_hwnd, id, MOD_NOREPEAT, vk) != FALSE; if (!have) Log(L"extra key %ls could not be registered (err %lu)", nm, GetLastError()); else Log(L"extra key %ls registered", nm); }
         else { UnregisterHotKey(g_hwnd, id); have = false; Log(L"extra key %ls released", nm); } };
-    set(g_xRs, 0x5201, VK_RSHIFT, lap, L"Right Shift"); set(g_xRc, 0x5202, VK_RCONTROL, lap, L"Right Ctrl"); set(g_xDec, 0x5203, VK_DECIMAL, num, L"Numpad Decimal");
+    set(g_xRs, 0x5201, VK_RSHIFT, lap && !g_keysLocked, L"Right Shift"); set(g_xRc, 0x5202, VK_RCONTROL, lap, L"Right Ctrl"); set(g_xDec, 0x5203, VK_DECIMAL, num, L"Numpad Decimal");   // mouse-release keys stay available while Numpad Lock is on
 }
 static void MiniReleaseEnd(bool restore, const wchar_t* why) {
     MiniCatcherHide();
@@ -1864,13 +1892,15 @@ static void PresentMini() {
     BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
     { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); RenderMini(b, W, g_mH, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>()); }
+    g_inPresent = true;
     if (g_obs) {   // opacity is ignored; the shape comes from a window region
         SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMini, hb);
         int key = (W << 18) ^ (H << 3) ^ g_mShape; if (key != g_obsMiniRgnKey) { g_obsMiniRgnKey = key; HRGN r = MiniRgn(W, g_mH); if (H > g_mH) { HRGN sr = CreateRectRgn(0, g_mH, W, H); CombineRgn(r, r, sr, RGN_OR); DeleteObject(sr); } SetWindowRgn(g_miniHwnd, r, TRUE); }
-        ObsPlace(g_miniHwnd, g_mX, g_mY, W, H); return; }
+        ObsPlace(g_miniHwnd, g_mX, g_mY, W, H); g_inPresent = false; return; }
     POINT pt = {g_mX, g_mY}; SIZE sz = {W, H}; POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)std::clamp((int)(g_mOpacity * 255), 70, 255), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_miniHwnd, sdc, &pt, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
     SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+    g_inPresent = false;
 }
 static void SaveMini() {
     IniSet(L"mini", L"on", g_mini ? L"1" : L"0"); IniSet(L"mini", L"x", std::to_wstring(g_mX)); IniSet(L"mini", L"y", std::to_wstring(g_mY)); IniSet(L"mini", L"w", std::to_wstring(g_mW));
@@ -1995,7 +2025,8 @@ static LRESULT CALLBACK MiniProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_ENTERMENULOOP: g_popupOpen++; return 0;
     case WM_EXITMENULOOP: if (g_popupOpen > 0) g_popupOpen--; return 0;
     case WM_ACTIVATE: if (g_mRel && LOWORD(w) == WA_INACTIVE && !g_mInMenu && g_popupOpen == 0) MiniReleaseEnd(false, L"focus changed"); return 0;
-    case WM_DPICHANGED: return 0;   // v0.6.6: keep the HUD's pixel size / position when it crosses monitors with another scale
+    case WM_DPICHANGED: WinAdoptMiniPlacement(h); return 0;   // keep the HUD pixel size; accept a system move onto the new monitor
+    case WM_WINDOWPOSCHANGED: WinAdoptMiniPlacement(h); break;
     case WM_SETCURSOR: { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_mRsz ? g_mRsz : MiniZone(p.x, p.y);
         if (!g_mRsz && ((g_mLbfR.Width > 0 && g_mLbfR.Contains((REAL)p.x, (REAL)p.y)) || (g_mFlR.Width > 0 && g_mFlR.Contains((REAL)p.x, (REAL)p.y)) || (z == 0 && MiniCtrlAt(p.x, p.y) >= 0))) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
         SetCursor(LoadCursorW(nullptr, z == 1 || z == 26 || z == 10 || z == 5 ? IDC_SIZENWSE : (z == 6 || z == 9) ? IDC_SIZENESW : (z & 3) ? IDC_SIZEWE : (z & 12) ? IDC_SIZENS : (g_mDrag ? IDC_SIZEALL : IDC_ARROW))); return TRUE; }
@@ -2065,10 +2096,12 @@ static void Present(bool fast = false) {
     BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
     { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); Render(b, W, H, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>(), fast); }
-    if (g_obs) { SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMain, hb); g_curW = W; g_curH = H; ObsPlace(g_hwnd, g_X, g_Y, W, H); return; }
+    g_inPresent = true;
+    if (g_obs) { SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMain, hb); g_curW = W; g_curH = H; ObsPlace(g_hwnd, g_X, g_Y, W, H); g_inPresent = false; return; }
     POINT pt = {g_X, g_Y}; SIZE sz = {W, H}; POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)std::clamp((int)((g_ig ? g_igOpacity : g_opacity) * 255), 40, 255), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_hwnd, sdc, &pt, &sz, mdc, &src, 0, &bf, ULW_ALPHA); g_curW = W; g_curH = H;
     SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+    g_inPresent = false;
 }
 
 // ---------------------------------------------------------------- actions
@@ -2102,7 +2135,7 @@ static const UINT LKDEF[NHK] = {VK_UP, VK_DOWN, VK_UP, VK_DOWN, VK_LEFT, VK_RIGH
 static const UINT LKDEFMOD[NHK] = {MOD_CONTROL, MOD_CONTROL, 0, 0, 0, 0, MOD_CONTROL, MOD_CONTROL, MOD_CONTROL, MOD_CONTROL, 0, 0, MOD_CONTROL};
 static UINT ActiveVk(int i) { return g_scheme == 1 ? LKDEF[i] : g_scheme == 2 ? g_ckVk[i] : g_hkVk[i]; }
 static UINT ActiveMod(int i) { return g_scheme == 1 ? LKDEFMOD[i] : g_scheme == 2 ? g_ckMod[i] : g_hkMod[i]; }
-static bool SchemeKeysOn() { return g_scheme != 0 || g_numpad; }   // [numpad] on=0 disables only the numpad scheme
+static bool SchemeKeysOn() { return !g_keysLocked && (g_scheme != 0 || g_numpad); }   // Numpad Lock disables numpad, laptop and custom map keys together
 // Laptop scheme only: smaller pan steps, and a slower repeat, so arrow keys are not twitchy.
 // Numpad / custom keep the original timing (pan 0.15 then 0.05, zoom 180 ms, floor 220 ms).
 static bool HkGentle() { return g_scheme == 1; }
@@ -2122,7 +2155,12 @@ static std::wstring HkStr(int i) { return ActiveVk(i) ? HkStrAt(ActiveMod(i), Ac
 static UINT ParseHk(std::wstring v, UINT& mod) {   // "0x6F", "ctrl+0x6F", "shift+alt+0x6B"
     mod = 0; v = Lower(v); for (;;) { if (v.rfind(L"ctrl+", 0) == 0) { mod |= MOD_CONTROL; v = v.substr(5); } else if (v.rfind(L"shift+", 0) == 0) { mod |= MOD_SHIFT; v = v.substr(6); } else if (v.rfind(L"alt+", 0) == 0) { mod |= MOD_ALT; v = v.substr(4); } else break; }
     return (UINT)wcstoul(v.c_str(), nullptr, 0); }
-static void LoadHotkeys() { g_numpad = IniD(L"numpad", L"on", 1) != 0; g_mapKeysAlways = IniD(L"numpad", L"map_keys_always", 1) != 0;
+static void SetKeysLocked(bool on) {
+    g_keysLocked = on; IniSet(L"controls", L"numpad_lock", on ? L"1" : L"0"); UpdateHotkeys();
+    Notice(on ? L"Numpad Lock ON: numpad and laptop map keys are disabled" : L"Numpad Lock OFF: map keys are active");
+    if (g_hwnd) Present(); if (g_mini && g_miniHwnd) PresentMini();
+}
+static void LoadHotkeys() { g_numpad = IniD(L"numpad", L"on", 1) != 0; g_keysLocked = IniGet(g_ini, L"controls", L"numpad_lock", L"0") == L"1"; g_mapKeysAlways = IniD(L"numpad", L"map_keys_always", 1) != 0;
     if (IniGet(g_ini, L"numpad", L"pan_keys_always", L"").empty()) IniSet(L"numpad", L"pan_keys_always", L"1"); g_panKeysAlways = IniD(L"numpad", L"pan_keys_always", 1) != 0;
     if (IniGet(g_ini, L"numpad", L"ingame", L"").empty()) {   // settings from <= 0.4.1: Num/ ("fullscreen") was the cycle key -> it moves to Ctrl+(that key), Num/ becomes the In-game map
         std::wstring old = IniGet(g_ini, L"numpad", L"fullscreen", L""); UINT om = 0, ov = old.empty() ? VK_DIVIDE : ParseHk(old, om); if (!ov) ov = VK_DIVIDE;
@@ -2174,7 +2212,9 @@ static void DrawHelp(Graphics& g, int W, int H) {
     row(L"Spawns", L"Spawn types; under Bosses / Other each name has its own tick"); row(L"Lyr", L"Layers: every element on/off, size, colour. Quick Locate: nearest loot, or a teammate");
     row(L"Mini controls", L"Inside the mini map: + / - zoom, arrows pan, the crosshair toggles hard snap (lit = locked). QL highlights the nearest target");
     row(L"Markers", L"Tracks (default), Pins, or Off. Tracks and Pins both read screenshot positions. Off pauses capture. Clear and Save are in the menu."); row(L"Map", L"Pick a map or Auto (from the EFT logs)"); row(L"Quests", L"Quest manager (PvE / PvP / Seasonal)");
-    row(L"Map Control", L"Bottom bar, next to Multiplayer. One popup: Numpad, Laptop arrow keys, or Custom, plus mini HUD, in-game map and sync zoom.");
+    row(L"Map Control", L"Bottom bar, next to Multiplayer. One popup: Numpad, Laptop arrow keys, or Custom, plus mini HUD, in-game map, sync zoom, full screen and Numpad Lock.");
+    row(L"Numpad Lock", L"Top bar. Locks numpad and laptop map keys together so accidental presses do not move the map. Default is unlocked.");
+    row(L"Full screen", L"Top bar. On fills the monitor. Off is a resizable window; size and position are saved.");
     if (two) col = 1;
     { const wchar_t* sn = g_scheme == 1 ? L"Laptop" : g_scheme == 2 ? L"Custom" : L"Numpad"; std::wstring ht = std::wstring(L"Hotkeys (active: ") + sn + L")"; head(ht.c_str()); }
     for (int i = 0; i < NHK; i++) row(VkName(ActiveVk(i), ActiveMod(i)), HKDESC[i]);
@@ -2333,7 +2373,8 @@ static void ViewMenu(HWND h) {
 }
 static void ExitApp() { MiniCatcherHide(); if (g_mRel) MiniReleaseEnd(false, L"exit"); if (g_ig) IngameSet(false, L"exit");   // exit from the In-game map: the saved window state is what gets written
     if (g_numFull) { g_exiting = true; SetFull(false); g_mini = true; }   // exiting from the Num* full-screen view: next start returns to the mini HUD
-    SaveState(); SaveMini(); IniSet(L"overlay", L"x", std::to_wstring(g_full ? g_fsX : g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_full ? g_fsY : g_Y)); DestroyWindow(g_hwnd); }
+    SaveState(); SaveMini(); IniSet(L"overlay", L"x", std::to_wstring(g_full ? g_fsX : g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_full ? g_fsY : g_Y));
+    IniSet(L"overlay", L"width", std::to_wstring(g_full ? g_fsW : g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_full ? g_fsH : g_H)); DestroyWindow(g_hwnd); }
 static bool ForceForeground(HWND t, bool& viaAttach);
 static void ActivateMain() {   // tray Show / second launch / tray click: restore and bring the map window to the front
     g_visible = true; if (g_collapsed) { g_collapsed = false; SaveState(); } if (IsIconic(g_hwnd)) ShowWindow(g_hwnd, SW_RESTORE); else ShowWindow(g_hwnd, SW_SHOW);
@@ -2440,7 +2481,7 @@ static void ScanScreenshots(bool initial) {
 }
 
 // ---------------------------------------------------------------- tray / window
-enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_MCTRLSHOW = 264, ID_MENUSIZE0 = 270, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229, ID_QAUTOSYNC = 240, ID_QPASTLOGS = 241 };
+enum { ID_SHOW = 100, ID_COLLAPSE, ID_CLEAR, ID_SHOTS, ID_FOLDER, ID_LOG, ID_EXIT, ID_MINI, ID_OBS, ID_ABOUT, ID_NUMPAD, ID_CLEARTRACK, ID_FSFOLLOW = 130, ID_FSMON0 = 131, ID_QUESTS = 150, ID_QCLEAR = 151, ID_EDITMAP = 152, ID_INGAME = 153, ID_CYCLE = 154, ID_SYNCZOOM = 155, ID_QLINES = 156, ID_HELP = 157, ID_RESETPOS = 158, ID_GETSTARTED = 159, ID_SCHEME_LAP = 220, ID_SCHEME_CUS = 221, ID_MARK_TRACK = 222, ID_MARK_PINS = 223, ID_MARK_OFF = 224, ID_SETSHOTS = 225, ID_CUSTOMSIZE = 226, ID_NLOCK = 265, ID_MCTRLSHOW = 264, ID_MENUSIZE0 = 270, ID_QREFRESH = 227, ID_LAPI = 262, ID_LAPIPACK = 263, ID_MD_IMPORT = 228, ID_MD_EXPORT = 229, ID_QAUTOSYNC = 240, ID_QPASTLOGS = 241 };
 static int LootApiSelfTest(const std::wstring& outdir, const std::wstring& fixture, bool live, bool real); static int MapDataDownloadSelfTest(const std::wstring& outdir);   // part_lootapi.cpp
 static void TrayMenu() {
     HMENU m = CreatePopupMenu();
@@ -2469,7 +2510,8 @@ static void TrayMenu() {
             swprintf(t, 160, L"Monitor %d  %ldx%ld at %ld,%ld%ls", (int)i + 1, r.right - r.left, r.bottom - r.top, r.left, r.top, i == 0 ? L"  (primary)" : L"");
             AppendMenuW(fm, MF_STRING | (g_fsMon == mons[i].first ? MF_CHECKED : 0), ID_FSMON0 + (UINT)i, t); }
         AppendMenuW(m, MF_POPUP, (UINT_PTR)fm, L"Full screen monitor"); }
-    AppendMenuW(m, MF_STRING | (g_customSize ? MF_CHECKED : 0), ID_CUSTOMSIZE, L"Custom window size");
+    AppendMenuW(m, MF_STRING | (g_full ? MF_CHECKED : 0), ID_CUSTOMSIZE, L"Full screen");
+    AppendMenuW(m, MF_STRING | (g_keysLocked ? MF_CHECKED : 0), ID_NLOCK, L"Numpad Lock");
     AppendMenuW(m, MF_STRING | (g_mcShow ? MF_CHECKED : 0), ID_MCTRLSHOW, L"Mini HUD control buttons");
     { HMENU ms = CreatePopupMenu(); static const int SP[] = {0, 100, 125, 150, 175, 200, 250};
       for (int i = 0; i < 7; i++) AppendMenuW(ms, MF_STRING | (g_menuPct == SP[i] ? MF_CHECKED : 0), ID_MENUSIZE0 + i, SP[i] ? (std::to_wstring(SP[i]) + L"%").c_str() : L"Auto");
@@ -2505,7 +2547,7 @@ static int HitButton(int x, int y) {
 }
 // ---- live resize: 8 px zones on every edge, 16 px corners (bit 1 left, 2 right, 4 top, 8 bottom)
 static int ResizeZone(int x, int y) {
-    if (!g_customSize || g_collapsed || g_mini || g_full || g_ig) return 0;
+    if (g_collapsed || g_mini || g_full || g_ig) return 0;
     if (g_menu) { RectF p; MenuItems(g_curW, g_curH, FindMap(CurMap()), p); if (p.Contains((REAL)x, (REAL)y)) return 0; }   // v0.5.1: an open popup owns its whole rect
     int W = g_curW, H = g_curH, z = 0; const int E = 8, C = 16;
     bool cl = x < C, cr = x >= W - C, ct = y < C, cb = y >= H - C;
@@ -2525,21 +2567,25 @@ static void SetFull(bool on, const POINT* mon) {
     if (g_ig) IngameSet(false, L"full screen toggle");
     if (on == g_full) return; bool backToMini = false;
     if (on) { if (g_collapsed) g_collapsed = false; if (g_mini) SetMini(false);
-        g_fsX = g_X; g_fsY = g_Y; g_fsW = g_W; g_fsH = g_H;
+        g_fsX = g_X; g_fsY = g_Y; g_fsW = g_W; g_fsH = g_H > 0 ? g_H : FrameHeight(FindMap(CurMap()));
+        IniSet(L"overlay", L"x", std::to_wstring(g_fsX)); IniSet(L"overlay", L"y", std::to_wstring(g_fsY)); IniSet(L"overlay", L"width", std::to_wstring(g_fsW)); IniSet(L"overlay", L"height", std::to_wstring(g_fsH));
         POINT c = mon ? *mon : POINT{g_X + g_curW / 2, g_Y + std::max(10, g_curH / 2)}; RECT r; std::wstring why;
         if (!FsTarget(c, r, why)) { MONITORINFO mi = {sizeof mi}; GetMonitorInfoW(MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST), &mi); r = mi.rcMonitor; }
         Log(L"full screen target: from %ld,%ld (%ls) [%ls]", c.x, c.y, mon ? L"mini HUD centre" : L"map window centre", why.c_str());
         g_X = r.left; g_Y = r.top; g_W = r.right - r.left; g_H = r.bottom - r.top; g_full = true; }
-    else { g_X = g_fsX; g_Y = g_fsY; g_W = g_fsW; g_H = g_fsH; g_full = false; WinClampMain(L"leaving full screen", false, false); if (g_numFull) { g_numFull = false; g_mInfoOn = false; backToMini = true; } }
+    else { POINT keep = {g_X + std::max(1, g_W) / 2, g_Y + std::max(1, g_H) / 2}; g_X = g_fsX; g_Y = g_fsY; g_W = g_fsW > 0 ? g_fsW : g_W; g_H = g_fsH; g_full = false;
+        WinClampMain(L"leaving full screen", false, false); WinFitMainToMonitor(keep);   // stay on the monitor the full-screen window was on
+        IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H > 0 ? g_H : FrameHeight(FindMap(CurMap()))));
+        if (g_numFull) { g_numFull = false; g_mInfoOn = false; backToMini = true; } }
     g_menu = 0; g_card.on = false; g_tip.on = false; g_hover = 0;   // view centre (g_cu/g_cv) is kept
     if (!g_numFull && !backToMini) IniSet(L"overlay", L"fullscreen", g_full ? L"1" : L"0"); Log(L"full screen %ls: %dx%d at %d,%d%ls", g_full ? L"on" : L"off", g_W, g_H, g_X, g_Y, backToMini ? L" -> back to the mini HUD" : L"");
     if (backToMini && !g_exiting) { SetMini(true); UpdateHotkeys(); return; }   // full screen entered from the mini (Num*): every way out returns to the mini
     if (backToMini) UpdateHotkeys(); Present();
 }
-static void SetCustomSize(bool on) {   // opt-in windowed resize. Off (default) keeps the main map full screen.
-    g_customSize = on; IniSet(L"overlay", L"custom_size", on ? L"1" : L"0");
-    if (on) { if (g_ig) IngameSet(false, L"custom window size"); if (g_full) SetFull(false); IniSet(L"overlay", L"fullscreen", L"0"); Notice(L"Custom window size - drag the edges to resize"); }
-    else { IniSet(L"overlay", L"fullscreen", L"1"); if (!g_full && !g_ig) { g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); } else Notice(L"Full screen"); }
+static void SetFullScreen(bool on) {   // single window-size toggle. Off = freely resizable windowed mode.
+    if (g_ig) IngameSet(false, L"full screen toggle");
+    if (on) { if (!g_full) { g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); } else Notice(L"Full screen"); }
+    else { if (g_full) SetFull(false); IniSet(L"overlay", L"fullscreen", L"0"); Notice(L"Windowed - drag the edges to resize"); }
     Present();
 }
 
@@ -2742,7 +2788,7 @@ static void OnButton(int id) {
     if (id == B_FEAT_MINI) { SetMini(!g_mini); g_menu = 10; WatchOutside(); Present(); return; }
     if (id == B_FEAT_IG) { IngameSet(!g_ig, L"Map Control"); g_menu = 10; WatchOutside(); Present(); return; }
     if (id == B_FEAT_SYNC) { SetSyncZoom(!g_syncZoom); Present(); return; }
-    if (id == B_CSIZE) { SetCustomSize(!g_customSize); return; }
+    if (id == B_NLOCK) { SetKeysLocked(!g_keysLocked); if (g_menu == 10) { g_menu = 10; WatchOutside(); } return; }
     if (id == B_MENUSIZE) { SetMenuPct(NextMenuPct(g_menuPct)); g_menu = 10; return; }
     if ((id >= B_MCTRL_SIZE && id <= B_MCTRL_RESET) || id == B_MCTRL_SHOW) {
         if (id == B_MCTRL_SHOW) g_mcShow = !g_mcShow;
@@ -2752,7 +2798,7 @@ static void OnButton(int id) {
         else if (id == B_MCTRL_DY) { static const int O[] = {-60, -40, -20, 0, 20, 40, 60}; int k = 3; for (int i = 0; i < 7; i++) if (O[i] == g_mcDy) k = i; g_mcDy = O[(k + 1) % 7]; }
         else { g_mcShow = true; g_mcScale = 100; g_mcPos = L"left"; g_mcDx = g_mcDy = 0; }
         SaveMiniCtrls(); g_menu = 10; Present(); PresentMini(); return; }
-    if (id == B_FEAT_SIZE) { SetCustomSize(!g_customSize); g_menu = 10; WatchOutside(); Present(); return; }
+    if (id == B_FEAT_SIZE) { SetFullScreen(!g_full); g_menu = 10; WatchOutside(); Present(); return; }
     if (id == B_CLRMP) { g_menu = 0; WatchOutside(); MpClearRemotePins(); return; }
     if (id == B_QL_ON) { g_qlOn = !g_qlOn; if (!g_qlOn) { g_qlActive = false; g_qlPt = -1; g_qlRank = 0; g_qlBuddy.clear(); g_qlMap.clear(); } SaveQl(); Present(); if (g_mini) PresentMini(); return; }
     if (id == B_QL_ROUTE) { g_qlRoute = !g_qlRoute; SaveQl(); Present(); if (g_mini) PresentMini(); return; }
@@ -2811,7 +2857,7 @@ static void OnButton(int id) {
     if (id == B_MIN) { g_hover = 0; if (g_ig) { IngameSet(false, L"minimise button"); return; } ShowWindow(g_hwnd, SW_MINIMIZE); return; }
     if (id == B_MINI) { SetMini(!g_mini); return; }
     if (id == B_HELP) { g_hover = 0; HelpOpen(false); return; }
-    if (id == B_FULL) { if (g_ig) { IngameSet(false, L"Full button"); return; } SetFull(!g_full); return; }
+    if (id == B_FULL) { if (g_ig) { IngameSet(false, L"Full button"); return; } SetFullScreen(!g_full); return; }
     if (id == B_SHOW) SetCollapsed(false);
     else if (id >= B_T1 && id <= B_T3) TogglePoi(id - B_T1); else if (id == B_EXITS) TogglePoi(3); else if (id == B_BTR) TogglePoi(4);
     else if (id == B_DOORS) TogglePoi(6);
@@ -2847,11 +2893,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (g_collapsed || p.y < HEAD) return HTCAPTION;   // drag the window by its title strip
         return HTCLIENT; }
     case WM_ENTERSIZEMOVE: g_moving = true; return 0;
-    case WM_MOVE: MenuScaleUpdate(true); { if (IsIconic(h) || !g_moving || g_full) return 0; /* only user drags change the saved position (restore from minimise can report 0,0) */ RECT r; GetWindowRect(h, &r); g_X = r.left; g_Y = r.top; return 0; }
+    case WM_MOVE: MenuScaleUpdate(true); { if (IsIconic(h) || g_full) { if (!g_moving) WinAdoptHwndPlacement(h); return 0; } if (!g_moving) { WinAdoptHwndPlacement(h); return 0; } /* user drags update the saved position; restore from minimise can report 0,0 */ RECT r; GetWindowRect(h, &r); g_X = r.left; g_Y = r.top; return 0; }
+    case WM_WINDOWPOSCHANGED: WinAdoptHwndPlacement(h); break;   // Win+Shift+Arrow / snap: keep the HWND where Windows put it
     case WM_NCLBUTTONDBLCLK: if (w == HTCAPTION) return 0; break;   // full screen is the default; custom size is only in Map Control / the tray
     case WM_MOVING: if (g_full || g_ig || !l) break; WinSoftClamp((RECT*)l); return TRUE;   // v0.6.6: the title strip can not be dragged off the monitor
-    case WM_EXITSIZEMOVE: g_moving = false; if (g_full) return 0; { RECT wr; if (!IsIconic(h) && GetWindowRect(h, &wr) && wr.left > -30000) { g_X = wr.left; g_Y = wr.top; } } WinClampMain(L"after drag", true, true); IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); return 0;
-    case WM_DPICHANGED: MenuScaleUpdate(true); Log(L"dpi change -> %u (window keeps its pixel size and position)", (unsigned)HIWORD(w)); return 0;   // v0.6.6: ignore the system's suggested rectangle (the window is drawn in physical pixels)
+    case WM_EXITSIZEMOVE: g_moving = false; if (g_full) { WinAdoptHwndPlacement(h); return 0; } { RECT wr; if (!IsIconic(h) && GetWindowRect(h, &wr) && wr.left > -30000) { g_X = wr.left; g_Y = wr.top; if (!g_collapsed) { g_W = wr.right - wr.left; g_H = wr.bottom - wr.top; } } } WinClampMain(L"after drag", true, true); IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H)); return 0;
+    case WM_DPICHANGED: MenuScaleUpdate(true); WinAdoptHwndPlacement(h); Log(L"dpi change -> %u (physical pixels; full screen re-fits to the monitor)", (unsigned)HIWORD(w)); return 0;
     case WM_DISPLAYCHANGE: MenuScaleUpdate(true); SetTimer(h, 31, 700, nullptr); return 0;   // v0.6.6: monitors changed -> fit the window again (debounced)
     case WM_NCMOUSEMOVE: if (g_hover) { g_hover = 0; Present(); } break;
     case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_rsz ? g_rsz : ResizeZone(p.x, p.y); SetCursor(LoadCursorW(nullptr, z ? ZoneCursor(z) : IDC_ARROW)); return TRUE; } break;
@@ -2932,7 +2979,8 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
                 Notice(L"full screen monitor: " + std::to_wstring(i + 1)); if (g_full) { bool nf = g_numFull; g_numFull = false; SetFull(false); g_numFull = nf; SetFull(true); } else Present(); } }
         else if (id == ID_QLINES) { QLinesRefresh(L""); Present(); }
         else if (id == ID_HELP) { ActivateMain(); g_helpOn = true; Present(); }
-        else if (id == ID_CUSTOMSIZE) SetCustomSize(!g_customSize);
+        else if (id == ID_CUSTOMSIZE) SetFullScreen(!g_full);
+        else if (id == ID_NLOCK) SetKeysLocked(!g_keysLocked);
         else if (id >= ID_MENUSIZE0 && id < ID_MENUSIZE0 + 7) { static const int SP[] = {0, 100, 125, 150, 175, 200, 250}; SetMenuPct(SP[id - ID_MENUSIZE0]); }
         else if (id == ID_MCTRLSHOW) { g_mcShow = !g_mcShow; SaveMiniCtrls(); PresentMini(); }
         else if (id == ID_OBS) SetObs(!g_obs); else if (id == ID_NUMPAD) SetScheme(0); else if (id == ID_SCHEME_LAP) SetScheme(1); else if (id == ID_SCHEME_CUS) SetScheme(2); else if (id == ID_SYNCZOOM) { SetSyncZoom(!g_syncZoom); Present(); }
@@ -3090,7 +3138,7 @@ static void WriteDefaultIni() {
                 L"; No global hotkeys: everything is on the buttons along the bottom of the window.\n"
                 L"[tarkov]\n; EFT screenshots folder. Left empty, the first run asks you to browse to it. Tray > Set Tarkov Screenshots folder changes it.\nscreenshots=\n"
                 L"; EFT Logs folder: auto = find from the registry / Steam / BSG paths\nlogs=auto\n; auto | customs | woods | factory | interchange | reserve | shoreline | lighthouse | streets-of-tarkov | ground-zero | the-lab | the-labyrinth | terminal  (Map button)\nmap=auto\n"
-                L"[overlay]\n; window width in px; height follows the map aspect up to max_height (used only when custom_size=1)\nwidth=760\nmax_height=900\n; 0 = full screen (default). 1 = resizable window\ncustom_size=0\nfullscreen=1\n"
+                L"[overlay]\n; windowed size in px (used when fullscreen=0). height 0 = follow the map aspect up to max_height\nwidth=760\nmax_height=900\nheight=0\n; 1 = full screen (default). 0 = resizable window\nfullscreen=1\n"
                 L"; screen position (virtual desktop px; saved when you drag the title strip). -1,-1 = top-right of the primary monitor\nx=-1\ny=-1\nopacity=0.9\n; 1 = OBS mode (default): plain windows OBS Window Capture can record. Opacity above is ignored while OBS mode is on; it applies only if obs_mode=0.\nobs_mode=1\n"
                 L"; 0 = start collapsed to the small strip\nstart_visible=1\ncollapsed=0\n; 1, 2, 4, 6, 8, 10, 15, 20 or 25 (Zoom button / mouse wheel)\nzoom=1\n"
                 L"[pins]\n; start a fresh pin set when the EFT log shows a new raid\nclear_on_new_raid=1\n; 1 = Clear pins also sends the images in the screenshots folder to the Recycle Bin\nclear_screenshots=0\n"
@@ -3098,7 +3146,7 @@ static void WriteDefaultIni() {
                 L"[markers]\n; tracks (default), pins, or off\nmode=tracks\n"
                 L"[layers]\n; bitmask: 1 valuables, 2 keys, 4 jackets, 8 safes, 16 caches (tarkov.dev data)\nmask=4194303\n; 1 = show the name of the loot / POI / pin under the mouse (Loot menu > Hover labels)\nhover_labels=1\n"
                 L"[numpad]\n; mini HUD hotkeys, only while the HUD is shown (they are taken from the game then). on=0 turns them off; a key = 0 disables it.\n; virtual-key codes: 0x6B Num+, 0x6D Num-, 0x60..0x69 Num0..Num9 (NumLock on)\non=1\nzoom_in=0x6B\nzoom_out=0x6D\npan_up=0x68\npan_down=0x62\npan_left=0x64\npan_right=0x66\ninfo=0x65\nrecenter=0x60\n; Num/ (0x6F): In-game map - the large map window snaps (topmost, activated) onto the monitor Tarkov is on; Num/ again or Esc puts it back\ningame=0x6F\n; Ctrl+Num/: cycle mini HUD -> full-screen map -> windowed map -> mini HUD (ctrl+ / shift+ / alt+ prefixes allowed)\ncycle=ctrl+0x6F\n; Num* (0x6A): mini HUD on / off (works whenever numpad controls are on)\nmini=0x6A\n; Num9 (0x69) / Num3 (0x63): floor up / down on maps with floors (Num7 / Num1 are not used)\nfloor_up=0x69\nfloor_down=0x63\n; 1 = Num+ / Num- / Num8 / 2 / 4 / 6 zoom + pan on every map view (main window too), 0 = only mini HUD / Num-opened views (<= 0.4.3)\npan_keys_always=1\n; Num5 steps: valuables -> keys -> caches -> off (loot layer names, in order; legacy = 0.4.3 nearest-5 cycle)\ninfo_cycle=valuables,keys,caches\n; 1 = Num5 (nearby valuables) and Num9 / Num3 (floors) work whenever the map or the mini HUD is on screen (0 = only mini HUD / Num-opened views, like <= 0.4.2)\nmap_keys_always=1\n"
-                L"[controls]\n; Map Control button: numpad (default), laptop (arrow keys) or custom. Only one scheme is active.\n; Laptop: arrows pan, Ctrl+Up/Down zoom, Home/End floor, Ctrl+Left recenter, Ctrl+Right info, Ctrl+Home mini, Ctrl+End in-game, Ctrl+Page Down cycle.\n; Laptop pan and zoom are a little slower than the numpad. Custom bindings are [custom] (same names as [numpad]).\nscheme=numpad\n"
+                L"[controls]\n; Map Control button: numpad (default), laptop (arrow keys) or custom. Only one scheme is active.\n; Laptop: arrows pan, Ctrl+Up/Down zoom, Home/End floor, Ctrl+Left recenter, Ctrl+Right info, Ctrl+Home mini, Ctrl+End in-game, Ctrl+Page Down cycle.\n; Laptop pan and zoom are a little slower than the numpad. Custom bindings are [custom] (same names as [numpad]).\nscheme=numpad\n; 1 = Numpad Lock: disable numpad and laptop map keys together. Default 0 = keys active.\nnumpad_lock=0\n"
                 L"[ingame]\n; In-game map (Num/): opacity 0.2..1 (ignored in OBS mode), size_pct = percent of the game monitor height\nopacity=0.90\nsize_pct=70\n"
                 L"[floors]\n; darkness of the ground map under an upper / lower floor plan, 0..255\ndim=150\n; 1 = only show loot + locked doors on the selected floor (button under the floor list / Loot menu). Default 1 = on (0.9.2); 0 = show all (other floors faded)\nloot_by_floor=1\n"
                 L"[poi]\n; bitmask: 1 T1 labels, 2 T2, 4 T3, 8 exits+transits, 16 BTR stops, 64 locked doors (buttons)\n; spawns (Spawns menu): 1 PMC, 2 Player Scav, 4 AI Scav, 8 Sniper, 16 Boss, 32 Other AI\nmask=75\nspawns=1\n\n[mini]\n; v0.8.0 fresh install: square mini HUD, control buttons shown at 130%\nshape=square\nctrl_show=1\nctrl_scale=130\n");
@@ -3136,7 +3184,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     // ---- v0.7.7: menu size (popups at 125..250%: rows inside, hit-testable, reachable)
     for (float us : {1.25f, 1.5f, 1.75f, 2.f, 2.5f}) { g_uiS = us; int big[][2] = {{1920, 1080}, {2560, 1440}, {3840, 2160}};
         for (auto& sz : big) { g_W = sz[0]; g_H = sz[1]; g_curW = g_W; g_curH = FrameHeight(m);
-            for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; g_menuLogical = true; RectF p0; auto all = MenuItems0((int)(g_curW / us), (int)(g_curH / us), m, p0); g_menuLogical = false; std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
+            for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; g_menuPhysW = g_curW; g_menuPhysH = g_curH; g_menuLogical = true; RectF p0; auto all = MenuItems0((int)(g_curW / us), (int)(g_curH / us), m, p0); g_menuLogical = false; g_menuPhysW = g_menuPhysH = 0; std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
                 RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true; std::wstring bad;
                 for (int sc = 0;; sc = std::min(maxS, sc + 21)) { g_menuScroll = sc; auto it = MenuItems(g_curW, g_curH, m, p);
                     if (p.X < -0.5f || p.Y < -0.5f || p.GetRight() > g_curW + 0.5f || p.GetBottom() > g_curH + 0.5f) { inside = false; bad = L"panel outside"; }
@@ -3223,7 +3271,10 @@ static int ExtractsSelfTest(const std::wstring& outdir);   // 0.9.3, part_extrac
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); g_dir = exe; g_dir = g_dir.substr(0, g_dir.find_last_of(L'\\'));
     g_ini = g_dir + L"\\MiniMapQuest.ini"; g_log = g_dir + L"\\MiniMapQuest.log";
-    typedef BOOL(WINAPI * SDAC)(HANDLE); if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) f((HANDLE)-4);
+    { typedef BOOL(WINAPI * SDAC)(HANDLE); typedef HRESULT(WINAPI * SPDA)(int); BOOL dpiOk = FALSE;
+      if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) dpiOk = f((HANDLE)-4);
+      if (!dpiOk) if (HMODULE sh = LoadLibraryW(L"shcore.dll")) if (auto f2 = (SPDA)GetProcAddress(sh, "SetProcessDpiAwareness")) dpiOk = SUCCEEDED(f2(2));
+      if (!dpiOk) SetProcessDPIAware(); }
     GdiplusStartupInput gsi; ULONG_PTR gtok; GdiplusStartup(&gtok, &gsi, nullptr);
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc >= 3 && wcscmp(argv[1], L"--relaunch") == 0) { DWORD pid = (DWORD)_wtoi(argv[2]); if (pid) { HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid); if (h) { WaitForSingleObject(h, 60000); CloseHandle(h); } }   // v0.7.7 Reopen after the map data install
@@ -3234,7 +3285,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--export-mapdata") == 0) { std::wstring e, info; g_dlRoot = g_dir; bool ok = OssExportZip(g_dir, argv[2], e, info); Log(L"export map data: %ls %ls", ok ? info.c_str() : e.c_str(), argv[2]); GdiplusShutdown(gtok); return ok ? 0 : 1; }
     WriteDefaultIni(); LoadMaps();
     g_W = (int)IniD(L"overlay", L"width", 760); g_maxH = (int)IniD(L"overlay", L"max_height", 900); g_H = (int)IniD(L"overlay", L"height", 0); g_X = (int)IniD(L"overlay", L"x", -1); g_Y = (int)IniD(L"overlay", L"y", -1);
-    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 1) != 0; g_customSize = IniGet(g_ini, L"overlay", L"custom_size", L"0") == L"1"; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 1) != 0;   // 0.9.2: Loot by floor ON by default when the key is missing; an explicit 0 in the ini is kept
+    g_opacity = IniD(L"overlay", L"opacity", 0.9); g_clearOnRaid = IniD(L"pins", L"clear_on_new_raid", 1) != 0; g_clearShots = IniD(L"pins", L"clear_screenshots", 0) != 0; g_bottom = false; g_obs = IniD(L"overlay", L"obs_mode", 1) != 0; LoadHotkeys(); LoadFsMon(); g_floorDim = std::clamp((int)IniD(L"floors", L"dim", 150), 0, 255); g_lootByFloor = IniD(L"floors", L"loot_by_floor", 1) != 0;   // 0.9.2: Loot by floor ON by default when the key is missing; an explicit 0 in the ini is kept
     g_mini = IniD(L"mini", L"on", 0) != 0; g_mX = (int)IniD(L"mini", L"x", -1); g_mY = (int)IniD(L"mini", L"y", -1); g_mW = std::clamp((int)IniD(L"mini", L"w", 260), 120, 1200); g_mH = std::clamp((int)IniD(L"mini", L"h", 260), 120, 1200);
     { std::wstring sh = Lower(IniGet(g_ini, L"mini", L"shape", g_iniFresh ? L"square" : L"circle")); for (int i = 0; i < 4; i++) if (sh == MSHAPE[i]) g_mShape = i; }
     g_mZoom = ZOOMS[ZoomIndex((int)IniD(L"mini", L"zoom", 4))]; g_mOpacity = std::clamp(IniD(L"mini", L"opacity", 0.9), 0.3, 1.0);
@@ -3391,7 +3442,9 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     DetectFromLogs(); LoadPins(FindMap(CurMap()) ? CurMap() : L""); CenterOnLatest(FindMap(CurMap())); ScanScreenshots(true);
     SetTimer(g_hwnd, 1, 700, nullptr); SetTimer(g_hwnd, 2, 4000, nullptr);
     WinClampMain(L"start", false, false);   // v0.6.6: the saved position may belong to a monitor layout that no longer exists
-    if (!g_customSize && !g_collapsed && !g_mini) { g_full = false; g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); }   // full screen unless [overlay] custom_size=1
+    { bool oldCustom = IniGet(g_ini, L"overlay", L"custom_size", L"") == L"1"; bool wantFull = !oldCustom && IniGet(g_ini, L"overlay", L"fullscreen", L"1") != L"0";
+      if (wantFull && !g_collapsed && !g_mini) { g_full = false; g_curW = g_W; g_curH = FrameHeight(FindMap(CurMap())); SetFull(true); }   // full screen unless fullscreen=0 (or an old custom_size=1 ini)
+      else { g_full = false; IniSet(L"overlay", L"fullscreen", L"0"); } }
     { bool wantMini = g_mini; g_mini = false; ShowWin(); if (wantMini) SetMini(true); else UpdateHotkeys(); }
     HelpFirstRun();   // v0.6.7: public build only   // main window always shown; the mini HUD comes up next to it
     if (argQuests) QuestOpen(-1);

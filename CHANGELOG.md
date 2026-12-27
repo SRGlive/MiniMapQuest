@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+- Multi-monitor window placement: Win+Shift+Arrow keeps the map on the destination monitor. Full screen re-fits to that monitor instead of snapping back. Windowed moves and snaps keep the new position and size.
+- Popup menus on ultrawide and mixed-DPI monitors: menu layout now uses the same physical toolbar positions as hit-testing, so clicks land on the drawn rows. The process also declares Per-Monitor V2 DPI awareness in the manifest.
+- The Custom size checkbox is gone. The top bar has one Full Screen toggle: on fills the monitor, off is a resizable window whose size and position are saved. Map Control and the tray use the same toggle.
+- Top-bar buttons share one height, gap and vertical centre: Numpad Lock, Full Screen, Mini, ?, minimise, exit.
+- Numpad Lock (top bar, Map Control and tray) disables numpad and laptop map keys together. Default is unlocked. Saved in `[controls] numpad_lock`.
+
 ## 0.9.3
 - Map extracts updated from tarkov.dev (json.tarkov.dev map data, 2026-12-26): the new Season 2 extracts and transits are on the maps.
   - Customs: UN Dorms V-Ex (PMC).

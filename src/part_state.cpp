@@ -24,6 +24,7 @@ static std::set<std::wstring> g_seen; static std::vector<Pin> g_pins; static std
 static int g_H = 0, g_rsz = 0; static POINT g_rszPt; static RECT g_rszR; static bool g_mini = false;
 static int g_W = 760, g_maxH = 900, g_X = -1, g_Y = -1, g_curW = 0, g_curH = 0; static double g_opacity = 0.9;
 static bool g_clearOnRaid = true, g_clearShots = true, g_bottom = false, g_moving = false;   // g_bottom: stick to the bottom of the z-order instead of always-on-top
+static bool g_inPresent = false;   // Present / ObsPlace is moving the HWND; ignore the matching WM_WINDOWPOSCHANGED
 static int g_hover = 0; static bool g_panning = false, g_press = false; static POINT g_panStart; static double g_panCu, g_panCv;
 static double g_vU0 = 0, g_vV0 = 0, g_vSc = 1; static float g_vMx = 0, g_vMy = 0, g_vMw = 0, g_vMh = 0;   // last drawn view
 
