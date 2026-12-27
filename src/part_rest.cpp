@@ -401,7 +401,7 @@ static void PartyLoad() {
         pm.x = _wtof(l.substr(a + 1, b - a - 1).c_str()); pm.z = _wtof(l.substr(b + 1).c_str()); if (g_party.size() < 32) g_party.push_back(pm); }
     fclose(f); }
 // v0.6.6 window placement + Multiplayer button (part_win.cpp)
-static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
+static bool WinClampMain(const wchar_t* why, bool atCursor, bool doPresent); static void WinSoftClamp(RECT* r); static void WinClampMini(); static void WinResetPos(); static void WinOnDisplayChange(); static void WinKeepTick(); static void WinUpdateTitle(); static void WinAdoptHwndPlacement(HWND h); static void WinAdoptMiniPlacement(HWND h); static void WinFitMainToMonitor(POINT pref); static void HelpOpen(bool firstRun); static void HelpFirstRun(); static int WinSelfTest(const std::wstring& dir); static void MpBuildMenu(HMENU s); static std::wstring MpButtonLabel(Color& col, bool& lit, std::wstring& tip);
 static void ShotsPick(bool force);
 // v0.6.1 multiplayer (part_net.cpp)
 static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, int W, int H, bool slim); static std::wstring MpHeadSuffix();
@@ -708,7 +708,8 @@ static float AutoMenuScale(float mh, float ds) {   // monitor height -> scale: 1
     float a; if (mh <= 1080) a = 1.f; else if (mh <= 1440) a = 1.f + (mh - 1080) / 360.f * 0.25f; else if (mh <= 2160) a = 1.25f + (mh - 1440) / 720.f * 0.5f; else a = 1.75f + (mh - 2160) / 720.f * 0.5f;
     return std::max(a, ds); }
 static float MenuScaleCalc() {
-    HMONITOR hm = g_hwnd ? MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST) : MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    HMONITOR hm = MonitorFromPoint(POINT{0, 0}, MONITOR_DEFAULTTOPRIMARY);
+    if (g_hwnd) { RECT wr = {}; if (GetWindowRect(g_hwnd, &wr) && wr.left > -30000) hm = MonitorFromRect(&wr, MONITOR_DEFAULTTONEAREST); else hm = MonitorFromWindow(g_hwnd, MONITOR_DEFAULTTONEAREST); }
     MONITORINFO mi = {}; mi.cbSize = sizeof mi; float mh = 1080.f; if (GetMonitorInfoW(hm, &mi)) mh = (float)(mi.rcMonitor.bottom - mi.rcMonitor.top);
     UINT dpi = 96; typedef HRESULT (WINAPI *GDFM)(HMONITOR, int, UINT*, UINT*); typedef UINT (WINAPI *GDFS)(void);
     bool got = false; if (HMODULE sc = LoadLibraryW(L"shcore.dll")) { if (auto f = (GDFM)GetProcAddress(sc, "GetDpiForMonitor")) { UINT dx = 0, dy = 0; if (SUCCEEDED(f(hm, 0, &dx, &dy)) && dy) { dpi = dy; got = true; } } }
@@ -724,10 +725,19 @@ static std::wstring MenuPctLabel() { std::wstring eff = std::to_wstring((int)lro
 
 static RectF g_menuNoteR; static bool g_menuNoteOn = false;   // menu selftest: the footer note rect drawn by the last DrawMenu (same units as the panel)
 static float g_mc10NoteY = 0, g_mc10DivX = 0, g_mc10DivTop = 0, g_mc10DivBot = 0;   // Map Control: screenshot note offset from the panel top, column divider (set by MenuItems0)
+static int g_menuPhysW = 0, g_menuPhysH = 0;   // physical window size while DrawMenu lays out in logical units
+static float MenuUiScale() { return g_uiS > 0.05f ? g_uiS : 1.f; }
 static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     std::vector<Btn> v; panel = RectF(0, 0, 0, 0); if (!g_menu || g_collapsed) return v;
-    auto bs = Buttons(W, H, m); const float us = g_menuLogical ? 1.f : (g_uiS > 0.05f ? g_uiS : 1.f);   // v0.7.7 menu size: lay out in logical units
-    if (us != 1.f) { W = (int)floor(W / us); H = (int)floor(H / us); for (auto& b : bs) { b.r.X /= us; b.r.Y /= us; b.r.Width /= us; b.r.Height /= us; } }
+    const float us = MenuUiScale();
+    // Toolbar buttons are always laid out in physical pixels. Menu rows are laid out in logical units, so the
+    // physical button rects are converted with the same scale DrawMenu applies. Using Buttons(logical W, H)
+    // left the popup shifted by the scale factor on ultrawide / high-DPI monitors.
+    int physW = W, physH = H;
+    if (g_menuLogical && us != 1.f) { physW = g_menuPhysW > 0 ? g_menuPhysW : (int)lround(W * us); physH = g_menuPhysH > 0 ? g_menuPhysH : (int)lround(H * us); }
+    auto bs = Buttons(physW, physH, m);
+    if (us != 1.f) { W = (int)floor(physW / us); H = (int)floor(physH / us); for (auto& b : bs) { b.r.X /= us; b.r.Y /= us; b.r.Width /= us; b.r.Height /= us; } }
+    else { W = physW; H = physH; }
     RectF anchor; for (auto& b : bs) if (b.id == (g_menu == 1 ? B_LOOT : g_menu == 5 ? B_SPAWNS : B_POI)) anchor = b.r;
     float barTop = 1e9f;   // top of the bottom toolbar only. Floor buttons sit on the right, near the top; they must not pull popups up there.
     for (auto& b : bs) { if (b.id == B_LOOTBYFLOOR || (b.id >= B_FLOOR0 && b.id < B_LYSUB0)) continue; if (b.id == B_MINI || b.id == B_HELP || b.id == B_MIN || b.id == B_EXIT || b.id == B_FULL || b.id == B_CSIZE) continue; barTop = std::min(barTop, b.r.Y); }   // the top-right corner buttons (Mini, ?, minimise, exit) sit at y=0 and are not part of the bottom bar: counting them put barTop at 0 and collapsed every popup to a negative height
@@ -878,7 +888,15 @@ static int g_menuScroll = 0, g_menuScrollMax = 0, g_menuLast = 0; static const f
 static std::vector<Btn> MenuItems(int W, int H, MapDef* m, RectF& panel) {
     auto v = MenuItems0(W, H, m, panel); if (v.empty()) { g_menuScrollMax = 0; return v; }
     if (g_menu != g_menuLast) { g_menuLast = g_menu; g_menuScroll = 0; }
-    const float margin = 4.f, left = margin, right = (float)W - margin, minTop = margin, maxBot = (float)H - margin;
+    const float us = MenuUiScale();
+    int layW = W, layH = H;   // clamp in the same logical units MenuItems0 used
+    if (!g_menuLogical && us != 1.f) {
+        int physW = W, physH = H;
+        layW = (int)floor(physW / us); layH = (int)floor(physH / us);
+    } else if (g_menuLogical && us != 1.f && g_menuPhysW > 0) {
+        layW = (int)floor(g_menuPhysW / us); layH = (int)floor(g_menuPhysH / us);
+    }
+    const float margin = 4.f, left = margin, right = (float)layW - margin, minTop = margin, maxBot = (float)layH - margin;
     float dx = 0; if (panel.GetRight() > right) dx = right - panel.GetRight(); if (panel.X + dx < left) dx = left - panel.X;
     panel.X += dx; for (auto& b : v) b.r.X += dx;
     if (panel.Width > right - left) panel.Width = right - left;
@@ -900,7 +918,8 @@ static void DrawMenuScrollHint(Graphics& g, const RectF& p) {   // small up / do
     SolidBrush tb(Color(200, 160, 160, 170)); g.FillRectangle(&tb, x - 1.5f, ty, 3.f, th); }
 static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
     static bool inLogical = false; if (!inLogical && g_uiS > 0.05f && g_uiS != 1.f) { const float us = g_uiS; GraphicsState us0 = g.Save(); g.ScaleTransform(us, us); g_menuLogical = true;
-        inLogical = true; DrawMenu(g, (int)floor(W / us), (int)floor(H / us), m); inLogical = false; g_menuLogical = false; g.Restore(us0); return; }   // v0.7.7 menu size
+        g_menuPhysW = W; g_menuPhysH = H;
+        inLogical = true; DrawMenu(g, (int)floor(W / us), (int)floor(H / us), m); inLogical = false; g_menuLogical = false; g_menuPhysW = g_menuPhysH = 0; g.Restore(us0); return; }   // v0.7.7 menu size
     g_menuNoteOn = false;
     RectF p; auto items = MenuItems(W, H, m, p); if (items.empty()) return; GraphicsState mst = g.Save(); g.SetClip(p); struct MenuRestore { Graphics& g; GraphicsState s; ~MenuRestore() { g.Restore(s); } } mres{g, mst};
     const float sy = (float)g_menuScroll;
@@ -1861,13 +1880,15 @@ static void PresentMini() {
     BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
     { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); RenderMini(b, W, g_mH, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>()); }
+    g_inPresent = true;
     if (g_obs) {   // opacity is ignored; the shape comes from a window region
         SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMini, hb);
         int key = (W << 18) ^ (H << 3) ^ g_mShape; if (key != g_obsMiniRgnKey) { g_obsMiniRgnKey = key; HRGN r = MiniRgn(W, g_mH); if (H > g_mH) { HRGN sr = CreateRectRgn(0, g_mH, W, H); CombineRgn(r, r, sr, RGN_OR); DeleteObject(sr); } SetWindowRgn(g_miniHwnd, r, TRUE); }
-        ObsPlace(g_miniHwnd, g_mX, g_mY, W, H); return; }
+        ObsPlace(g_miniHwnd, g_mX, g_mY, W, H); g_inPresent = false; return; }
     POINT pt = {g_mX, g_mY}; SIZE sz = {W, H}; POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)std::clamp((int)(g_mOpacity * 255), 70, 255), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_miniHwnd, sdc, &pt, &sz, mdc, &src, 0, &bf, ULW_ALPHA);
     SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+    g_inPresent = false;
 }
 static void SaveMini() {
     IniSet(L"mini", L"on", g_mini ? L"1" : L"0"); IniSet(L"mini", L"x", std::to_wstring(g_mX)); IniSet(L"mini", L"y", std::to_wstring(g_mY)); IniSet(L"mini", L"w", std::to_wstring(g_mW));
@@ -1992,7 +2013,8 @@ static LRESULT CALLBACK MiniProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
     case WM_ENTERMENULOOP: g_popupOpen++; return 0;
     case WM_EXITMENULOOP: if (g_popupOpen > 0) g_popupOpen--; return 0;
     case WM_ACTIVATE: if (g_mRel && LOWORD(w) == WA_INACTIVE && !g_mInMenu && g_popupOpen == 0) MiniReleaseEnd(false, L"focus changed"); return 0;
-    case WM_DPICHANGED: return 0;   // v0.6.6: keep the HUD's pixel size / position when it crosses monitors with another scale
+    case WM_DPICHANGED: WinAdoptMiniPlacement(h); return 0;   // keep the HUD pixel size; accept a system move onto the new monitor
+    case WM_WINDOWPOSCHANGED: WinAdoptMiniPlacement(h); break;
     case WM_SETCURSOR: { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_mRsz ? g_mRsz : MiniZone(p.x, p.y);
         if (!g_mRsz && ((g_mLbfR.Width > 0 && g_mLbfR.Contains((REAL)p.x, (REAL)p.y)) || (g_mFlR.Width > 0 && g_mFlR.Contains((REAL)p.x, (REAL)p.y)) || (z == 0 && MiniCtrlAt(p.x, p.y) >= 0))) { SetCursor(LoadCursorW(nullptr, IDC_HAND)); return TRUE; }
         SetCursor(LoadCursorW(nullptr, z == 1 || z == 26 || z == 10 || z == 5 ? IDC_SIZENWSE : (z == 6 || z == 9) ? IDC_SIZENESW : (z & 3) ? IDC_SIZEWE : (z & 12) ? IDC_SIZENS : (g_mDrag ? IDC_SIZEALL : IDC_ARROW))); return TRUE; }
@@ -2062,10 +2084,12 @@ static void Present(bool fast = false) {
     BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
     { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); Render(b, W, H, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>(), fast); }
-    if (g_obs) { SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMain, hb); g_curW = W; g_curH = H; ObsPlace(g_hwnd, g_X, g_Y, W, H); return; }
+    g_inPresent = true;
+    if (g_obs) { SelectObject(mdc, old); DeleteDC(mdc); ReleaseDC(nullptr, sdc); ObsKeep(g_obsMain, hb); g_curW = W; g_curH = H; ObsPlace(g_hwnd, g_X, g_Y, W, H); g_inPresent = false; return; }
     POINT pt = {g_X, g_Y}; SIZE sz = {W, H}; POINT src = {0, 0}; BLENDFUNCTION bf = {AC_SRC_OVER, 0, (BYTE)std::clamp((int)((g_ig ? g_igOpacity : g_opacity) * 255), 40, 255), AC_SRC_ALPHA};
     UpdateLayeredWindow(g_hwnd, sdc, &pt, &sz, mdc, &src, 0, &bf, ULW_ALPHA); g_curW = W; g_curH = H;
     SelectObject(mdc, old); DeleteObject(hb); DeleteDC(mdc); ReleaseDC(nullptr, sdc);
+    g_inPresent = false;
 }
 
 // ---------------------------------------------------------------- actions
@@ -2527,7 +2551,9 @@ static void SetFull(bool on, const POINT* mon) {
         if (!FsTarget(c, r, why)) { MONITORINFO mi = {sizeof mi}; GetMonitorInfoW(MonitorFromPoint(c, MONITOR_DEFAULTTONEAREST), &mi); r = mi.rcMonitor; }
         Log(L"full screen target: from %ld,%ld (%ls) [%ls]", c.x, c.y, mon ? L"mini HUD centre" : L"map window centre", why.c_str());
         g_X = r.left; g_Y = r.top; g_W = r.right - r.left; g_H = r.bottom - r.top; g_full = true; }
-    else { g_X = g_fsX; g_Y = g_fsY; g_W = g_fsW; g_H = g_fsH; g_full = false; WinClampMain(L"leaving full screen", false, false); if (g_numFull) { g_numFull = false; g_mInfoOn = false; backToMini = true; } }
+    else { POINT keep = {g_X + std::max(1, g_W) / 2, g_Y + std::max(1, g_H) / 2}; g_X = g_fsX; g_Y = g_fsY; g_W = g_fsW; g_H = g_fsH; g_full = false;
+        WinClampMain(L"leaving full screen", false, false); WinFitMainToMonitor(keep);   // stay on the monitor the full-screen window was on
+        if (g_numFull) { g_numFull = false; g_mInfoOn = false; backToMini = true; } }
     g_menu = 0; g_card.on = false; g_tip.on = false; g_hover = 0;   // view centre (g_cu/g_cv) is kept
     if (!g_numFull && !backToMini) IniSet(L"overlay", L"fullscreen", g_full ? L"1" : L"0"); Log(L"full screen %ls: %dx%d at %d,%d%ls", g_full ? L"on" : L"off", g_W, g_H, g_X, g_Y, backToMini ? L" -> back to the mini HUD" : L"");
     if (backToMini && !g_exiting) { SetMini(true); UpdateHotkeys(); return; }   // full screen entered from the mini (Num*): every way out returns to the mini
@@ -2842,11 +2868,12 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (g_collapsed || p.y < HEAD) return HTCAPTION;   // drag the window by its title strip
         return HTCLIENT; }
     case WM_ENTERSIZEMOVE: g_moving = true; return 0;
-    case WM_MOVE: MenuScaleUpdate(true); { if (IsIconic(h) || !g_moving || g_full) return 0; /* only user drags change the saved position (restore from minimise can report 0,0) */ RECT r; GetWindowRect(h, &r); g_X = r.left; g_Y = r.top; return 0; }
+    case WM_MOVE: MenuScaleUpdate(true); { if (IsIconic(h) || g_full) { if (!g_moving) WinAdoptHwndPlacement(h); return 0; } if (!g_moving) { WinAdoptHwndPlacement(h); return 0; } /* user drags update the saved position; restore from minimise can report 0,0 */ RECT r; GetWindowRect(h, &r); g_X = r.left; g_Y = r.top; return 0; }
+    case WM_WINDOWPOSCHANGED: WinAdoptHwndPlacement(h); break;   // Win+Shift+Arrow / snap: keep the HWND where Windows put it
     case WM_NCLBUTTONDBLCLK: if (w == HTCAPTION) return 0; break;   // full screen is the default; custom size is only in Map Control / the tray
     case WM_MOVING: if (g_full || g_ig || !l) break; WinSoftClamp((RECT*)l); return TRUE;   // v0.6.6: the title strip can not be dragged off the monitor
-    case WM_EXITSIZEMOVE: g_moving = false; if (g_full) return 0; { RECT wr; if (!IsIconic(h) && GetWindowRect(h, &wr) && wr.left > -30000) { g_X = wr.left; g_Y = wr.top; } } WinClampMain(L"after drag", true, true); IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); return 0;
-    case WM_DPICHANGED: MenuScaleUpdate(true); Log(L"dpi change -> %u (window keeps its pixel size and position)", (unsigned)HIWORD(w)); return 0;   // v0.6.6: ignore the system's suggested rectangle (the window is drawn in physical pixels)
+    case WM_EXITSIZEMOVE: g_moving = false; if (g_full) { WinAdoptHwndPlacement(h); return 0; } { RECT wr; if (!IsIconic(h) && GetWindowRect(h, &wr) && wr.left > -30000) { g_X = wr.left; g_Y = wr.top; if (g_customSize && !g_collapsed) { g_W = wr.right - wr.left; g_H = wr.bottom - wr.top; } } } WinClampMain(L"after drag", true, true); IniSet(L"overlay", L"x", std::to_wstring(g_X)); IniSet(L"overlay", L"y", std::to_wstring(g_Y)); if (g_customSize) { IniSet(L"overlay", L"width", std::to_wstring(g_W)); IniSet(L"overlay", L"height", std::to_wstring(g_H)); } return 0;
+    case WM_DPICHANGED: MenuScaleUpdate(true); WinAdoptHwndPlacement(h); Log(L"dpi change -> %u (physical pixels; full screen re-fits to the monitor)", (unsigned)HIWORD(w)); return 0;
     case WM_DISPLAYCHANGE: MenuScaleUpdate(true); SetTimer(h, 31, 700, nullptr); return 0;   // v0.6.6: monitors changed -> fit the window again (debounced)
     case WM_NCMOUSEMOVE: if (g_hover) { g_hover = 0; Present(); } break;
     case WM_SETCURSOR: if (LOWORD(l) == HTCLIENT) { POINT p; GetCursorPos(&p); ScreenToClient(h, &p); int z = g_rsz ? g_rsz : ResizeZone(p.x, p.y); SetCursor(LoadCursorW(nullptr, z ? ZoneCursor(z) : IDC_ARROW)); return TRUE; } break;
@@ -3126,7 +3153,7 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
     // ---- v0.7.7: menu size (popups at 125..250%: rows inside, hit-testable, reachable)
     for (float us : {1.25f, 1.5f, 1.75f, 2.f, 2.5f}) { g_uiS = us; int big[][2] = {{1920, 1080}, {2560, 1440}, {3840, 2160}};
         for (auto& sz : big) { g_W = sz[0]; g_H = sz[1]; g_curW = g_W; g_curH = FrameHeight(m);
-            for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; g_menuLogical = true; RectF p0; auto all = MenuItems0((int)(g_curW / us), (int)(g_curH / us), m, p0); g_menuLogical = false; std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
+            for (int mi = 1; mi <= 10; mi++) { g_menu = mi; g_menuLast = mi; g_menuScroll = 0; g_menuPhysW = g_curW; g_menuPhysH = g_curH; g_menuLogical = true; RectF p0; auto all = MenuItems0((int)(g_curW / us), (int)(g_curH / us), m, p0); g_menuLogical = false; g_menuPhysW = g_menuPhysH = 0; std::set<int> want, seen; for (auto& b : all) want.insert(b.id);
                 RectF p; MenuItems(g_curW, g_curH, m, p); int maxS = g_menuScrollMax; bool inside = true, hits = true; std::wstring bad;
                 for (int sc = 0;; sc = std::min(maxS, sc + 21)) { g_menuScroll = sc; auto it = MenuItems(g_curW, g_curH, m, p);
                     if (p.X < -0.5f || p.Y < -0.5f || p.GetRight() > g_curW + 0.5f || p.GetBottom() > g_curH + 0.5f) { inside = false; bad = L"panel outside"; }
@@ -3211,7 +3238,10 @@ static int MenuSelfTest(const std::wstring& outdir, const std::wstring& mapKey) 
 int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     wchar_t exe[MAX_PATH]; GetModuleFileNameW(nullptr, exe, MAX_PATH); g_dir = exe; g_dir = g_dir.substr(0, g_dir.find_last_of(L'\\'));
     g_ini = g_dir + L"\\MiniMapQuest.ini"; g_log = g_dir + L"\\MiniMapQuest.log";
-    typedef BOOL(WINAPI * SDAC)(HANDLE); if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) f((HANDLE)-4);
+    { typedef BOOL(WINAPI * SDAC)(HANDLE); typedef HRESULT(WINAPI * SPDA)(int); BOOL dpiOk = FALSE;
+      if (auto f = (SDAC)GetProcAddress(GetModuleHandleW(L"user32"), "SetProcessDpiAwarenessContext")) dpiOk = f((HANDLE)-4);
+      if (!dpiOk) if (HMODULE sh = LoadLibraryW(L"shcore.dll")) if (auto f2 = (SPDA)GetProcAddress(sh, "SetProcessDpiAwareness")) dpiOk = SUCCEEDED(f2(2));
+      if (!dpiOk) SetProcessDPIAware(); }
     GdiplusStartupInput gsi; ULONG_PTR gtok; GdiplusStartup(&gtok, &gsi, nullptr);
     int argc = 0; LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
     if (argc >= 3 && wcscmp(argv[1], L"--relaunch") == 0) { DWORD pid = (DWORD)_wtoi(argv[2]); if (pid) { HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid); if (h) { WaitForSingleObject(h, 60000); CloseHandle(h); } }   // v0.7.7 Reopen after the map data install

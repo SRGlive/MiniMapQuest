@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+- Multi-monitor window placement: Win+Shift+Arrow keeps the map on the destination monitor. Full screen re-fits to that monitor instead of snapping back. Custom-size moves and snaps keep the new position and size.
+- Popup menus on ultrawide and mixed-DPI monitors: menu layout now uses the same physical toolbar positions as hit-testing, so clicks land on the drawn rows. The process also declares Per-Monitor V2 DPI awareness in the manifest.
+
 ## 0.9.2
 - UNTAR Spawns: new layer showing the Season 2 (UNTAR Control) UNTAR spawn points from tarkov.dev (categories season02untar, season02untarqrf, season02untarsniper, season02untarsecurity).
   - Turn it on or off with Spawns > UNTAR Spawns, or Layers > UNTAR Spawns (on by default, saved in MiniMapQuest.ini [layer_styles] untar_on; size and colour can be changed there like the other layers). Spawns > All / None also switch it.
