@@ -30,6 +30,8 @@ static HWND g_meHwnd = nullptr;
 enum { ID_ZN_POLY = 480, ID_ZN_CIRCLE = 481, ID_ZN_EDIT = 482, ID_ZN_DEL = 483 };
 static int ZoneHit(MapDef* m, double wx, double wz); static void ZoneDrawStart(int mode, MapDef* m); static void ZoneEditExisting(MapDef* m, int i); static void ZoneDeleteExisting(HWND h, MapDef* m, int i);
 static std::wstring ZonesDir(); static std::wstring ZonesFile(const std::wstring& key);
+enum { ID_RT_DRAW = 490, ID_RT_DEL = 491, ID_RT_CLEAR = 492, ID_RT_UNDO = 493 };
+static void RouteDrawStart(MapDef* m); static int RouteHit(MapDef* m, double wx, double wz); static void RouteDeleteHit(HWND h, MapDef* m, int i); static void RouteClearMap(HWND h, MapDef* m); static bool RouteUndoLast(); static bool RouteCanUndo();
 static MeEdit* g_meSt = nullptr;
 
 static bool MeAsk(HWND h, const std::wstring& t) {
@@ -442,6 +444,7 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     MeHit hit = MapEditHit(m, (float)sx, (float)sy);
     int curFl = CurFloor(m);
     int zoneHit = hit.kind == ME_NONE ? ZoneHit(m, wx, wz) : -1;   // v0.9.1: right-click inside a custom zone (markers win)
+    int routeHit = (hit.kind == ME_NONE && zoneHit < 0) ? RouteHit(m, wx, wz) : -1;
 
     HMENU menu = CreatePopupMenu();
     TeamMenuTop(menu, m, sx, sy);   // v0.6.3: team item under the cursor
@@ -458,6 +461,9 @@ static void MapEditMenu(HWND h, int sx, int sy) {
         AppendMenuW(menu, MF_STRING | MF_GRAYED, 0, (L"Zone: " + zl).c_str());
         AppendMenuW(menu, MF_STRING, ID_ZN_EDIT, L"Edit Zone...");
         AppendMenuW(menu, MF_STRING, ID_ZN_DEL, L"Delete Zone...");
+        AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    } else if (routeHit >= 0) {
+        AppendMenuW(menu, MF_STRING, ID_RT_DEL, L"Delete Route...");
         AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     } else if (hit.kind == ME_TRK) {   // v0.5.9
         int i = hit.idx, a = TrkSegStart(i), b = TrkSegEnd(i); std::wstring hd = L"Track point " + std::to_wstring(i + 1) + L"/" + std::to_wstring(g_trk.size()) + (g_trk[i].when.empty() ? L"" : L"  " + g_trk[i].when);
@@ -491,6 +497,10 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     AppendMenuW(menu, MF_STRING, ID_ZN_POLY, L"Draw Zone (Polygon)...");
     AppendMenuW(menu, MF_STRING, ID_ZN_CIRCLE, L"Draw Zone (Circle)...");
     AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
+    AppendMenuW(menu, MF_STRING, ID_RT_DRAW, L"Draw Route (Plan)...");
+    AppendMenuW(menu, MF_STRING, ID_RT_CLEAR, L"Clear planned routes...");
+    if (RouteCanUndo()) AppendMenuW(menu, MF_STRING, ID_RT_UNDO, L"Undo last route edit\tCtrl+Z");
+    AppendMenuW(menu, MF_SEPARATOR, 0, nullptr);
     AppendMenuW(menu, MF_STRING, ID_MAP_SAVE, L"Save map data");
     AppendMenuW(menu, MF_STRING, ID_MAP_SAVEAS, L"Save map data As...");
     AppendMenuW(menu, MF_STRING, ID_MAP_EXPORT, L"Export share pack (zip)...");
@@ -504,6 +514,10 @@ static void MapEditMenu(HWND h, int sx, int sy) {
     if (cmd == ID_ZN_CIRCLE) { ZoneDrawStart(2, m); return; }
     if (cmd == ID_ZN_EDIT && zoneHit >= 0) { ZoneEditExisting(m, zoneHit); return; }
     if (cmd == ID_ZN_DEL && zoneHit >= 0) { ZoneDeleteExisting(h, m, zoneHit); return; }
+    if (cmd == ID_RT_DRAW) { RouteDrawStart(m); return; }
+    if (cmd == ID_RT_DEL && routeHit >= 0) { RouteDeleteHit(h, m, routeHit); return; }
+    if (cmd == ID_RT_CLEAR) { RouteClearMap(h, m); return; }
+    if (cmd == ID_RT_UNDO) { RouteUndoLast(); return; }
     if (cmd == ID_MP_PING) { MpPingAt(m, wx, wz); return; }   // v0.6.1
     if (TeamMenuCmd(cmd, m, wx, wz, hit)) return;   // v0.6.3
     if (cmd >= ID_TE_DEL && cmd <= ID_TE_UNDO) { TrackEditCmd(cmd, hit.kind == ME_TRK ? hit.idx : -1); return; }   // v0.5.9

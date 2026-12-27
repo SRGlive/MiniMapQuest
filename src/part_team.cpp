@@ -98,10 +98,10 @@ static std::wstring TeamBackupDir(const wchar_t* why) { std::wstring d = OwnData
 static bool LootAutoIsMsg(const JV& o); static void LootAutoOnMsg(MpClient& c, const std::wstring& from, const JV& o); static void LootAutoRequest(MpClient& c, const std::wstring& peer, bool force = false);   // automatic loot catch-up (below)
 static void TeamAttach(MpClient& c, TeamStore& ts) {
     ts.mp = &c; TeamStore* p = &ts;
-    c.onTeam = [p](MpClient& cc, const std::wstring& from, const JV& o) { if (LootAutoIsMsg(o)) { LootAutoOnMsg(cc, from, o); return; } p->OnMsg(from, o); };
-    c.onPeerNew = [p](MpClient& cc, const std::wstring& peer) { p->SendSummary(false); LootAutoRequest(cc, peer); }; }
+    c.onTeam = [p](MpClient& cc, const std::wstring& from, const JV& o) { if (LootAutoIsMsg(o)) { LootAutoOnMsg(cc, from, o); return; } if (RouteIsMsg(o)) { RouteOnTeamMsg(cc, from, o); return; } p->OnMsg(from, o); };
+    c.onPeerNew = [p](MpClient& cc, const std::wstring& peer) { p->SendSummary(false); LootAutoRequest(cc, peer); RouteCatchUp(peer); }; }
 static void TeamOnJoin() {   // called by MpDoJoin after a successful join
-    g_team.Open(TeamRoot(), g_mp.room.roomId); TeamAttach(g_mp, g_team); g_teamLastState = -1; g_teamSumT = GetTickCount64();
+    g_team.Open(TeamRoot(), g_mp.room.roomId); TeamAttach(g_mp, g_team); RouteOnJoin(); g_teamLastState = -1; g_teamSumT = GetTickCount64();
     g_teamTarget = IniGet(g_ini, L"share", L"edit_target", L"own") == L"team";
     std::wstring today = MeStamp().substr(0, 10), last = IniGet(g_ini, L"share", L"team_backup_day", L"");   // one backup per day (only when there is something to back up)
     if (last != today && g_team.Count(L"", true) > 0) { TeamBackupDir(L"daily"); IniSet(L"share", L"team_backup_day", today); } }
@@ -213,7 +213,9 @@ static bool TeamMenuCmd(int cmd, MapDef* m, double wx, double wz, const MeHit& h
     (void)wx; (void)wz; return false; }
 static bool TeamUndoKey(WPARAM w) {   // Ctrl+Z: undo whichever was edited last - the track or the team layer
     if (w != 'Z' || !(GetKeyState(VK_CONTROL) & 0x8000) || !TeamActive() || g_team.undo.empty()) return false;
-    if (!g_trkUndo.empty() && g_trkEditT > g_team.lastUndoT) return false; TeamUndo(); return true; }
+    if (!g_trkUndo.empty() && g_trkEditT > g_team.lastUndoT) return false;
+    if (!g_rtUndo.empty() && g_rtUndoT > g_team.lastUndoT) return false;
+    TeamUndo(); return true; }
 
 // ---- v0.6.4 export / import: the team layer as its own file (never mixed into own data or built-in maps)
 struct TeamImportResult { int added = 0, updated = 0, same = 0, olderSkipped = 0, badMap = 0, invalid = 0; std::wstring room, map; };

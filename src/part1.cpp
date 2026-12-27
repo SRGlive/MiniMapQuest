@@ -171,6 +171,11 @@ static void ApplyOwnNotes(MapDef& m); // data\notes\<map>.json (additive user no
 static void ApplyOwnZones(MapDef& m); // v0.9.1 data\zones\<map>.json (custom polygon / circle zones)
 static void ZonesDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0);   // v0.9.1 (part_zones.cpp)
 static void ZoneDrawPreview(Graphics& g, MapDef* m);
+static void ApplyOwnRoutes(MapDef& m); // routes\<map>.route.json (planned routes, part_routes.cpp)
+static void RoutesDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0);
+static void RouteDrawPreview(Graphics& g, MapDef* m);
+static void MiniEdgeGlowDraw(Graphics& g, MapDef* m, int W, int H);
+static void RoutePoll();
 static bool SaveOwnNotes(const MapDef& m, std::wstring* err);
 static void AssignDoorFloors(MapDef& m);
 // in-map edit (part_edit.cpp): right-click add/edit/delete, Save / Save As / export share pack
@@ -261,6 +266,7 @@ static void LoadMaps() {
         ApplySeasonExtracts(m);   // v0.9.3
         ApplyOwnNotes(m);
         ApplyOwnZones(m);   // v0.9.1
+        ApplyOwnRoutes(m);  // planned routes (routes\<map>.route.json)
         AssignDoorFloors(m);
         Log(L"map %ls: image %ls, %d labels, %d poi, %d notes, %d layer points, %d tile levels", k, m.img ? L"ok" : L"MISSING", (int)m.labels.size(), (int)m.pois.size(), (int)m.notes.size(), (int)m.pts.size(), (int)m.tileLevels.size());
         g_maps.push_back(m);

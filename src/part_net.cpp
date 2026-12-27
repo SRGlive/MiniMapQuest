@@ -270,11 +270,13 @@ static void MpClearRemotePins() {   // remote teammate pins / routes / pings onl
     n += (int)g_mp.pings.size(); g_mp.pings.clear();
     Notice(n ? L"Multiplayer pins cleared - your pins and track are unchanged" : L"No multiplayer pins to clear");
     Log(L"multiplayer pins cleared locally (%d), local pins and track kept", n); MpRefresh(); }
+static void RouteOnNewRaid();   // planned routes survive a new raid (part_routes.cpp)
 static void MpOnNewRaid() {
     bool any = !g_mp.peers.empty() || !g_mp.pings.empty();
     for (auto& kv : g_mp.peers) { kv.second.trace.clear(); kv.second.hasPos = false; }
     g_mp.pings.clear();
     if (g_mp.joined) { g_mp.SendClear(g_raid); Log(L"mp: new raid %ls - published clear", g_raid.c_str()); }
+    RouteOnNewRaid();   // planned routes stay; only live trails / pings clear
     if (any) MpRefresh(); }
 static void MpOnAppMsg(UINT msg) {
     if (msg == WM_MP_IN) { if (g_mp.Pump()) MpRefresh(); return; }
