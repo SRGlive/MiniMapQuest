@@ -543,13 +543,15 @@ static void DrawSpawnIcon(Graphics& g, int c, float x, float y, Color col) {
 
 // ---- buttons (bottom strip; in collapsed mode the single strip holds title + Show + Shots)
 enum { B_NONE = 0, B_HIDE, B_ALL, B_L0, B_L4 = B_L0 + 4, B_ZOOM, B_MAP, B_CLEAR, B_SHOTS, B_SHOW, B_T1, B_T2, B_T3, B_EXITS, B_BTR, B_SPAWNS, B_DOORS, B_LOOT, B_POI,
-       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_NLOCK = 2163, B_AUTOSAVE = 2164, B_OPENSAVE = 2165, B_CLRSAVE = 2166, B_CLRSHOTMK = 2167, B_FIND = 2168, B_EXTF0 = 2170 /* + 0 All, 1 PMC, 2 Scav, 3 Transit */, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
+       B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_NLOCK = 2163, B_AUTOSAVE = 2164, B_OPENSAVE = 2165, B_CLRSAVE = 2166, B_CLRSHOTMK = 2167, B_FIND = 2168, B_SOS = 2169, B_EXTF0 = 2170, B_SOSFOOD = 2175, B_SOSWATER = 2176, B_SOSHEALTH = 2177, B_SOSCLEAR = 2178, B_EXTNAVCLR = 2179 /* + 0 All, 1 PMC, 2 Scav, 3 Transit */, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
 static bool g_qlOn = false, g_qlRoute = true, g_qlActive = false;   // [mini] quick_locate / quick_locate_route; category below
 static int g_qlCat = 0, g_qlRank = 0, g_qlPt = -1;   // g_qlCat: loot layer, or -1 = Teammate
 static std::wstring g_qlMap, g_qlBuddy;
-static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
+static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10 = Map Control; 11 = SOS; 0 none, 1 loot, 2 POI, 3 Clear pins, 4 Markers, 5 Spawns, 6 Map picker, 8 extract
 static bool g_findOn = false;   // Find loot panel (part_find.cpp)
+static int g_sos = -1;   // SOS emergency track: -1 off, 0 Food, 1 Water, 2 Health (FC_* in part_find.cpp)
 static void FindOpen(bool on); static bool FindKey(WPARAM w); static bool FindChar(wchar_t c); static bool FindClick(int x, int y);
+static void SosSet(int cat); static void SosClear();
 static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini); static void FindDrawPanel(Graphics& g, int W, int H); static int FindSelfTest(const std::wstring& outdir);
 static int g_mkArm = 0;   // Markers menu: 1 = Clear save location armed, 2 = Clear Tarkov screenshots armed
 enum { B_MP_CREATE = 1200, B_MP_JOIN, B_MP_LEAVE, B_MP_COPY, B_MP_ROUTES, B_MP_SENDPOS, B_MP_ALLOW, B_MP_TARGET, B_MP_HIST, B_MP_EXPORT, B_MP_EXPORTALL, B_MP_IMPORT, B_MP_CLEAR, B_MP_FRIEND0 = 1220 };
@@ -634,6 +636,46 @@ static bool ExtHidden(MapDef* m, const Poi& p) {
     if (!g_extOnly || !m) return false; auto it = g_extSel.find(m->key); if (it == g_extSel.end() || it->second.empty()) return false;
     return !it->second.count(p.text);
 }
+static std::map<std::wstring, std::vector<std::wstring>> g_extNav;   // pinned extract quick-nav names, oldest first, cap 3
+static int ExtNavCount(MapDef* m) { if (!m) return 0; auto it = g_extNav.find(m->key); return it == g_extNav.end() ? 0 : (int)it->second.size(); }
+static bool ExtNavHas(MapDef* m, const std::wstring& name) { if (!m) return false; auto it = g_extNav.find(m->key); if (it == g_extNav.end()) return false; for (auto& n : it->second) if (n == name) return true; return false; }
+static void ExtNavClear(MapDef* m) { if (m) g_extNav.erase(m->key); }
+static void ExtNavToggle(MapDef* m, const Poi& p) {
+    if (!m || p.text.empty() || (p.kind != P_EXIT && p.kind != P_TRANSIT)) return;
+    auto& v = g_extNav[m->key];
+    for (size_t i = 0; i < v.size(); i++) if (v[i] == p.text) { v.erase(v.begin() + (int)i); if (v.empty()) g_extNav.erase(m->key); Log(L"extract nav unpin %ls", p.text.c_str()); return; }
+    if ((int)v.size() >= 3) v.erase(v.begin());
+    v.push_back(p.text); Log(L"extract nav pin %ls (%d)", p.text.c_str(), (int)v.size());
+}
+static std::vector<const Poi*> ExtNavAll(MapDef* m) {
+    std::vector<const Poi*> out; if (!m) return out; auto it = g_extNav.find(m->key); if (it == g_extNav.end()) return out;
+    for (auto& name : it->second) for (auto& p : m->pois) if ((p.kind == P_EXIT || p.kind == P_TRANSIT) && p.text == name) { out.push_back(&p); break; }
+    return out;
+}
+static const Poi* ExtAtPoint(MapDef* m, double u0, double v0, double sc, float mx, float my, float x, float y) {
+    if (!m || !LyOn(LY_EXTRACTS)) return nullptr; double best = 10.0 * 10.0; const Poi* bp = nullptr;
+    for (auto& p : m->pois) {
+        if (p.kind != P_EXIT && p.kind != P_TRANSIT) continue; if (ExtHidden(m, p)) continue;
+        double u, v; ToImg(*m, p.x, p.z, u, v); double dx = mx + (u - u0) * sc - x, dy = my + (v - v0) * sc - y, d = dx * dx + dy * dy;
+        if (d < best) { best = d; bp = &p; }
+    }
+    return bp;
+}
+static bool ExtNavClick(MapDef* m, double u0, double v0, double sc, float mx, float my, float x, float y) {
+    const Poi* p = ExtAtPoint(m, u0, v0, sc, mx, my, x, y); if (!p) return false;
+    ExtNavToggle(m, *p);
+    Notice(ExtNavHas(m, p->text) ? L"Extract nav: " + p->text : L"Extract nav: unpinned " + p->text);
+    Present(false); if (g_mini) PresentMini(); return true;
+}
+static void DrawExtNav(Graphics& g, MapDef* m, float mx, float my, float mw, float mh, double sc, double u0, double v0) {
+    for (auto* e : ExtNavAll(m)) {
+        double u, v; ToImg(*m, e->x, e->z, u, v); float x = (float)(mx + (u - u0) * sc), y = (float)(my + (v - v0) * sc);
+        if (x < mx - 20 || y < my - 20 || x > mx + mw + 20 || y > my + mh + 20) continue;
+        Color c(255, 40, 230, 90); Pen sh(Color(200, 0, 0, 0), 4.2f), p1(c, 2.2f);
+        for (float r : {8.f, 13.f}) { g.DrawEllipse(&sh, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&p1, x - r, y - r, 2 * r, 2 * r); }
+        g.DrawLine(&p1, x - 16.f, y, x - 10.f, y); g.DrawLine(&p1, x + 10.f, y, x + 16.f, y); g.DrawLine(&p1, x, y - 16.f, x, y - 10.f); g.DrawLine(&p1, x, y + 10.f, x, y + 16.f);
+    }
+}
 // Active marker mode first (track while Tracks is on, pins otherwise). If that list is empty on this map, the other list still holds the player.
 // `pins` is the view's pin list (live HUD passes g_pins only when g_pinsMap matches; offline renders pass their own).
 static bool LatestFollow(const MapDef* m, const std::vector<Pin>& pins, double& x, double& z) {
@@ -700,11 +742,12 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
         g_markerMode == 2 ? Color(255, 170, 174, 180) : g_trackOn ? Color(255, 90, 230, 255) : Color(255, 255, 176, 70), g_menu == 4 || g_markerMode != 2);
     { Color mc; bool ml = false; std::wstring mt; std::wstring mlab = MpButtonLabel(mc, ml, mt); add(B_MPLAY, mlab, mt, mc, ml); }
     {   // Quests and Find sit on the bottom-right, away from the left-side bar buttons
-        float questW = TextW(L"Quests", fs, true) + 2 * pad, findW = TextW(L"Find", fs, true) + 2 * pad;
-        float findX = (float)W - 10.f - findW, questX = findX - gap - questW;
+        float questW = TextW(L"Quests", fs, true) + 2 * pad, findW = TextW(L"Find", fs, true) + 2 * pad, sosW = TextW(L"SOS", fs, true) + 2 * pad;
+        float sosX = (float)W - 10.f - sosW, findX = sosX - gap - findW, questX = findX - gap - questW;
         if (questX < x + 8.f) { x = 10.f; y += ROWH; rows++; }
         v.push_back({B_QUESTS, RectF(questX, y, questW, bh), L"Quests", L"Open the quest manager (PvE / PvP / PvP Seasonal). Same as the tray menu. If it is already open, bring it to the front.", Color(255, 180, 160, 255), g_qHwnd != nullptr, -1});
         v.push_back({B_FIND, RectF(findX, y, findW, bh), L"Find", L"Find loot: Food, Water, Meds, BTR... Ctrl+F. Esc closes.", Color(255, 255, 196, 70), g_findOn, -1});
+        v.push_back({B_SOS, RectF(sosX, y, sosW, bh), L"SOS", L"Emergency Food, Water, or Health. One click tracks the nearest match.", Color(255, 255, 120, 90), g_menu == 11 || g_sos >= 0, -1});
     }
     int foot = rows * ROWH + 8; if (footOut) *footOut = foot;
     for (auto& b : v) b.r.Y += (float)(H - foot + 3);
@@ -920,11 +963,21 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     if (g_menu == 8) {   // v0.5.8 extract picker: faction filter, only-selected toggle, None, matching exits / transits
         ExtLoad(); auto ex = ExtList(m); float pw = 300;   // widened to the longest extract name (label starts 42 px into the row, 10 px right margin)
         for (auto& e : ex) pw = std::max(pw, TextW(e->text, 12.f, false) + 42.f + 16.f + 10.f); pw = std::max(pw, TextW(L"Extract (ring + distance on every view)", 12.f, true) + 20.f); pw = std::min(pw, (float)W - 8.f);
-        float ph = 30 + (ex.size() + 6) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
+        float ph = 30 + (ex.size() + 7) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         for (int i = 0; i < 4; i++) v.push_back({B_EXTF0 + i, RectF(px + 6, py + 30 + i * rh, pw - 12, rh - 1), EXFLAB[i], L"Show all extracts and transits, or only PMC, Scav, or Transit markers. Saved in [poi] extract_filter.", Color(255, 90, 255, 120), g_extFilter == i, -5});
         v.push_back({B_EXTONLY, RectF(px + 6, py + 30 + 4 * rh, pw - 12, rh - 1), L"Only show selected extracts", L"When checked and at least one extract is selected, hide the others.", Color(255, 90, 255, 120), g_extOnly, -5});
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear selected", L"Uncheck every selected extract on this map. The menu stays open.", Color(255, 220, 220, 225), false, -6});
-        for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (6 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"Click to check or uncheck. The Extracts menu stays open.", PCOL[ex[i]->kind], ExtIsSel(m, ex[i]->text), -5});
+        v.push_back({B_EXTNAVCLR, RectF(px + 6, py + 30 + 6 * rh, pw - 12, rh - 1), L"Clear nav", L"Unpin extract quick-navigation targets on this map. The menu stays open.", Color(255, 120, 230, 150), ExtNavCount(m) > 0, -6});
+        for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (7 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"Click to check or uncheck. The Extracts menu stays open.", PCOL[ex[i]->kind], ExtIsSel(m, ex[i]->text), -5});
+        return v; }
+    if (g_menu == 11) {   // SOS: Food / Water / Health / Clear
+        for (auto& b : bs) if (b.id == B_SOS) anchor = b.r;
+        int rows = g_sos >= 0 ? 4 : 3;
+        float pw = 220, ph = 30 + rows * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
+        v.push_back({B_SOSFOOD, RectF(px + 6, py + 30, pw - 12, rh - 1), L"Food", L"Track the nearest ration crate or food spawn", Color(255, 255, 196, 70), g_sos == 0, -5});
+        v.push_back({B_SOSWATER, RectF(px + 6, py + 30 + rh, pw - 12, rh - 1), L"Water", L"Track the nearest drink or ration crate", Color(255, 120, 200, 255), g_sos == 1, -5});
+        v.push_back({B_SOSHEALTH, RectF(px + 6, py + 30 + 2 * rh, pw - 12, rh - 1), L"Health", L"Track the nearest medbag, medcase, or medical spawn", Color(255, 255, 120, 120), g_sos == 2, -5});
+        if (g_sos >= 0) v.push_back({B_SOSCLEAR, RectF(px + 6, py + 30 + 3 * rh, pw - 12, rh - 1), L"Clear", L"Stop the emergency track", Color(255, 220, 220, 225), false, -6});
         return v; }
     if (g_menu == 9) {   // v0.7.0: Multiplayer panel, drawn in the map window (same open / close rules as Spawns)
         for (auto& b : bs) if (b.id == B_MPLAY) anchor = b.r;
@@ -1051,7 +1104,7 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
             { Pen dv(Color(255, 60, 62, 70), 1.f); g.DrawLine(&dv, p.X + g_mc10DivX, p.Y + g_mc10DivTop - sy, p.X + g_mc10DivX, p.Y + g_mc10DivBot - sy); }   // subtle divider between the settings column and the Map column
             g.DrawString(L"Screenshots are not taken for you. Pressing that key from inside Mini Map Quest would send input into Tarkov, and MMQ never does that. Press your screenshot key yourself, or use your keyboard or mouse software (iCUE, G HUB, and similar) outside the app.", -1, &fs, (g_menuNoteR = RectF(p.X + 8, p.Y + g_mc10NoteY - sy, p.Width - 20, 50), g_menuNoteOn = true, g_menuNoteR), nullptr, &gb); g.Restore(fs0); }
         DrawMenuScrollHint(g, p); return; }
-    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 4 ? L"Markers" : g_menu == 9 ? L"Multiplayer" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
+    g.DrawString(g_menu == 1 ? L"Loot layers (tarkov.dev)" : g_menu == 6 ? L"Map" : g_menu == 2 ? L"Points of interest" : g_menu == 5 ? L"Spawns (tarkov.dev)" : g_menu == 8 ? L"Extract (ring + distance on every view)" : g_menu == 11 ? L"SOS" : g_menu == 4 ? L"Markers" : g_menu == 9 ? L"Multiplayer" : L"Clear pins - options", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
     for (auto& b : items) {
         bool hov = b.id == g_hover;
         if (b.id == B_MALL || b.id == B_MNONE || b.id == B_SPALL || b.id == B_SPNONE) { SolidBrush br(hov ? Color(255, 70, 72, 78) : Color(255, 44, 46, 52)); g.FillRectangle(&br, b.r); Pen pp(Color(255, 110, 110, 118), 1.f); g.DrawRectangle(&pp, b.r);
@@ -1360,6 +1413,7 @@ static void DrawMapView(Graphics& g, MapDef* m, const std::vector<Pin>& pins, fl
     if (g_draftMap) return;   // v0.5.6 map-switch draft: base image only; markers / floors / tiles arrive on the deferred Present
     DrawPois(g, m, S, W, H);
     DrawExtSel(g, m, mx, my, mw, mh, sc, u0, v0, g_slimPins && g_extRound);   // v0.5.8 (mini HUD: round shapes use an elliptic edge)
+    DrawExtNav(g, m, mx, my, mw, mh, sc, u0, v0);
     ZonesDraw(g, m, mx, my, sc, u0, v0);   // v0.9.1 custom zones under the markers
     RoutesDraw(g, m, mx, my, sc, u0, v0);  // planned routes (full map + mini HUD)
     if (LyOn(LY_ZONES) && !m->zones.empty()) UntarDraw(g, m, S, W, H);   // v0.9.2: keep UNTAR markers visible above drawn zones
@@ -2145,7 +2199,7 @@ static LRESULT CALLBACK MiniProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (g_mLbfPress && g_mPress && !g_mDrag && g_mLbfR.Contains((REAL)x, (REAL)y)) { g_mLbfPress = false; g_lootByFloor = !g_lootByFloor; IniSet(L"floors", L"loot_by_floor", g_lootByFloor ? L"1" : L"0"); Notice(g_lootByFloor ? L"Loot by floor: ON (loot + locked doors on active floor)" : L"Loot by floor: OFF (all floors)"); MiniEndPress(h); Present(false); return 0; }
         if (g_mFlPress && g_mPress && !g_mDrag && g_mFlR.Contains((REAL)x, (REAL)y)) { g_mFlPress = false; MiniFloorClick(x); MiniEndPress(h); Present(false); return 0; }
         { bool wasPress = g_mPress, moved = g_mDrag || g_mRsz || g_mFlPress || g_mLbfPress; g_mFlPress = false; g_mLbfPress = false; MiniEndPress(h);
-          if (wasPress && !moved && y < g_mH) { MapDef* m = FindMap(CurMap()); ClickSelectAt(m, g_mvU0, g_mvV0, g_mvSc, 0, 0, (float)x, (float)y); } }   // v0.7.7 click-select loot
+          if (wasPress && !moved && y < g_mH) { MapDef* m = FindMap(CurMap()); if (!ExtNavClick(m, g_mvU0, g_mvV0, g_mvSc, 0, 0, (float)x, (float)y)) ClickSelectAt(m, g_mvU0, g_mvV0, g_mvSc, 0, 0, (float)x, (float)y); } }   // extract nav, else click-select loot
         return 0; }
     case WM_LBUTTONDBLCLK: { int x = (short)LOWORD(l), y = (short)HIWORD(l); if (MiniCtrlAt(x, y) >= 0) return 0; if (g_mLbfR.Width > 0 && g_mLbfR.Contains((REAL)x, (REAL)y)) { g_lootByFloor = !g_lootByFloor; IniSet(L"floors", L"loot_by_floor", g_lootByFloor ? L"1" : L"0"); Notice(g_lootByFloor ? L"Loot by floor: ON (loot + locked doors on active floor)" : L"Loot by floor: OFF (all floors)"); Present(false); return 0; } if (g_mFlR.Width > 0 && g_mFlR.Contains((REAL)x, (REAL)y)) { MiniFloorClick(x); Present(false); return 0; } if (g_mRel) return 0; SetMini(false); return 0; }
     case WM_MOUSELEAVE: { KillTimer(h, 7); g_mTipPt = {-1, -1}; bool tip = g_mTip.on; int hv = g_mCtrlHover; bool lhv = g_mLbfHover; g_mTip.on = false; g_mCtrlHover = -1; g_mLbfHover = false; if (tip || hv >= 0 || lhv) PresentMini(); return 0; }
@@ -2934,6 +2988,12 @@ static void OnButton(int id) {
         if (k < (int)bn.size()) { SpHideLoad(); std::wstring n = Lower(bn[k]); if (g_spHide.count(n)) g_spHide.erase(n); else g_spHide.insert(n); SpHideSave(); Log(L"spawn %ls: %ls", bn[k].c_str(), g_spHide.count(n) ? L"hidden" : L"shown"); }
         Present(); if (g_mini) PresentMini(); return; }
     if (id == B_FIND) { FindOpen(!g_findOn); return; }
+    if (id == B_SOS) { g_menu = g_menu == 11 ? 0 : 11; WatchOutside(); Present(); return; }
+    if (id == B_SOSFOOD) { SosSet(0); g_menu = 0; WatchOutside(); Present(); return; }
+    if (id == B_SOSWATER) { SosSet(1); g_menu = 0; WatchOutside(); Present(); return; }
+    if (id == B_SOSHEALTH) { SosSet(2); g_menu = 0; WatchOutside(); Present(); return; }
+    if (id == B_SOSCLEAR) { SosClear(); g_menu = 0; WatchOutside(); Present(); return; }
+    if (id == B_EXTNAVCLR) { ExtNavClear(FindMap(CurMap())); Notice(L"Extract nav: cleared"); g_menu = 8; Present(); if (g_mini) PresentMini(); return; }
     if (id == B_EXTPICK) { g_menu = g_menu == 8 ? 2 : 8; WatchOutside(); Present(); return; }   // v0.5.8; click again returns to the POI menu
     if (id >= B_EXTF0 && id < B_EXTF0 + 4) { ExtSetFilter(id - B_EXTF0); g_menu = 8; Present(); if (g_mini) PresentMini(); return; }   // filter switch: keep the Extracts menu open
     if (id == B_EXTONLY) { ExtLoad(); g_extOnly = !g_extOnly; IniSet(L"extract", L"only_selected", g_extOnly ? L"1" : L"0"); g_menu = 8; Present(); if (g_mini) PresentMini(); return; }   // checkbox: keep the Extracts menu open
@@ -3073,7 +3133,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (TeamUndoKey(w)) return 0;   // v0.6.3: Ctrl+Z undoes my last team edit when that was newer than the last track edit
         if (TrackEditKey(w)) return 0;   // v0.5.9: Esc cancels a track move, Ctrl+Z undoes a track edit
         if (FindKey(w)) return 0;   // Ctrl+F toggles Find loot; Esc closes it; Backspace edits the query
-        if (w == VK_ESCAPE && g_menu == 8) { g_menu = 0; WatchOutside(); Present(); return 0; }
+        if (w == VK_ESCAPE && (g_menu == 8 || g_menu == 11)) { g_menu = 0; WatchOutside(); Present(); return 0; }
         if (w == VK_ESCAPE && g_ig) { IngameSet(false, L"Esc"); return 0; }
         if (w == VK_ESCAPE && QuestViewActive()) { QuestViewEnd(L"Esc", true); return 0; } break;
     case WM_CHAR: if (FindChar((wchar_t)w)) return 0; break;
@@ -3088,7 +3148,7 @@ static LRESULT CALLBACK WndProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         if (RouteDrawActive() && RouteMouseUp((short)LOWORD(l), (short)HIWORD(l))) return 0;
         if (!g_press) return 0; g_press = false; ReleaseCapture();
         if (!g_panning) { int x = (short)LOWORD(l), y = (short)HIWORD(l); bool added = false; if (g_lootAdd) added = LootAddClick(x, y); if (!added) { bool hm = HitMarker(x, y); if (!hm) g_card.on = false; WatchOutside();
-            if (!g_collapsed && !g_menu && y >= HEAD && y < g_curH - g_foot) ClickSelectAt(FindMap(CurMap()), g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, (float)x, (float)y); } }   // v0.7.7 click-select loot
+            if (!g_collapsed && !g_menu && y >= HEAD && y < g_curH - g_foot) { MapDef* cm = FindMap(CurMap()); if (!ExtNavClick(cm, g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, (float)x, (float)y)) ClickSelectAt(cm, g_vU0, g_vV0, g_vSc, g_vMx, g_vMy, (float)x, (float)y); } } }   // extract nav, else click-select loot
         g_panning = false; g_draftPan = false; g_draftMap = false; Present(); return 0; }
     case WM_APP + 1: if (LOWORD(l) == WM_RBUTTONUP || LOWORD(l) == WM_CONTEXTMENU) TrayMenu(); else if (LOWORD(l) == WM_LBUTTONUP) ActivateMain(); return 0;
     case WM_COMMAND: { int id = LOWORD(w); if (MpTrayCmd(id)) return 0; if (RecapTrayCmd(id)) return 0;   // v0.6.1

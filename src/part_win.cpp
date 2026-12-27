@@ -197,10 +197,10 @@ static int WinSelfTest(const std::wstring& dir) {
             C(ex->r.GetRight() <= (float)W - 4.f && lock->r.X >= 8.f, L"top-right buttons stay inside the title strip");
             auto hit = [&](const Btn* b) { return HitButton((int)(b->r.X + b->r.Width / 2), (int)(b->r.Y + b->r.Height / 2)) == b->id; };
             C(hit(lock) && hit(mini) && hit(help) && hit(mn) && hit(full) && hit(ex), L"each top-right button hit-tests to its own id");
-            const Btn* quests = nullptr, *find = nullptr, *loot = nullptr;
-            for (auto& b : bs) { if (b.id == B_QUESTS) quests = &b; else if (b.id == B_FIND) find = &b; else if (b.id == B_LOOT) loot = &b; }
-            C(quests && find && loot && quests->r.X < find->r.X && find->r.GetRight() <= (float)W - 6.f && loot->r.GetRight() < quests->r.X,
-                L"Quests and Find sit on the bottom-right, Find at the far right");
+            const Btn* quests = nullptr, *find = nullptr, *sos = nullptr, *loot = nullptr;
+            for (auto& b : bs) { if (b.id == B_QUESTS) quests = &b; else if (b.id == B_FIND) find = &b; else if (b.id == B_SOS) sos = &b; else if (b.id == B_LOOT) loot = &b; }
+            C(quests && find && sos && loot && quests->r.X < find->r.X && find->r.X < sos->r.X && sos->r.GetRight() <= (float)W - 6.f && loot->r.GetRight() < quests->r.X,
+                L"Quests, Find and SOS sit on the bottom-right, SOS at the far right");
         };
         checkBar(1100, 400); checkBar(760, 260); checkBar(1920, 400);
         g_collapsed = oldCol; g_curW = oldW; g_curH = oldH; }

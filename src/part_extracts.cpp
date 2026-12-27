@@ -87,7 +87,22 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
         g_extSel[c->key].clear(); g_extSel[c->key].insert(L"ZB-1011 (PMC)"); g_extSel[c->key].insert(L"Crossroads");
         C(ExtIsSel(c, L"ZB-1011 (PMC)") && ExtIsSel(c, L"Crossroads") && g_extSel[c->key].size() == 2, L"extract multi-select keeps two checked names on Customs");
         ExtClear(c); C(!ExtIsSel(c, L"Crossroads") && g_extSel[c->key].empty(), L"Clear selected unchecks every extract on the map");
-        g_extFilter = oldF; g_extLoaded = oldL; g_extSel.erase(c->key);
+        std::vector<const Poi*> exits; for (auto& p : c->pois) if (p.kind == P_EXIT) exits.push_back(&p);
+        C(exits.size() >= 4, L"Customs has at least four extracts for the nav pin cap");
+        if (exits.size() >= 4) {
+            ExtNavClear(c);
+            ExtNavToggle(c, *exits[0]); ExtNavToggle(c, *exits[1]); ExtNavToggle(c, *exits[2]);
+            C(ExtNavCount(c) == 3 && ExtNavHas(c, exits[0]->text) && ExtNavHas(c, exits[2]->text), L"extract nav pins three extracts");
+            ExtNavToggle(c, *exits[3]);
+            C(ExtNavCount(c) == 3 && !ExtNavHas(c, exits[0]->text) && ExtNavHas(c, exits[3]->text), L"a fourth extract nav pin replaces the oldest");
+            ExtNavToggle(c, *exits[3]);
+            C(!ExtNavHas(c, exits[3]->text) && ExtNavCount(c) == 2, L"clicking a pinned extract unpins it");
+            int oldSos = g_sos; g_sos = 0;
+            C(g_sos >= 0 && ExtNavCount(c) == 2, L"extract nav pins stay set while an SOS/Find gold-arrow track is active");
+            g_sos = oldSos;
+            ExtNavClear(c); C(ExtNavCount(c) == 0, L"Clear nav unpins every extract on the map");
+        }
+        g_extFilter = oldF; g_extLoaded = oldL; g_extSel.erase(c->key); g_extNav.erase(c->key);
       } }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     return fails ? 1 : 0;

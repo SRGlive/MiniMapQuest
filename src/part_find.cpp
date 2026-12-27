@@ -30,7 +30,7 @@ static int FindAliasCat(const std::wstring& raw) {
         {L"iskra", FC_FOOD}, {L"mre", FC_FOOD}, {L"alyonka", FC_FOOD}, {L"slickers", FC_FOOD}, {L"cond milk", FC_FOOD}, {L"oat", FC_FOOD},
         {L"water", FC_WATER}, {L"drink", FC_WATER}, {L"thirst", FC_WATER}, {L"hydration", FC_WATER}, {L"aquamari", FC_WATER}, {L"juice", FC_WATER},
         {L"milk", FC_WATER}, {L"max energy", FC_WATER}, {L"hot rod", FC_WATER},
-        {L"meds", FC_MEDS}, {L"heal", FC_MEDS}, {L"medkit", FC_MEDS}, {L"cheese", FC_MEDS}, {L"ai-2", FC_MEDS}, {L"ai 2", FC_MEDS}, {L"salewa", FC_MEDS},
+        {L"meds", FC_MEDS}, {L"heal", FC_MEDS}, {L"health", FC_MEDS}, {L"medkit", FC_MEDS}, {L"cheese", FC_MEDS}, {L"ai-2", FC_MEDS}, {L"ai 2", FC_MEDS}, {L"salewa", FC_MEDS},
         {L"ifak", FC_MEDS}, {L"afak", FC_MEDS}, {L"grizzly", FC_MEDS}, {L"ledx", FC_MEDS},
         {L"heavy bleed", FC_HBLED}, {L"tourniquet", FC_HBLED}, {L"hemostat", FC_HBLED}, {L"calok", FC_HBLED}, {L"calok-b", FC_HBLED}, {L"fruit roll-up", FC_HBLED},
         {L"fruit roll up", FC_HBLED}, {L"esmarch", FC_HBLED},
@@ -59,7 +59,7 @@ static int FindTier(int cat, const LPoint& p) {   // 0 primary, 1 secondary, -1 
     static const wchar_t* FOOD_P[] = {L"ration supply"};
     static const wchar_t* FOOD_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase"};
     static const wchar_t* WATER_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase", L"jacket"};
-    static const wchar_t* MEDS_P[] = {L"medical supply", L"medbag", L"medcase"};
+    static const wchar_t* MEDS_P[] = {L"medical supply", L"medbag", L"med bag", L"medcase", L"med case", L"smu06"};
     static const wchar_t* MEDS_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel"};
     static const wchar_t* BLEED_P[] = {L"medbag", L"medcase", L"medical supply"};
     static const wchar_t* BLEED_S[] = {L"duffle", L"sports bag", L"ground cache", L"buried barrel", L"jacket"};
@@ -73,10 +73,12 @@ static int FindTier(int cat, const LPoint& p) {   // 0 primary, 1 secondary, -1 
     static const wchar_t* VAL_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase", L"jacket"};
     static const wchar_t* CLN_P[] = {L"medical supply"};
     static const wchar_t* CLN_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase"};
-    if (cat == FC_FOOD) { if (any(FOOD_P, 1) || p.layer == L_PROV) return 0; if (any(FOOD_S, 6)) return 1; }
-    else if (cat == FC_WATER) { if (any(FOOD_P, 1) || p.layer == L_PROV) return 0; if (any(WATER_S, 7)) return 1; }
-    else if (cat == FC_MEDS) { if (any(MEDS_P, 3) || p.layer == L_MEDS) return 0; if (any(MEDS_S, 5)) return 1; }
-    else if (cat == FC_HBLED || cat == FC_LBLED || cat == FC_PK || cat == FC_SURG) { if (any(BLEED_P, 3) || p.layer == L_MEDS) return 0; if (any(BLEED_S, 5)) return 1; }
+    bool looseProv = IsLooseLayer(p.layer) && EffType(p) == LT_PROV;
+    bool looseMed = IsLooseLayer(p.layer) && EffType(p) == LT_MED;
+    if (cat == FC_FOOD) { if (any(FOOD_P, 1) || p.layer == L_PROV || looseProv) return 0; }
+    else if (cat == FC_WATER) { if (any(FOOD_P, 1) || p.layer == L_PROV || looseProv) return 0; }
+    else if (cat == FC_MEDS) { if (any(MEDS_P, 6) || p.layer == L_MEDS || looseMed) return 0; }
+    else if (cat == FC_HBLED || cat == FC_LBLED || cat == FC_PK || cat == FC_SURG) { if (any(BLEED_P, 3) || p.layer == L_MEDS || looseMed) return 0; }
     else if (cat == FC_TECH) { if (any(TECH_P, 3) || p.layer == L_PC || p.layer == L_FILING) return 0; if (any(TECH_S, 5)) return 1; }
     else if (cat == FC_TOOLS) { if (any(TOOL_P, 2) || p.layer == L_TOOLBOX) return 0; if (any(TOOL_S, 7)) return 1; }
     else if (cat == FC_FUEL) { if (any(FUEL_P, 3)) return 0; if (any(FUEL_S, 6)) return 1; }
@@ -156,12 +158,26 @@ static bool FindClick(int x, int y) {
     if (g_findPanel.Contains((REAL)x, (REAL)y)) { g_findType = true; return true; }
     g_findType = false; return false;
 }
-static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
-    if (!g_findOn || !m || g_findHits.empty() || g_findMap != m->key) return;
-    int n = std::min(12, (int)g_findHits.size());
+static std::vector<int> g_sosHits; static bool g_sosBtr = false; static std::wstring g_sosMap;
+static void SosRefresh() {
+    g_sosHits.clear(); g_sosBtr = false; MapDef* m = FindMap(CurMap()); if (!m || g_sos < 0) return;
+    double px, pz; QlPlayer(m, px, pz); bool floors = !m->floors.empty(); int cf = floors ? CurFloor(m) : -1;
+    struct Hit { int i, floorMiss; double d; }; std::vector<Hit> hits;
+    for (int i = 0; i < (int)m->pts.size(); i++) { auto& p = m->pts[i]; if (FindTier(g_sos, p) != 0) continue; hits.push_back({i, (floors && p.fl != cf) ? 1 : 0, hypot(p.x - px, p.z - pz)}); }
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { if (a.floorMiss != b.floorMiss) return a.floorMiss < b.floorMiss; return a.d < b.d; });
+    for (auto& h : hits) g_sosHits.push_back(h.i); g_sosMap = m->key;
+}
+static void SosSet(int cat) {
+    if (cat == g_sos) g_sos = -1; else g_sos = cat;
+    SosRefresh(); Notice(g_sos < 0 ? L"SOS: off" : std::wstring(L"SOS: ") + (g_sos == FC_FOOD ? L"Food" : g_sos == FC_WATER ? L"Water" : L"Health"));
+    Present(); if (g_mini) PresentMini();
+}
+static void SosClear() { g_sos = -1; g_sosHits.clear(); Notice(L"SOS: off"); Present(); if (g_mini) PresentMini(); }
+static void FindDrawHits(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini, const std::vector<int>& hits, bool btr) {
+    int n = std::min(12, (int)hits.size());
     for (int k = n - 1; k >= 0; k--) {
-        int i = g_findHits[k]; double wx = 0, wz = 0;
-        if (g_findBtr) { if (i < 0 || i >= (int)m->pois.size() || m->pois[i].kind != P_BTR) continue; wx = m->pois[i].x; wz = m->pois[i].z; }
+        int i = hits[k]; double wx = 0, wz = 0;
+        if (btr) { if (i < 0 || i >= (int)m->pois.size() || m->pois[i].kind != P_BTR) continue; wx = m->pois[i].x; wz = m->pois[i].z; }
         else { if (i < 0 || i >= (int)m->pts.size()) continue; wx = m->pts[i].x; wz = m->pts[i].z; }
         double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
         bool best = k == 0; float R = best ? (mini ? 10.f : 14.f) : (mini ? 6.f : 9.f);
@@ -170,6 +186,11 @@ static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc,
         Pen sh(Color(180, 0, 0, 0), best ? 3.4f : 2.2f); g.DrawEllipse(&sh, sx - R, sy - R, 2 * R, 2 * R);
         Pen rp(col, best ? 2.2f : 1.4f); g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R);
     }
+}
+static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
+    if (!m) return; SosRefresh();
+    if (g_findOn && !g_findHits.empty() && g_findMap == m->key) FindDrawHits(g, m, mx, my, sc, u0, v0, mini, g_findHits, g_findBtr);
+    if (g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty()) FindDrawHits(g, m, mx, my, sc, u0, v0, mini, g_sosHits, g_sosBtr);
 }
 static void FindDrawPanel(Graphics& g, int W, int H) {
     g_findPanel = g_findEditR = g_findClearR = RectF(); for (int i = 0; i < FC_COUNT; i++) g_findChipR[i] = RectF();
@@ -209,9 +230,11 @@ static void FindDrawPanel(Graphics& g, int W, int H) {
     (void)H;
 }
 static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H) {
-    if (!g_findOn || !m || g_findHits.empty() || g_findMap != m->key) return;
-    int i = g_findHits[0]; double wx = 0, wz = 0;
-    if (g_findBtr) { if (i < 0 || i >= (int)m->pois.size()) return; wx = m->pois[i].x; wz = m->pois[i].z; }
+    if (!m) return; SosRefresh();
+    bool sos = g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty();
+    if (!sos && (!g_findOn || g_findHits.empty() || g_findMap != m->key)) return;
+    int i = sos ? g_sosHits[0] : g_findHits[0]; bool btr = sos ? g_sosBtr : g_findBtr; double wx = 0, wz = 0;
+    if (btr) { if (i < 0 || i >= (int)m->pois.size()) return; wx = m->pois[i].x; wz = m->pois[i].z; }
     else { if (i < 0 || i >= (int)m->pts.size()) return; wx = m->pts[i].x; wz = m->pts[i].z; }
     double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
     Color gold(255, 255, 196, 40);
@@ -246,9 +269,25 @@ static int FindSelfTest(const std::wstring& outdir) {
     LPoint med; med.layer = L_MEDS; med.text = L"Medbag";
     LPoint pc; pc.layer = L_PC; pc.text = L"Pc Block";
     LPoint safe; safe.layer = L_SAFE; safe.text = L"Safe";
-    C(FindTier(FC_FOOD, ration) == 0 && FindTier(FC_FOOD, duffle) == 1 && FindTier(FC_FOOD, jacket) < 0, L"Food: ration crate primary, duffle secondary, jacket ignored");
-    C(FindTier(FC_WATER, ration) == 0 && FindTier(FC_WATER, jacket) == 1, L"Water: ration crate primary, jacket secondary");
-    C(FindTier(FC_MEDS, med) == 0 && FindTier(FC_MEDS, duffle) == 1, L"Meds: medbag primary, duffle secondary");
+    LPoint foodLoose; foodLoose.layer = L_LOOSE; foodLoose.text = L"Loose loot"; foodLoose.type = LT_PROV;
+    LPoint medLoose; medLoose.layer = L_LOOSE; medLoose.text = L"Loose loot"; medLoose.type = LT_MED;
+    C(FindTier(FC_FOOD, ration) == 0 && FindTier(FC_FOOD, foodLoose) == 0 && FindTier(FC_FOOD, duffle) < 0 && FindTier(FC_FOOD, jacket) < 0, L"Food: ration crate and provision spawns only");
+    C(FindTier(FC_WATER, ration) == 0 && FindTier(FC_WATER, foodLoose) == 0 && FindTier(FC_WATER, jacket) < 0 && FindTier(FC_WATER, duffle) < 0, L"Water: ration crate and drink/provision spawns only");
+    C(FindTier(FC_MEDS, med) == 0 && FindTier(FC_MEDS, medLoose) == 0 && FindTier(FC_MEDS, duffle) < 0, L"Health: medbag and medical spawns only");
+    C(FindAliasCat(L"health") == FC_MEDS, L"health alias maps to Meds");
+    g_sos = -1; SosSet(FC_FOOD); C(g_sos == FC_FOOD, L"SOS Food activates"); SosSet(FC_FOOD); C(g_sos < 0, L"SOS Food toggles off");
+    SosSet(FC_WATER); C(g_sos == FC_WATER, L"SOS Water activates"); SosSet(FC_MEDS); C(g_sos == FC_MEDS, L"SOS Health replaces Water");
+    SosClear(); C(g_sos < 0 && g_sosHits.empty(), L"SOS Clear turns the emergency track off");
+    { MapDef* c = FindMap(L"customs"); if (c) { std::wstring old = g_manual; g_manual = c->key;
+        SosSet(FC_FOOD); C(g_sos == FC_FOOD && !g_sosHits.empty(), L"SOS Food finds a Customs match");
+        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(FindTier(FC_FOOD, p) == 0, L"SOS Food nearest hit is a ration crate or provision spawn"); }
+        SosSet(FC_WATER); C(g_sos == FC_WATER && !g_sosHits.empty(), L"SOS Water finds a Customs match");
+        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(FindTier(FC_WATER, p) == 0, L"SOS Water nearest hit is a ration crate or drink/provision spawn"); }
+        SosSet(FC_MEDS); C(g_sos == FC_MEDS && !g_sosHits.empty(), L"SOS Health finds a Customs match");
+        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(FindTier(FC_MEDS, p) == 0, L"SOS Health nearest hit is a medbag, medcase, medical crate, or medical spawn"); }
+        bool noisy = false; for (int i : g_sosHits) if (FindTier(FC_MEDS, c->pts[i]) != 0) noisy = true;
+        C(!noisy, L"SOS Health hits stay on medical containers and medical spawns");
+        SosClear(); g_manual = old; } }
     C(FindTier(FC_TECH, pc) == 0 && FindTier(FC_VAL, safe) == 0, L"Tech matches PC Block; Valuables matches Safe");
     C(FindHas(Lower(L"Ration Supply Crate"), L"ration") && FindHas(Lower(L"Dead Scav"), L"dead scav"), L"container-name substring matching");
     C(EdgeGlowSector(0.f, -1.f) == 0 && EdgeGlowSector(1.f, 0.f) == 2 && EdgeGlowSector(-0.7071f, -0.7071f) == 7, L"8-direction sectors: N, E, NW");

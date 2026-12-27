@@ -357,11 +357,32 @@ static void EdgeGlowDrawOne(Graphics& g, int W, int H, float tx, float ty, Color
     SolidBrush core(Color(240, col.GetR(), col.GetG(), col.GetB())); g.FillPolygon(&core, tri, 3);
 }
 static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H);   // part_find.cpp
+static void DrawExtNavMini(Graphics& g, MapDef* m, int W, int H) {
+    if (!m) return; Color green(255, 40, 230, 90);
+    for (auto* e : ExtNavAll(m)) {
+        double u, v; ToImg(*m, e->x, e->z, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
+        EdgeGlowDrawOne(g, W, H, sx, sy, green);
+        bool inside = sx >= 8.f && sy >= 8.f && sx < W - 8.f && sy < H - 8.f && MiniInside(W, H, sx, sy);
+        if (inside) continue;
+        float cx = W / 2.f, cy = H / 2.f, dx = sx - cx, dy = sy - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy));
+        float ux = dx / len, uy = dy / len, ax = cx, ay = cy;
+        for (float t = 1.f; t < (float)std::max(W, H); t += 0.75f) {
+            float x = cx + ux * t, y = cy + uy * t;
+            if (!MiniInside(W, H, x, y)) break;
+            ax = x; ay = y;
+        }
+        ax -= ux * 12.f; ay -= uy * 12.f;   // sit just inside the gold Find/SOS arrow when both point the same way
+        float px = -uy, py = ux;
+        PointF tri[3] = {{ax + ux * 9.f, ay + uy * 9.f}, {ax - ux * 5.f + px * 7.f, ay - uy * 5.f + py * 7.f}, {ax - ux * 5.f - px * 7.f, ay - uy * 5.f - py * 7.f}};
+        SolidBrush fb(green); Pen o(Color(230, 0, 40, 10), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
+    }
+}
 static void MiniEdgeGlowDraw(Graphics& g, MapDef* m, int W, int H) {
     if (!m) return;
     auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)((u - g_mvU0) * g_mvSc); sy = (float)((v - g_mvV0) * g_mvSc); };
     int n = 0;
     FindSearchGlow(g, m, W, H);
+    DrawExtNavMini(g, m, W, H);
     for (auto& pg : g_mp.pings) {
         if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y);
         EdgeGlowDrawOne(g, W, H, x, y, MPCOL[pg.col & 7]); if (++n >= 12) return;
