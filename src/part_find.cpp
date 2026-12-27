@@ -53,6 +53,59 @@ static int FindAliasCat(const std::wstring& raw) {
     return -1;
 }
 static bool FindNameHas(const std::wstring& name, const wchar_t* tok) { return FindHas(Lower(name), tok); }
+enum { SOS_HIGH = 0, SOS_MED = 1, SOS_LOW = 2 };
+static const double SOS_MUL[3] = {1.0, 1.6, 2.5};
+static const wchar_t* SOS_TIERN[3] = {L"High", L"Medium", L"Low"};
+static bool SosExcluded(const LPoint& p) {
+    if (p.layer == L_FILING || p.layer == L_TOOLBOX || p.layer == L_AMMO || p.layer == L_GRENADE || p.layer == L_PC || p.layer == L_SAFE || p.layer == L_MONEY || p.layer == L_WEAPONBOX || p.layer == L_CRATE) return true;
+    static const wchar_t* X[] = {L"technical supply crate", L"drawer", L"filing cabinet", L"toolbox", L"wooden ammo box", L"grenade box", L"pc block", L"safe", L"cash register", L"bank safe", L"bank cash register", L"scav body", L"lab technician body", L"wooden crate", L"weapon box"};
+    for (auto* t : X) if (FindNameHas(p.text, t)) return true;
+    return false;
+}
+static int SosChanceTier(int cat, const LPoint& p) {   // 0 High, 1 Medium, 2 Low, -1 excluded / no match
+    if (cat != FC_FOOD && cat != FC_WATER && cat != FC_MEDS) return -1;
+    if (SosExcluded(p)) return -1;
+    bool shturm = FindNameHas(p.text, L"shturmans stash");
+    bool ration = p.layer == L_PROV || FindNameHas(p.text, L"ration supply crate");
+    bool suitcase = FindNameHas(p.text, L"plastic suitcase");
+    bool civilian = FindNameHas(p.text, L"civilian body");
+    bool duffle = p.layer == L_DUFFLE || FindNameHas(p.text, L"duffle bag");
+    bool ground = FindNameHas(p.text, L"ground cache");
+    bool barrel = FindNameHas(p.text, L"buried barrel cache");
+    bool dead = p.layer == L_DEADSCAV || FindNameHas(p.text, L"dead scav");
+    bool pmc = FindNameHas(p.text, L"pmc body");
+    bool jacket = p.layer == L_JACKET || FindNameHas(p.text, L"jacket");
+    bool looseProv = IsLooseLayer(p.layer) && EffType(p) == LT_PROV;
+    bool looseMed = IsLooseLayer(p.layer) && EffType(p) == LT_MED;
+    bool med = p.layer == L_MEDS || FindNameHas(p.text, L"medbag") || FindNameHas(p.text, L"medcase") || FindNameHas(p.text, L"medical supply crate");
+    if (cat == FC_FOOD) {
+        if (shturm) return -1;
+        if (ration) return SOS_HIGH;
+        if (suitcase || civilian || duffle || ground || barrel || looseProv) return SOS_MED;
+        if (dead || pmc || jacket) return SOS_LOW;
+    } else if (cat == FC_WATER) {
+        if (shturm || pmc) return -1;
+        if (ration) return SOS_HIGH;
+        if (suitcase || looseProv) return SOS_MED;
+        if (duffle || ground || barrel || dead || civilian || jacket) return SOS_LOW;
+    } else {
+        if (dead || pmc || jacket) return -1;
+        if (med) return SOS_HIGH;
+        if (looseMed) return SOS_MED;
+        if (duffle || ground || barrel || shturm) return SOS_LOW;
+    }
+    return -1;
+}
+static double SosScore(double distM, bool differentFloor, int tier) {
+    if (tier < 0 || tier > 2) return 1e18;
+    return (distM + 10.0 + (differentFloor ? 35.0 : 0.0)) * SOS_MUL[tier];
+}
+static std::wstring SosHoverSuffix(const LPoint& p) {
+    if (g_sos < 0) return L"";
+    int tier = SosChanceTier(g_sos, p); if (tier < 0) return L"";
+    const wchar_t* mode = g_sos == FC_FOOD ? L"food" : g_sos == FC_WATER ? L"water" : L"health";
+    return std::wstring(L" (") + SOS_TIERN[tier] + L" " + mode + L")";
+}
 static int FindTier(int cat, const LPoint& p) {   // 0 primary, 1 secondary, -1 no match
     const std::wstring& n = p.text;
     auto any = [&](const wchar_t* const* t, int ntok) { for (int i = 0; i < ntok; i++) if (FindNameHas(n, t[i])) return true; return false; };
@@ -158,21 +211,38 @@ static bool FindClick(int x, int y) {
     if (g_findPanel.Contains((REAL)x, (REAL)y)) { g_findType = true; return true; }
     g_findType = false; return false;
 }
-static std::vector<int> g_sosHits; static bool g_sosBtr = false; static std::wstring g_sosMap;
+static std::vector<int> g_sosHits, g_sosTier; static bool g_sosBtr = false; static std::wstring g_sosMap;
 static void SosRefresh() {
-    g_sosHits.clear(); g_sosBtr = false; MapDef* m = FindMap(CurMap()); if (!m || g_sos < 0) return;
+    g_sosHits.clear(); g_sosTier.clear(); g_sosBtr = false; MapDef* m = FindMap(CurMap()); if (!m || g_sos < 0) return;
     double px, pz; QlPlayer(m, px, pz); bool floors = !m->floors.empty(); int cf = floors ? CurFloor(m) : -1;
-    struct Hit { int i, floorMiss; double d; }; std::vector<Hit> hits;
-    for (int i = 0; i < (int)m->pts.size(); i++) { auto& p = m->pts[i]; if (FindTier(g_sos, p) != 0) continue; hits.push_back({i, (floors && p.fl != cf) ? 1 : 0, hypot(p.x - px, p.z - pz)}); }
-    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { if (a.floorMiss != b.floorMiss) return a.floorMiss < b.floorMiss; return a.d < b.d; });
-    for (auto& h : hits) g_sosHits.push_back(h.i); g_sosMap = m->key;
+    struct Hit { int i, tier; double score; }; std::vector<Hit> hits;
+    for (int i = 0; i < (int)m->pts.size(); i++) {
+        auto& p = m->pts[i]; int tier = SosChanceTier(g_sos, p); if (tier < 0) continue;
+        bool off = floors && p.fl != cf; hits.push_back({i, tier, SosScore(hypot(p.x - px, p.z - pz), off, tier)});
+    }
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { if (a.score != b.score) return a.score < b.score; return a.i < b.i; });
+    for (auto& h : hits) { g_sosHits.push_back(h.i); g_sosTier.push_back(h.tier); } g_sosMap = m->key;
 }
 static void SosSet(int cat) {
     if (cat == g_sos) g_sos = -1; else g_sos = cat;
     SosRefresh(); Notice(g_sos < 0 ? L"SOS: off" : std::wstring(L"SOS: ") + (g_sos == FC_FOOD ? L"Food" : g_sos == FC_WATER ? L"Water" : L"Health"));
     Present(); if (g_mini) PresentMini();
 }
-static void SosClear() { g_sos = -1; g_sosHits.clear(); Notice(L"SOS: off"); Present(); if (g_mini) PresentMini(); }
+static void SosClear() { g_sos = -1; g_sosHits.clear(); g_sosTier.clear(); Notice(L"SOS: off"); Present(); if (g_mini) PresentMini(); }
+static void SosDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
+    int n = (int)g_sosHits.size();
+    for (int k = n - 1; k >= 0; k--) {
+        int i = g_sosHits[k]; if (i < 0 || i >= (int)m->pts.size()) continue;
+        auto& p = m->pts[i]; double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
+        bool best = k == 0; int tier = k < (int)g_sosTier.size() ? g_sosTier[k] : SOS_LOW;
+        float R = best ? (mini ? 10.f : 14.f) : (mini ? 6.f : 9.f);
+        Color col = best ? Color(255, 255, 196, 40) : (tier == SOS_LOW ? Color(120, 255, 186, 70) : Color(210, 255, 186, 70));
+        if (best) { Pen glow(Color(90, 255, 180, 40), mini ? 6.f : 8.f); g.DrawEllipse(&glow, sx - R - 3, sy - R - 3, 2 * (R + 3), 2 * (R + 3)); }
+        Pen sh(Color(best ? 180 : 110, 0, 0, 0), best ? 3.4f : 2.0f); g.DrawEllipse(&sh, sx - R, sy - R, 2 * R, 2 * R);
+        Pen rp(col, best ? 2.2f : 1.4f); if (!best && tier == SOS_LOW) rp.SetDashStyle(DashStyleDash);
+        g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R);
+    }
+}
 static void FindDrawHits(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini, const std::vector<int>& hits, bool btr) {
     int n = std::min(12, (int)hits.size());
     for (int k = n - 1; k >= 0; k--) {
@@ -190,7 +260,7 @@ static void FindDrawHits(Graphics& g, MapDef* m, float mx, float my, double sc, 
 static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
     if (!m) return; SosRefresh();
     if (g_findOn && !g_findHits.empty() && g_findMap == m->key) FindDrawHits(g, m, mx, my, sc, u0, v0, mini, g_findHits, g_findBtr);
-    if (g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty()) FindDrawHits(g, m, mx, my, sc, u0, v0, mini, g_sosHits, g_sosBtr);
+    if (g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty()) SosDrawMarks(g, m, mx, my, sc, u0, v0, mini);
 }
 static void FindDrawPanel(Graphics& g, int W, int H) {
     g_findPanel = g_findEditR = g_findClearR = RectF(); for (int i = 0; i < FC_COUNT; i++) g_findChipR[i] = RectF();
@@ -275,18 +345,45 @@ static int FindSelfTest(const std::wstring& outdir) {
     C(FindTier(FC_WATER, ration) == 0 && FindTier(FC_WATER, foodLoose) == 0 && FindTier(FC_WATER, jacket) < 0 && FindTier(FC_WATER, duffle) < 0, L"Water: ration crate and drink/provision spawns only");
     C(FindTier(FC_MEDS, med) == 0 && FindTier(FC_MEDS, medLoose) == 0 && FindTier(FC_MEDS, duffle) < 0, L"Health: medbag and medical spawns only");
     C(FindAliasCat(L"health") == FC_MEDS, L"health alias maps to Meds");
+    LPoint suitcase; suitcase.layer = L_OTHER; suitcase.text = L"Plastic Suitcase";
+    LPoint civilian; civilian.layer = L_OTHER; civilian.text = L"Civilian Body";
+    LPoint pmc; pmc.layer = L_OTHER; pmc.text = L"Pmc Body";
+    LPoint ground; ground.layer = L_CACHE; ground.text = L"Ground Cache";
+    LPoint barrel; barrel.layer = L_CACHE; barrel.text = L"Buried Barrel Cache";
+    LPoint stash; stash.layer = L_CACHE; stash.text = L"Shturmans Stash";
+    LPoint dead; dead.layer = L_DEADSCAV; dead.text = L"Dead Scav";
+    LPoint drawer; drawer.layer = L_FILING; drawer.text = L"Drawer";
+    LPoint toolbox; toolbox.layer = L_TOOLBOX; toolbox.text = L"Toolbox";
+    LPoint crate; crate.layer = L_CRATE; crate.text = L"Wooden Crate";
+    LPoint medcase; medcase.layer = L_MEDS; medcase.text = L"Medcase";
+    LPoint medcrate; medcrate.layer = L_MEDS; medcrate.text = L"Medical Supply Crate";
+    C(SosChanceTier(FC_FOOD, ration) == SOS_HIGH && SosChanceTier(FC_FOOD, duffle) == SOS_MED && SosChanceTier(FC_FOOD, suitcase) == SOS_MED && SosChanceTier(FC_FOOD, ground) == SOS_MED && SosChanceTier(FC_FOOD, barrel) == SOS_MED && SosChanceTier(FC_FOOD, foodLoose) == SOS_MED && SosChanceTier(FC_FOOD, jacket) == SOS_LOW && SosChanceTier(FC_FOOD, dead) == SOS_LOW && SosChanceTier(FC_FOOD, pmc) == SOS_LOW && SosChanceTier(FC_FOOD, stash) < 0, L"SOS Food tiers: ration High, duffle/suitcase/caches Medium, jacket/dead scav/pmc Low, Shturman excluded");
+    C(SosChanceTier(FC_WATER, ration) == SOS_HIGH && SosChanceTier(FC_WATER, suitcase) == SOS_MED && SosChanceTier(FC_WATER, foodLoose) == SOS_MED && SosChanceTier(FC_WATER, duffle) == SOS_LOW && SosChanceTier(FC_WATER, ground) == SOS_LOW && SosChanceTier(FC_WATER, barrel) == SOS_LOW && SosChanceTier(FC_WATER, jacket) == SOS_LOW && SosChanceTier(FC_WATER, pmc) < 0 && SosChanceTier(FC_WATER, stash) < 0, L"SOS Water tiers: ration High, suitcase/loose Medium, duffle/caches Low, Pmc Body and Shturman excluded");
+    C(SosChanceTier(FC_MEDS, med) == SOS_HIGH && SosChanceTier(FC_MEDS, medcase) == SOS_HIGH && SosChanceTier(FC_MEDS, medcrate) == SOS_HIGH && SosChanceTier(FC_MEDS, medLoose) == SOS_MED && SosChanceTier(FC_MEDS, duffle) == SOS_LOW && SosChanceTier(FC_MEDS, ground) == SOS_LOW && SosChanceTier(FC_MEDS, barrel) == SOS_LOW && SosChanceTier(FC_MEDS, stash) == SOS_LOW && SosChanceTier(FC_MEDS, suitcase) < 0 && SosChanceTier(FC_MEDS, dead) < 0 && SosChanceTier(FC_MEDS, pmc) < 0 && SosChanceTier(FC_MEDS, jacket) < 0, L"SOS Health tiers: med containers High, loose medical Medium, duffle/caches/Shturman Low, suitcase/dead scav/pmc/jacket excluded");
+    C(SosChanceTier(FC_FOOD, drawer) < 0 && SosChanceTier(FC_WATER, toolbox) < 0 && SosChanceTier(FC_MEDS, safe) < 0 && SosChanceTier(FC_FOOD, crate) < 0 && SosChanceTier(FC_FOOD, pc) < 0, L"SOS excludes Drawer, Toolbox, Safe, Wooden Crate, and PC Block");
+    C(fabs(SosScore(100, false, SOS_HIGH) - 110.0) < 1e-9 && fabs(SosScore(40, false, SOS_LOW) - 125.0) < 1e-9 && SosScore(100, false, SOS_HIGH) < SosScore(40, false, SOS_LOW), L"SOS score: High 100 m (110) beats Low 40 m (125)");
+    C(fabs(SosScore(25, false, SOS_LOW) - 87.5) < 1e-9 && SosScore(25, false, SOS_LOW) < SosScore(100, false, SOS_HIGH), L"SOS score: Low 25 m (87.5) beats High 100 m (110)");
+    C(fabs(SosScore(100, true, SOS_HIGH) - 145.0) < 1e-9 && SosScore(80, false, SOS_HIGH) < SosScore(100, true, SOS_HIGH) && SosScore(50, true, SOS_HIGH) < SosScore(100, false, SOS_HIGH), L"SOS score: 35 m floor penalty is additive, not a hard same-floor lock");
+    g_sos = -1; C(SosHoverSuffix(ration).empty(), L"SOS hover suffix stays empty while SOS is off");
+    g_sos = FC_FOOD; C(SosHoverSuffix(ration) == L" (High food)" && SosHoverSuffix(duffle) == L" (Medium food)" && SosHoverSuffix(jacket) == L" (Low food)", L"SOS Food hover shows High / Medium / Low");
+    g_sos = FC_WATER; C(SosHoverSuffix(duffle) == L" (Low water)", L"SOS Water hover: Duffle Bag (Low water)");
+    g_sos = FC_MEDS; C(SosHoverSuffix(ground) == L" (Low health)", L"SOS Health hover: Ground Cache (Low health)");
     g_sos = -1; SosSet(FC_FOOD); C(g_sos == FC_FOOD, L"SOS Food activates"); SosSet(FC_FOOD); C(g_sos < 0, L"SOS Food toggles off");
     SosSet(FC_WATER); C(g_sos == FC_WATER, L"SOS Water activates"); SosSet(FC_MEDS); C(g_sos == FC_MEDS, L"SOS Health replaces Water");
     SosClear(); C(g_sos < 0 && g_sosHits.empty(), L"SOS Clear turns the emergency track off");
     { MapDef* c = FindMap(L"customs"); if (c) { std::wstring old = g_manual; g_manual = c->key;
         SosSet(FC_FOOD); C(g_sos == FC_FOOD && !g_sosHits.empty(), L"SOS Food finds a Customs match");
-        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(FindTier(FC_FOOD, p) == 0, L"SOS Food nearest hit is a ration crate or provision spawn"); }
+        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(SosChanceTier(FC_FOOD, p) >= 0, L"SOS Food primary hit is a Food chance-tier source"); }
+        bool foodBad = false; for (int i : g_sosHits) if (SosChanceTier(FC_FOOD, c->pts[i]) < 0) foodBad = true;
+        C(!foodBad, L"SOS Food hits stay on Food chance-tier sources");
         SosSet(FC_WATER); C(g_sos == FC_WATER && !g_sosHits.empty(), L"SOS Water finds a Customs match");
-        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(FindTier(FC_WATER, p) == 0, L"SOS Water nearest hit is a ration crate or drink/provision spawn"); }
+        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(SosChanceTier(FC_WATER, p) >= 0, L"SOS Water primary hit is a Water chance-tier source"); }
+        bool waterBad = false; for (int i : g_sosHits) if (SosChanceTier(FC_WATER, c->pts[i]) < 0) waterBad = true;
+        C(!waterBad, L"SOS Water hits stay on Water chance-tier sources");
         SosSet(FC_MEDS); C(g_sos == FC_MEDS && !g_sosHits.empty(), L"SOS Health finds a Customs match");
-        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(FindTier(FC_MEDS, p) == 0, L"SOS Health nearest hit is a medbag, medcase, medical crate, or medical spawn"); }
-        bool noisy = false; for (int i : g_sosHits) if (FindTier(FC_MEDS, c->pts[i]) != 0) noisy = true;
-        C(!noisy, L"SOS Health hits stay on medical containers and medical spawns");
+        if (!g_sosHits.empty()) { auto& p = c->pts[g_sosHits[0]]; C(SosChanceTier(FC_MEDS, p) >= 0, L"SOS Health primary hit is a Health chance-tier source"); }
+        bool noisy = false; for (int i : g_sosHits) if (SosChanceTier(FC_MEDS, c->pts[i]) < 0) noisy = true;
+        C(!noisy, L"SOS Health hits stay on Health chance-tier sources");
         SosClear(); g_manual = old; } }
     C(FindTier(FC_TECH, pc) == 0 && FindTier(FC_VAL, safe) == 0, L"Tech matches PC Block; Valuables matches Safe");
     C(FindHas(Lower(L"Ration Supply Crate"), L"ration") && FindHas(Lower(L"Dead Scav"), L"dead scav"), L"container-name substring matching");

@@ -551,7 +551,7 @@ static int g_menu = 0;   // 7 = Layers panel (v0.5.0); 9 = Multiplayer panel; 10
 static bool g_findOn = false;   // Find loot panel (part_find.cpp)
 static int g_sos = -1;   // SOS emergency track: -1 off, 0 Food, 1 Water, 2 Health (FC_* in part_find.cpp)
 static void FindOpen(bool on); static bool FindKey(WPARAM w); static bool FindChar(wchar_t c); static bool FindClick(int x, int y);
-static void SosSet(int cat); static void SosClear();
+static void SosSet(int cat); static void SosClear(); static std::wstring SosHoverSuffix(const LPoint& p);
 static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini); static void FindDrawPanel(Graphics& g, int W, int H); static int FindSelfTest(const std::wstring& outdir);
 static int g_mkArm = 0;   // Markers menu: 1 = Clear save location armed, 2 = Clear Tarkov screenshots armed
 enum { B_MP_CREATE = 1200, B_MP_JOIN, B_MP_LEAVE, B_MP_COPY, B_MP_ROUTES, B_MP_SENDPOS, B_MP_ALLOW, B_MP_TARGET, B_MP_HIST, B_MP_EXPORT, B_MP_EXPORTALL, B_MP_IMPORT, B_MP_CLEAR, B_MP_FRIEND0 = 1220 };
@@ -1305,7 +1305,7 @@ static bool HoverFind(MapDef* m, const std::vector<Pin>& pins, double u0, double
         if (bi >= 0) { txt = L"Track " + std::to_wstring(bi + 1) + L"/" + std::to_wstring(g_trk.size()) + (g_trk[bi].when.empty() ? L"" : L"  " + g_trk[bi].when); wx = g_trk[bi].x; wz = g_trk[bi].z; return true; } }
     best = 8.5 * 8.5; const LPoint* bl = nullptr;
     for (auto& p : m->pts) { if (!((g_layers >> p.layer) & 1) || !LyOn(LY_LOOT) || !TypeOk(p)) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; double d = D(p.x, p.z); if (d < best || (bl && d == best && p.layer == L_KEY)) { best = d; bl = &p; } }
-    if (bl) { txt = LootTip(m, *bl); wx = bl->x; wz = bl->z; return true; }
+    if (bl) { txt = LootTip(m, *bl) + SosHoverSuffix(*bl); wx = bl->x; wz = bl->z; return true; }
     static const int KBIT[6] = {-1, 3, 3, 4, 5, 6}; static const wchar_t* KN[6] = {L"", L"Exit", L"Transit", L"BTR stop", L"Spawn", L"Locked door"};
     if (UntarHover(m, u0, v0, sc, mx, my, x, y, txt, wx, wz)) return true;   // v0.9.2 UNTAR markers are drawn on top of other spawns
     best = 8.5 * 8.5; const Poi* bp = nullptr;
