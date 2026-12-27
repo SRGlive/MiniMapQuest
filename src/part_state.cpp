@@ -103,6 +103,14 @@ static void LoadTrack(const std::wstring& k) {
 // ([pins] backup_dir, or pin_backups next to the exe) as <Map>_YYYY-MM-DD_HHMM_<day|night|unknown>\
 // The copied files keep the live format, so restoring = copying them back into pins\.
 static bool g_autoSaveRaid = true;   // [pins] auto_save_raid: automatic BackupPins on new raid / Clear pins / Clear track
+static int g_backupLimitGb = 0;      // [pins] backup_limit_gb: 0 = off, or 5 / 10 / 20
+static bool g_backupLimitAuto = false;   // [pins] backup_limit_autodelete: 1 = recycle oldest raid folders when over the cap
+static void BackupLimitEnforce(const std::wstring& keepDir);   // part_recap.cpp
+static void BackupLimitLoad() {
+    int gb = (int)IniD(L"pins", L"backup_limit_gb", 0);
+    g_backupLimitGb = (gb == 5 || gb == 10 || gb == 20) ? gb : 0;
+    g_backupLimitAuto = g_backupLimitGb > 0 && IniD(L"pins", L"backup_limit_autodelete", 0) != 0;
+}
 static std::wstring BackupRootDir() {
     std::wstring raw = IniGet(g_ini, L"pins", L"backup_dir", L"");
     while (!raw.empty() && (raw.back() == L' ' || raw.back() == L'\t')) raw.pop_back();
@@ -162,6 +170,7 @@ static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pi
     bool png = StartOverview(dir, k, cap);   // full-map route_overview_fullmap.png, rendered by a background copy of this exe (UI never waits)
     Log(L"pin backup (%ls): %d pins%ls, %d screenshot(s) copied, full-map overview %ls -> %ls%ls", reason, (int)pins.size(), withTrack ? L" + track" : L"", shots, png ? L"rendering in background" : L"could NOT be started", dir.c_str(), ok ? L"" : L"  (INCOMPLETE)");
     RecapOnBackup(dir, k, cap, reason);   // v0.6.5: optional raid recap add-on (does nothing unless switched on)
+    BackupLimitEnforce(dir);   // size cap: warn, or recycle oldest raid folders (never this new folder)
     return dir;
 }
 static void LoadPins(const std::wstring& k) {

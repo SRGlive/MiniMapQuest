@@ -74,6 +74,21 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
     }
     // merging twice never duplicates
     { MapDef* w = FindMap(L"woods"); if (w) { size_t n0 = w->pois.size(); ApplySeasonExtracts(*w); C(w->pois.size() == n0, L"woods: applying the built-in points again adds nothing"); } }
+    { MapDef* c = FindMap(L"customs"); if (c) {
+        int oldF = g_extFilter; bool oldL = g_extLoaded; g_extLoaded = true;
+        auto count = [&](int f) { g_extFilter = f; int n = 0; for (auto& p : c->pois) if ((p.kind == P_EXIT || p.kind == P_TRANSIT) && ExtPassFilter(p)) n++; return n; };
+        int all = count(EXF_ALL), pmc = count(EXF_PMC), scav = count(EXF_SCAV), tr = count(EXF_TRANSIT);
+        C(all > pmc && pmc > 0 && scav > 0 && tr > 0 && pmc + scav >= all - tr, L"customs extract filter: All / PMC / Scav / Transit each keep a non-empty subset");
+        Poi pmcE{}, scavE{}, trE{}, shareE{}; pmcE.kind = scavE.kind = shareE.kind = P_EXIT; trE.kind = P_TRANSIT;
+        pmcE.text = L"ZB-1011 (PMC)"; scavE.text = L"Old Road Gate (Scav)"; shareE.text = L"Smuggler's Boat (Shared)"; trE.text = L"Transit to Woods";
+        g_extFilter = EXF_PMC; C(ExtPassFilter(pmcE) && !ExtPassFilter(scavE) && ExtPassFilter(shareE) && !ExtPassFilter(trE), L"PMC only keeps (PMC) and (Shared), hides (Scav) and transits");
+        g_extFilter = EXF_SCAV; C(!ExtPassFilter(pmcE) && ExtPassFilter(scavE) && ExtPassFilter(shareE) && !ExtPassFilter(trE), L"Scav only keeps (Scav) and (Shared), hides (PMC) and transits");
+        g_extFilter = EXF_TRANSIT; C(!ExtPassFilter(pmcE) && ExtPassFilter(trE), L"Transit only keeps transits");
+        g_extSel[c->key].clear(); g_extSel[c->key].insert(L"ZB-1011 (PMC)"); g_extSel[c->key].insert(L"Crossroads");
+        C(ExtIsSel(c, L"ZB-1011 (PMC)") && ExtIsSel(c, L"Crossroads") && g_extSel[c->key].size() == 2, L"extract multi-select keeps two checked names on Customs");
+        ExtClear(c); C(!ExtIsSel(c, L"Crossroads") && g_extSel[c->key].empty(), L"Clear selected unchecks every extract on the map");
+        g_extFilter = oldF; g_extLoaded = oldL; g_extSel.erase(c->key);
+      } }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     return fails ? 1 : 0;
 }

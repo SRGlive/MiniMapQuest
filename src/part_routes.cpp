@@ -320,23 +320,32 @@ static void RouteDrawPreview(Graphics& g, MapDef* m) {
 }
 
 // ---- mini-map off-screen edge / corner glow
+// 8 sectors of 45 degrees around the vector from the mini-map centre to the target:
+// N/E/S/W light the matching edge; NE/SE/SW/NW light the matching corner.
+static int EdgeGlowSector(float ux, float uy) {
+    double a = atan2((double)ux, (double)-uy) * 180.0 / 3.14159265358979; if (a < 0) a += 360.0;
+    return (int)((a + 22.5) / 45.0) % 8;   // 0 N, 1 NE, 2 E, 3 SE, 4 S, 5 SW, 6 W, 7 NW
+}
+static void EdgeGlowSectorDir(int sec, float& sx, float& sy) {
+    static const float UX[8] = {0.f, 0.70710678f, 1.f, 0.70710678f, 0.f, -0.70710678f, -1.f, -0.70710678f};
+    static const float UY[8] = {-1.f, -0.70710678f, 0.f, 0.70710678f, 1.f, 0.70710678f, 0.f, -0.70710678f};
+    sx = UX[sec & 7]; sy = UY[sec & 7];
+}
 static bool EdgeGlowPlace(int shape, float W, float H, float tx, float ty, float& ex, float& ey, float& ux, float& uy) {
     int old = g_mShape; g_mShape = shape;
     float cx = W / 2.f, cy = H / 2.f; ux = tx - cx; uy = ty - cy; float l = sqrtf(ux * ux + uy * uy);
     if (l < 1e-3f) { g_mShape = old; return false; }
     ux /= l; uy /= l;
     if (MiniInside((int)W, (int)H, tx, ty) && tx >= 8.f && ty >= 8.f && tx < W - 8.f && ty < H - 8.f) { g_mShape = old; return false; }
-    float lo = 0.f, hi = 1.f;
-    // if the target is outside, walk from the centre toward the target and stop at the last inside sample, then snap to the border
+    float sx, sy; EdgeGlowSectorDir(EdgeGlowSector(ux, uy), sx, sy);
     float maxT = std::max(W, H);
     float lastX = cx, lastY = cy;
     for (float t = 1.f; t < maxT; t += 0.75f) {
-        float x = cx + ux * t, y = cy + uy * t;
+        float x = cx + sx * t, y = cy + sy * t;
         if (!MiniInside((int)W, (int)H, x, y)) break;
         lastX = x; lastY = y;
     }
     ex = lastX; ey = lastY;
-    (void)lo; (void)hi;
     g_mShape = old; return true;
 }
 static void EdgeGlowDrawOne(Graphics& g, int W, int H, float tx, float ty, Color col) {
@@ -347,10 +356,12 @@ static void EdgeGlowDrawOne(Graphics& g, int W, int H, float tx, float ty, Color
     float s = 6.2f; PointF tri[3] = {{ex + ux * s, ey + uy * s}, {ex - ux * s * 0.55f - uy * s * 0.7f, ey - uy * s * 0.55f + ux * s * 0.7f}, {ex - ux * s * 0.55f + uy * s * 0.7f, ey - uy * s * 0.55f - ux * s * 0.7f}};
     SolidBrush core(Color(240, col.GetR(), col.GetG(), col.GetB())); g.FillPolygon(&core, tri, 3);
 }
+static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H);   // part_find.cpp
 static void MiniEdgeGlowDraw(Graphics& g, MapDef* m, int W, int H) {
     if (!m) return;
     auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)((u - g_mvU0) * g_mvSc); sy = (float)((v - g_mvV0) * g_mvSc); };
     int n = 0;
+    FindSearchGlow(g, m, W, H);
     for (auto& pg : g_mp.pings) {
         if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y);
         EdgeGlowDrawOne(g, W, H, x, y, MPCOL[pg.col & 7]); if (++n >= 12) return;
@@ -542,6 +553,17 @@ static int RouteSelfTest(const std::wstring& outdir) {
         C(EdgeGlowPlace(sh, W, H, 300, -100, ex, ey, ux, uy) && ux > 0.5f && uy < -0.5f && ex > W - 12.f && ey < 12.f, L"edge glow: target past the top-right hits the corner");
         C(EdgeGlowPlace(sh, W, H, -100, 300, ex, ey, ux, uy) && ux < -0.5f && uy > 0.5f && ex < 12.f && ey > H - 12.f, L"edge glow: target past the bottom-left hits the corner");
         C(EdgeGlowPlace(0, W, H, 300, 100, ex, ey, ux, uy) && ux > 0.85f, L"edge glow: circle mini-map still points right for a right-hand target");
+        C(EdgeGlowSector(0.f, -1.f) == 0 && EdgeGlowSector(0.7071f, -0.7071f) == 1 && EdgeGlowSector(1.f, 0.f) == 2 && EdgeGlowSector(0.7071f, 0.7071f) == 3
+            && EdgeGlowSector(0.f, 1.f) == 4 && EdgeGlowSector(-0.7071f, 0.7071f) == 5 && EdgeGlowSector(-1.f, 0.f) == 6 && EdgeGlowSector(-0.7071f, -0.7071f) == 7,
+            L"edge glow: 8 sectors map to N NE E SE S SW W NW");
+        C(EdgeGlowPlace(sh, W, H, 100, -80, ex, ey, ux, uy) && ey < 8.f && fabsf(ex - W / 2.f) < 10.f, L"edge glow: north sector sits on the top edge");
+        C(EdgeGlowPlace(sh, W, H, 340, 100, ex, ey, ux, uy) && ex > W - 8.f && fabsf(ey - H / 2.f) < 10.f, L"edge glow: east sector sits on the right edge");
+        C(EdgeGlowPlace(sh, W, H, 100, 280, ex, ey, ux, uy) && ey > H - 8.f && fabsf(ex - W / 2.f) < 10.f, L"edge glow: south sector sits on the bottom edge");
+        C(EdgeGlowPlace(sh, W, H, -80, 100, ex, ey, ux, uy) && ex < 8.f && fabsf(ey - H / 2.f) < 10.f, L"edge glow: west sector sits on the left edge");
+        C(EdgeGlowPlace(sh, W, H, 300, -100, ex, ey, ux, uy) && ex > W - 12.f && ey < 12.f, L"edge glow: north-east sector sits on the top-right corner");
+        C(EdgeGlowPlace(sh, W, H, 300, 300, ex, ey, ux, uy) && ex > W - 12.f && ey > H - 12.f, L"edge glow: south-east sector sits on the bottom-right corner");
+        C(EdgeGlowPlace(sh, W, H, -100, 300, ex, ey, ux, uy) && ex < 12.f && ey > H - 12.f, L"edge glow: south-west sector sits on the bottom-left corner");
+        C(EdgeGlowPlace(sh, W, H, -100, -100, ex, ey, ux, uy) && ex < 12.f && ey < 12.f, L"edge glow: north-west sector sits on the top-left corner");
     }
 
     // QC render when the customs map image is present

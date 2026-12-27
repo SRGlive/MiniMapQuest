@@ -1,0 +1,237 @@
+// ---------------------------------------------------------------- Find loot: urgent item search + nearest-container highlight
+// Bottom-bar Find (or Ctrl+F while MMQ is focused) opens a compact panel. Category chips and typed aliases
+// rank matching containers on the current map. The nearest match gets a bright ring; other nearby matches get a
+// softer ring. If that nearest match is off the mini-map, an amber 8-direction edge/corner glow points to it.
+
+enum { FC_FOOD, FC_WATER, FC_MEDS, FC_HBLED, FC_LBLED, FC_PK, FC_SURG, FC_TECH, FC_TOOLS, FC_FUEL, FC_VAL, FC_CLEAN, FC_BTR, FC_COUNT };
+static const wchar_t* FCNAME[FC_COUNT] = {L"Food", L"Water", L"Meds", L"Heavy Bleed", L"Light Bleed", L"Painkillers", L"Surgery", L"Tech", L"Tools", L"Fuel", L"Valuables", L"Cleaning", L"BTR"};
+static bool g_findType = false;
+static std::wstring g_findQ, g_findStatus, g_findMap;
+static int g_findCat = -1;   // FC_* or -1 = container-name substring
+static std::vector<int> g_findHits;   // indices into m->pts, or m->pois when g_findBtr
+static bool g_findBtr = false;
+static RectF g_findPanel, g_findEditR, g_findClearR, g_findChipR[FC_COUNT];
+
+static std::wstring FindNorm(std::wstring s) {
+    s = Lower(s);
+    while (!s.empty() && (s.front() == L' ' || s.front() == L'\t')) s.erase(s.begin());
+    while (!s.empty() && (s.back() == L' ' || s.back() == L'\t')) s.pop_back();
+    std::wstring o; bool sp = false;
+    for (wchar_t c : s) { if (c == L'\t') c = L' '; if (c == L' ') { if (!sp && !o.empty()) o.push_back(L' '); sp = true; } else { o.push_back(c); sp = false; } }
+    while (!o.empty() && o.back() == L' ') o.pop_back();
+    return o;
+}
+static bool FindHas(const std::wstring& hay, const wchar_t* needle) { return !hay.empty() && hay.find(needle) != std::wstring::npos; }
+static int FindAliasCat(const std::wstring& raw) {
+    std::wstring q = FindNorm(raw); if (q.empty()) return -1;
+    struct A { const wchar_t* k; int c; };
+    static const A T[] = {
+        {L"food", FC_FOOD}, {L"hungry", FC_FOOD}, {L"energy", FC_FOOD}, {L"eat", FC_FOOD}, {L"snack", FC_FOOD}, {L"tushonka", FC_FOOD}, {L"sugar", FC_FOOD},
+        {L"iskra", FC_FOOD}, {L"mre", FC_FOOD}, {L"alyonka", FC_FOOD}, {L"slickers", FC_FOOD}, {L"cond milk", FC_FOOD}, {L"oat", FC_FOOD},
+        {L"water", FC_WATER}, {L"drink", FC_WATER}, {L"thirst", FC_WATER}, {L"hydration", FC_WATER}, {L"aquamari", FC_WATER}, {L"juice", FC_WATER},
+        {L"milk", FC_WATER}, {L"max energy", FC_WATER}, {L"hot rod", FC_WATER},
+        {L"meds", FC_MEDS}, {L"heal", FC_MEDS}, {L"medkit", FC_MEDS}, {L"cheese", FC_MEDS}, {L"ai-2", FC_MEDS}, {L"ai 2", FC_MEDS}, {L"salewa", FC_MEDS},
+        {L"ifak", FC_MEDS}, {L"afak", FC_MEDS}, {L"grizzly", FC_MEDS}, {L"ledx", FC_MEDS},
+        {L"heavy bleed", FC_HBLED}, {L"tourniquet", FC_HBLED}, {L"hemostat", FC_HBLED}, {L"calok", FC_HBLED}, {L"calok-b", FC_HBLED}, {L"fruit roll-up", FC_HBLED},
+        {L"fruit roll up", FC_HBLED}, {L"esmarch", FC_HBLED},
+        {L"light bleed", FC_LBLED}, {L"bandage", FC_LBLED},
+        {L"painkiller", FC_PK}, {L"painkillers", FC_PK}, {L"pk", FC_PK}, {L"vaseline", FC_PK}, {L"golden star", FC_PK}, {L"ibuprofen", FC_PK},
+        {L"morphine", FC_PK}, {L"propital", FC_PK},
+        {L"surgery", FC_SURG}, {L"cms", FC_SURG}, {L"surv12", FC_SURG}, {L"surv 12", FC_SURG}, {L"blacked limb", FC_SURG},
+        {L"tech", FC_TECH}, {L"electronics", FC_TECH}, {L"gpu", FC_TECH}, {L"graphics card", FC_TECH}, {L"computer", FC_TECH}, {L"psu", FC_TECH},
+        {L"cpu", FC_TECH}, {L"ram", FC_TECH}, {L"ssd", FC_TECH}, {L"tetriz", FC_TECH}, {L"virtex", FC_TECH}, {L"cofdm", FC_TECH},
+        {L"tools", FC_TOOLS}, {L"bolts", FC_TOOLS}, {L"nuts", FC_TOOLS}, {L"hose", FC_TOOLS}, {L"corrugated", FC_TOOLS}, {L"tape", FC_TOOLS},
+        {L"bulb", FC_TOOLS}, {L"relay", FC_TOOLS},
+        {L"fuel", FC_FUEL}, {L"matches", FC_FUEL}, {L"lighter", FC_FUEL}, {L"fire", FC_FUEL}, {L"zibbo", FC_FUEL},
+        {L"valuables", FC_VAL}, {L"btc", FC_VAL}, {L"bitcoin", FC_VAL}, {L"rolex", FC_VAL}, {L"roler", FC_VAL}, {L"gold chain", FC_VAL},
+        {L"lion", FC_VAL}, {L"vase", FC_VAL}, {L"gp coin", FC_VAL},
+        {L"cleaning", FC_CLEAN}, {L"cleaner", FC_CLEAN}, {L"toilet bowl cleaner", FC_CLEAN}, {L"soap", FC_CLEAN}, {L"bleach", FC_CLEAN},
+        {L"btr", FC_BTR}, {L"btr stop", FC_BTR}, {L"btr stops", FC_BTR},
+    };
+    for (auto& a : T) if (q == a.k) return a.c;
+    for (int i = 0; i < FC_COUNT; i++) if (q == Lower(FCNAME[i])) return i;
+    return -1;
+}
+static bool FindNameHas(const std::wstring& name, const wchar_t* tok) { return FindHas(Lower(name), tok); }
+static int FindTier(int cat, const LPoint& p) {   // 0 primary, 1 secondary, -1 no match
+    const std::wstring& n = p.text;
+    auto any = [&](const wchar_t* const* t, int ntok) { for (int i = 0; i < ntok; i++) if (FindNameHas(n, t[i])) return true; return false; };
+    static const wchar_t* FOOD_P[] = {L"ration supply"};
+    static const wchar_t* FOOD_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase"};
+    static const wchar_t* WATER_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase", L"jacket"};
+    static const wchar_t* MEDS_P[] = {L"medical supply", L"medbag", L"medcase"};
+    static const wchar_t* MEDS_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel"};
+    static const wchar_t* BLEED_P[] = {L"medbag", L"medcase", L"medical supply"};
+    static const wchar_t* BLEED_S[] = {L"duffle", L"sports bag", L"ground cache", L"buried barrel", L"jacket"};
+    static const wchar_t* TECH_P[] = {L"pc block", L"technical supply", L"drawer"};
+    static const wchar_t* TECH_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel"};
+    static const wchar_t* TOOL_P[] = {L"toolbox", L"technical supply"};
+    static const wchar_t* TOOL_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"drawer", L"jacket"};
+    static const wchar_t* FUEL_P[] = {L"technical supply", L"toolbox", L"drawer"};
+    static const wchar_t* FUEL_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"jacket"};
+    static const wchar_t* VAL_P[] = {L"safe", L"common fund", L"fund stash"};
+    static const wchar_t* VAL_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase", L"jacket"};
+    static const wchar_t* CLN_P[] = {L"medical supply"};
+    static const wchar_t* CLN_S[] = {L"duffle", L"sports bag", L"dead scav", L"ground cache", L"buried barrel", L"plastic suitcase"};
+    if (cat == FC_FOOD) { if (any(FOOD_P, 1) || p.layer == L_PROV) return 0; if (any(FOOD_S, 6)) return 1; }
+    else if (cat == FC_WATER) { if (any(FOOD_P, 1) || p.layer == L_PROV) return 0; if (any(WATER_S, 7)) return 1; }
+    else if (cat == FC_MEDS) { if (any(MEDS_P, 3) || p.layer == L_MEDS) return 0; if (any(MEDS_S, 5)) return 1; }
+    else if (cat == FC_HBLED || cat == FC_LBLED || cat == FC_PK || cat == FC_SURG) { if (any(BLEED_P, 3) || p.layer == L_MEDS) return 0; if (any(BLEED_S, 5)) return 1; }
+    else if (cat == FC_TECH) { if (any(TECH_P, 3) || p.layer == L_PC || p.layer == L_FILING) return 0; if (any(TECH_S, 5)) return 1; }
+    else if (cat == FC_TOOLS) { if (any(TOOL_P, 2) || p.layer == L_TOOLBOX) return 0; if (any(TOOL_S, 7)) return 1; }
+    else if (cat == FC_FUEL) { if (any(FUEL_P, 3)) return 0; if (any(FUEL_S, 6)) return 1; }
+    else if (cat == FC_VAL) { if (any(VAL_P, 3) || p.layer == L_SAFE) return 0; if (any(VAL_S, 7)) return 1; }
+    else if (cat == FC_CLEAN) { if (any(CLN_P, 1)) return 0; if (any(CLN_S, 6)) return 1; }
+    return -1;
+}
+static void FindRefresh() {
+    g_findHits.clear(); g_findStatus.clear(); g_findCat = -1;
+    MapDef* m = FindMap(CurMap()); if (!m || !g_findOn) return;
+    std::wstring q = FindNorm(g_findQ); if (q.empty()) { g_findStatus = L"Pick a category or type what you need"; g_findMap = m->key; return; }
+    int cat = FindAliasCat(q); g_findCat = cat; g_findBtr = cat == FC_BTR;
+    double px, pz; QlPlayer(m, px, pz);
+    if (g_findBtr) {
+        struct Hit { int i; double d; }; std::vector<Hit> hits;
+        for (int i = 0; i < (int)m->pois.size(); i++) if (m->pois[i].kind == P_BTR) hits.push_back({i, hypot(m->pois[i].x - px, m->pois[i].z - pz)});
+        std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.d < b.d; });
+        for (auto& h : hits) g_findHits.push_back(h.i); g_findMap = m->key;
+        if (hits.empty()) { g_findStatus = L"No BTR stops on " + m->title; return; }
+        auto& p = m->pois[hits[0].i]; std::wstring nm = p.text.empty() ? L"BTR stop" : p.text;
+        double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, p.x, p.z, u1, v1);
+        wchar_t b[220]; swprintf(b, 220, L"Nearest BTR: %ls (~%.0fm %ls)", nm.c_str(), hits[0].d, CompassDir(u1 - u0, v1 - v0).c_str());
+        g_findStatus = b; return;
+    }
+    bool floors = !m->floors.empty(); int cf = floors ? CurFloor(m) : -1;
+    struct Hit { int i, tier, floorMiss; double d; };
+    std::vector<Hit> hits;
+    for (int i = 0; i < (int)m->pts.size(); i++) {
+        auto& p = m->pts[i]; int tier = -1;
+        if (cat >= 0) tier = FindTier(cat, p);
+        else if (FindHas(Lower(p.text), q.c_str()) || FindHas(Lower(LTITLE[std::clamp(p.layer, 0, L_COUNT - 1)]), q.c_str())) tier = 0;
+        if (tier < 0) continue;
+        hits.push_back({i, tier, (floors && p.fl != cf) ? 1 : 0, hypot(p.x - px, p.z - pz)});
+    }
+    if (cat >= 0) {
+        bool anyP = false; for (auto& h : hits) if (h.tier == 0) { anyP = true; break; }
+        if (anyP) hits.erase(std::remove_if(hits.begin(), hits.end(), [](const Hit& h) { return h.tier != 0; }), hits.end());
+    }
+    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
+        if (a.floorMiss != b.floorMiss) return a.floorMiss < b.floorMiss;
+        if (a.tier != b.tier) return a.tier < b.tier;
+        return a.d < b.d;
+    });
+    for (auto& h : hits) g_findHits.push_back(h.i);
+    g_findMap = m->key;
+    if (hits.empty()) { g_findStatus = L"No matching containers on " + m->title; return; }
+    auto& p = m->pts[hits[0].i]; std::wstring nm = p.text.empty() ? LTITLE[std::clamp(p.layer, 0, L_COUNT - 1)] : p.text;
+    double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, p.x, p.z, u1, v1);
+    wchar_t b[220]; swprintf(b, 220, L"Nearest %ls: %ls (~%.0fm %ls)", cat >= 0 ? FCNAME[cat] : q.c_str(), nm.c_str(), hits[0].d, CompassDir(u1 - u0, v1 - v0).c_str());
+    g_findStatus = b;
+}
+static void FindOpen(bool on) {
+    g_findOn = on; g_findType = on; if (!on) { g_findQ.clear(); g_findHits.clear(); g_findStatus.clear(); g_findCat = -1; g_findBtr = false; }
+    else FindRefresh();
+    Present(); if (g_mini) PresentMini();
+}
+static void FindClear() { g_findQ.clear(); g_findHits.clear(); g_findCat = -1; g_findBtr = false; g_findStatus = L"Pick a category or type what you need"; g_findType = true; Present(); if (g_mini) PresentMini(); }
+static void FindSetQuery(const std::wstring& q) { g_findQ = q; FindRefresh(); Present(); if (g_mini) PresentMini(); }
+static bool FindKey(WPARAM w) {
+    if (w == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) { FindOpen(!g_findOn); return true; }
+    if (!g_findOn) return false;
+    if (w == VK_ESCAPE) { FindOpen(false); return true; }
+    if (g_findType && w == VK_BACK) { if (!g_findQ.empty()) g_findQ.pop_back(); FindRefresh(); Present(); if (g_mini) PresentMini(); return true; }
+    return false;
+}
+static bool FindChar(wchar_t c) {
+    if (!g_findOn || !g_findType) return false;
+    if (c < 32 || c == 127) return c == 8;   // backspace already handled
+    if (g_findQ.size() >= 40) return true;
+    g_findQ.push_back(c); FindRefresh(); Present(); if (g_mini) PresentMini(); return true;
+}
+static bool FindClick(int x, int y) {
+    if (!g_findOn || g_collapsed) return false;
+    if (g_findClearR.Contains((REAL)x, (REAL)y)) { FindClear(); return true; }
+    if (g_findEditR.Contains((REAL)x, (REAL)y)) { g_findType = true; Present(); return true; }
+    for (int i = 0; i < FC_COUNT; i++) if (g_findChipR[i].Contains((REAL)x, (REAL)y)) { FindSetQuery(FCNAME[i]); g_findType = true; return true; }
+    if (g_findPanel.Contains((REAL)x, (REAL)y)) { g_findType = true; return true; }
+    g_findType = false; return false;
+}
+static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
+    if (!g_findOn || !m || g_findHits.empty() || g_findMap != m->key) return;
+    int n = std::min(12, (int)g_findHits.size());
+    for (int k = n - 1; k >= 0; k--) {
+        int i = g_findHits[k]; double wx = 0, wz = 0;
+        if (g_findBtr) { if (i < 0 || i >= (int)m->pois.size() || m->pois[i].kind != P_BTR) continue; wx = m->pois[i].x; wz = m->pois[i].z; }
+        else { if (i < 0 || i >= (int)m->pts.size()) continue; wx = m->pts[i].x; wz = m->pts[i].z; }
+        double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
+        bool best = k == 0; float R = best ? (mini ? 10.f : 14.f) : (mini ? 6.f : 9.f);
+        Color col = best ? Color(255, 255, 196, 40) : Color(170, 255, 186, 70);
+        if (best) { Pen glow(Color(90, 255, 180, 40), mini ? 6.f : 8.f); g.DrawEllipse(&glow, sx - R - 3, sy - R - 3, 2 * (R + 3), 2 * (R + 3)); }
+        Pen sh(Color(180, 0, 0, 0), best ? 3.4f : 2.2f); g.DrawEllipse(&sh, sx - R, sy - R, 2 * R, 2 * R);
+        Pen rp(col, best ? 2.2f : 1.4f); g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R);
+    }
+}
+static void FindDrawPanel(Graphics& g, int W, int H) {
+    g_findPanel = g_findEditR = g_findClearR = RectF(); for (int i = 0; i < FC_COUNT; i++) g_findChipR[i] = RectF();
+    if (!g_findOn || g_collapsed) return;
+    FindRefresh();
+    float pw = std::min(620.f, (float)W - 16.f), ph = 172.f, px = 8.f, py = (float)HEAD + 8.f;
+    g_findPanel = RectF(px, py, pw, ph);
+    SolidBrush bg(Color(235, 16, 18, 22)); g.FillRectangle(&bg, g_findPanel); Pen edge(Color(255, 255, 186, 70), 1.4f); g.DrawRectangle(&edge, g_findPanel);
+    FontFamily ff(L"Segoe UI"); Font title(&ff, 13.f, FontStyleBold, UnitPixel), body(&ff, 12.f, FontStyleRegular, UnitPixel), chip(&ff, 11.f, FontStyleBold, UnitPixel);
+    SolidBrush hi(Color(255, 255, 206, 90)), tx(Color(255, 230, 230, 232)), mute(Color(255, 170, 174, 180));
+    g.DrawString(L"Find loot", -1, &title, PointF(px + 10, py + 6), &hi);
+    g.DrawString(L"Ctrl+F   Esc closes", -1, &body, PointF(px + pw - 128, py + 8), &mute);
+    g_findEditR = RectF(px + 10, py + 28, pw - 86, 24); g_findClearR = RectF(px + pw - 70, py + 28, 60, 24);
+    SolidBrush eb(Color(255, 28, 30, 36)); g.FillRectangle(&eb, g_findEditR); Pen ep(g_findType ? Color(255, 255, 196, 70) : Color(255, 110, 114, 122), 1.2f); g.DrawRectangle(&ep, g_findEditR);
+    std::wstring shown = g_findQ.empty() ? L"food, water, meds, gpu, safe..." : g_findQ + (g_findType ? L"|" : L"");
+    SolidBrush et(g_findQ.empty() ? Color(255, 140, 144, 150) : Color(255, 240, 240, 242)); g.DrawString(shown.c_str(), -1, &body, RectF(g_findEditR.X + 6, g_findEditR.Y + 3, g_findEditR.Width - 10, 20), nullptr, &et);
+    SolidBrush cb(Color(255, 48, 36, 16)); g.FillRectangle(&cb, g_findClearR); Pen cp(Color(255, 255, 176, 70), 1.f); g.DrawRectangle(&cp, g_findClearR);
+    StringFormat cs; cs.SetAlignment(StringAlignmentCenter); cs.SetLineAlignment(StringAlignmentCenter); SolidBrush ct(Color(255, 255, 220, 140)); g.DrawString(L"Clear", -1, &chip, g_findClearR, &cs, &ct);
+    float cx = px + 10, cy = py + 60, cw = 96.f, ch = 20.f, gap = 4.f;
+    for (int i = 0; i < FC_COUNT; i++) {
+        if (cx + cw > px + pw - 8) { cx = px + 10; cy += ch + gap; }
+        g_findChipR[i] = RectF(cx, cy, cw, ch);
+        bool lit = g_findCat == i;
+        SolidBrush fb(lit ? Color(255, 90, 64, 16) : Color(255, 32, 34, 40)); g.FillRectangle(&fb, g_findChipR[i]);
+        Pen fp(lit ? Color(255, 255, 196, 70) : Color(255, 120, 124, 132), 1.f); g.DrawRectangle(&fp, g_findChipR[i]);
+        SolidBrush tb(lit ? Color(255, 255, 226, 140) : Color(255, 220, 222, 226)); g.DrawString(FCNAME[i], -1, &chip, g_findChipR[i], &cs, &tb);
+        cx += cw + gap;
+    }
+    SolidBrush st(Color(255, 255, 220, 140)); g.DrawString(g_findStatus.c_str(), -1, &body, RectF(px + 10, py + ph - 24, pw - 20, 18), nullptr, &st);
+    (void)H;
+}
+static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H) {
+    if (!g_findOn || !m || g_findHits.empty() || g_findMap != m->key) return;
+    int i = g_findHits[0]; double wx = 0, wz = 0;
+    if (g_findBtr) { if (i < 0 || i >= (int)m->pois.size()) return; wx = m->pois[i].x; wz = m->pois[i].z; }
+    else { if (i < 0 || i >= (int)m->pts.size()) return; wx = m->pts[i].x; wz = m->pts[i].z; }
+    double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
+    EdgeGlowDrawOne(g, W, H, sx, sy, Color(255, 255, 176, 40));
+}
+static int FindSelfTest(const std::wstring& outdir) {
+    QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\find_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); Log(L"find selftest %ls %ls", ok ? L"PASS" : L"FAIL", w.c_str()); };
+    C(FindAliasCat(L"hungry") == FC_FOOD && FindAliasCat(L"FOOD") == FC_FOOD && FindAliasCat(L"tushonka") == FC_FOOD, L"food aliases: hungry / FOOD / tushonka");
+    C(FindAliasCat(L"thirst") == FC_WATER && FindAliasCat(L"aquamari") == FC_WATER && FindAliasCat(L"hot rod") == FC_WATER, L"water aliases: thirst / aquamari / hot rod");
+    C(FindAliasCat(L"salewa") == FC_MEDS && FindAliasCat(L"ai-2") == FC_MEDS && FindAliasCat(L"ledx") == FC_MEDS, L"meds aliases: salewa / ai-2 / ledx");
+    C(FindAliasCat(L"heavy bleed") == FC_HBLED && FindAliasCat(L"bandage") == FC_LBLED && FindAliasCat(L"pk") == FC_PK && FindAliasCat(L"surv12") == FC_SURG, L"bleed / pk / surgery aliases");
+    C(FindAliasCat(L"gpu") == FC_TECH && FindAliasCat(L"graphics card") == FC_TECH && FindAliasCat(L"bolts") == FC_TOOLS && FindAliasCat(L"zibbo") == FC_FUEL, L"tech / tools / fuel aliases");
+    C(FindAliasCat(L"roler") == FC_VAL && FindAliasCat(L"bitcoin") == FC_VAL && FindAliasCat(L"bleach") == FC_CLEAN, L"valuables / cleaning aliases");
+    C(FindAliasCat(L"jacket") < 0 && FindAliasCat(L"ration") < 0, L"container names stay substring searches, not category aliases");
+    C(FindAliasCat(L"btr") == FC_BTR && FindAliasCat(L"BTR") == FC_BTR && FindAliasCat(L"btr stop") == FC_BTR, L"BTR aliases: btr / BTR / btr stop");
+    LPoint ration; ration.layer = L_PROV; ration.text = L"Ration Supply Crate";
+    LPoint duffle; duffle.layer = L_DUFFLE; duffle.text = L"Duffle Bag";
+    LPoint jacket; jacket.layer = L_JACKET; jacket.text = L"Jacket";
+    LPoint med; med.layer = L_MEDS; med.text = L"Medbag";
+    LPoint pc; pc.layer = L_PC; pc.text = L"Pc Block";
+    LPoint safe; safe.layer = L_SAFE; safe.text = L"Safe";
+    C(FindTier(FC_FOOD, ration) == 0 && FindTier(FC_FOOD, duffle) == 1 && FindTier(FC_FOOD, jacket) < 0, L"Food: ration crate primary, duffle secondary, jacket ignored");
+    C(FindTier(FC_WATER, ration) == 0 && FindTier(FC_WATER, jacket) == 1, L"Water: ration crate primary, jacket secondary");
+    C(FindTier(FC_MEDS, med) == 0 && FindTier(FC_MEDS, duffle) == 1, L"Meds: medbag primary, duffle secondary");
+    C(FindTier(FC_TECH, pc) == 0 && FindTier(FC_VAL, safe) == 0, L"Tech matches PC Block; Valuables matches Safe");
+    C(FindHas(Lower(L"Ration Supply Crate"), L"ration") && FindHas(Lower(L"Dead Scav"), L"dead scav"), L"container-name substring matching");
+    C(EdgeGlowSector(0.f, -1.f) == 0 && EdgeGlowSector(1.f, 0.f) == 2 && EdgeGlowSector(-0.7071f, -0.7071f) == 7, L"8-direction sectors: N, E, NW");
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
+    return fails ? 1 : 0;
+}

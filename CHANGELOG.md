@@ -6,7 +6,11 @@
 - The Custom size checkbox is gone. The top bar has one Full Screen toggle: on fills the monitor, off is a resizable window whose size and position are saved. Map Control and the tray use the same toggle.
 - Top-bar buttons share one height, gap and vertical centre: Numpad Lock, Mini, ?, minimise, Full Screen, exit.
 - Numpad Lock (top bar, Map Control and tray) disables numpad and laptop map keys together. Default is unlocked. Saved in `[controls] numpad_lock`.
-- Raid saves: Markers > Save every raid (on by default) and Open save location. Tray > Raid saves can set, open or reset the folder (`[pins] backup_dir`, default `pin_backups`) and toggle automatic saves (`[pins] auto_save_raid`).
+- Raid saves: Markers > Save every raid (on by default) and Open save location. Clear save location and Clear Tarkov screenshot folder need two clicks while the Markers menu stays open; items go to the Recycle Bin. Tray > Raid saves shows the folder size, can set, open or reset the folder (`[pins] backup_dir`, default `pin_backups`), toggle automatic saves (`[pins] auto_save_raid`), and set a size limit of Off, 5 GB, 10 GB or 20 GB (`[pins] backup_limit_gb`). Choosing a limit opens a type-to-confirm dialog: type AUTO DELETE to recycle the oldest raid folders when over the cap (`[pins] backup_limit_autodelete=1`), or Warn Only.
+- Find (bottom bar, or Ctrl+F while Mini Map Quest is focused) opens a loot search with category chips, including BTR, and a text box for item slang. The nearest match is ringed; if it is off the mini-map, an amber edge or corner glow points to it. Esc or Clear closes or resets the search.
+- Mini-map off-screen glow uses 8 directions: N/E/S/W on the matching edge, NE/SE/SW/NW on the matching corner.
+- Extracts menu: All / PMC only / Scav only / Transit only (`[poi] extract_filter`), multi-select checkboxes, Only show selected extracts, and Clear selected. Filter and checkbox clicks keep the menu open. Esc, an outside click, or Extract again closes it.
+- Bottom-bar hover tips and popup menus sit a little higher above the bar so they do not cover neighbouring buttons.
 
 ## 0.9.3
 - Map extracts updated from tarkov.dev (json.tarkov.dev map data, 2026-12-26): the new Season 2 extracts and transits are on the maps.

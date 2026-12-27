@@ -50,6 +50,46 @@ static std::vector<ShotFile> ClearShotsList(const std::wstring& dir) {
         std::wstring ext = ln.substr(d); if (ext != L".png" && ext != L".jpg" && ext != L".jpeg") continue;
         ShotFile f; f.path = dir + L"\\" + fd.cFileName; f.size = ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow; v.push_back(f); } while (FindNextFileW(h, &fd));
     FindClose(h); return v; }
+static bool BackupPathForbidden(const std::wstring& path) {
+    if (RcForbidden(path)) return true;
+    std::wstring s = RcLowerNorm(path) + L"\\";
+    return s.find(L"\\video shotz\\") != std::wstring::npos || s.find(L"\\!eft\\") != std::wstring::npos
+        || s.find(L"\\protected\\") != std::wstring::npos || s.find(L"\\protected videos\\") != std::wstring::npos
+        || s.rfind(L"d:\\!eft\\", 0) == 0 || s.rfind(L"d:\\protected\\", 0) == 0;
+}
+static bool ClearBackupFolderOk(const std::wstring& dir, std::wstring* why) {
+    auto no = [&](const wchar_t* w) { if (why) *why = w; return false; };
+    if (dir.empty()) return no(L"the raid save folder is empty");
+    std::wstring s = RcLowerNorm(dir); if (s.size() < 4 || s[1] != L':' || s[2] != L'\\') return no(L"the raid save folder is not a full drive path");
+    size_t depth = 0; for (wchar_t c : s) if (c == L'\\') depth++; if (depth < 2) return no(L"the raid save folder is a drive root - refused");
+    if (BackupPathForbidden(s)) return no(L"the raid save folder is a protected path - refused");
+    DWORD a = GetFileAttributesW(dir.c_str()); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY)) return no(L"the raid save folder does not exist");
+    if (a & FILE_ATTRIBUTE_REPARSE_POINT) return no(L"the raid save folder is a link - refused");
+    std::wstring fin = RcFinalPath(dir); if (fin.empty()) return no(L"cannot resolve the raid save folder");
+    if (BackupPathForbidden(fin)) return no(L"the raid save folder resolves to a protected path - refused");
+    return true;
+}
+static int ClearBackupContents(std::wstring* why) {
+    std::wstring root = BackupRootDir();
+    if (!ClearBackupFolderOk(root, why)) return -1;
+    std::vector<std::wstring> items; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;   // never follow a link out of the save folder
+            items.push_back(root + L"\\" + fd.cFileName);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    if (items.empty()) return 0;
+    std::wstring list; for (auto& p : items) { list += p; list.push_back(L'\0'); } list.push_back(L'\0');
+    SHFILEOPSTRUCTW op = {}; op.wFunc = FO_DELETE; op.pFrom = list.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR;
+    int r = SHFileOperationW(&op); int n = 0; for (auto& p : items) if (GetFileAttributesW(p.c_str()) == INVALID_FILE_ATTRIBUTES) n++;
+    Log(L"clear save location: %d of %d item(s) sent to the Recycle Bin, result 0x%x%ls", n, (int)items.size(), r, op.fAnyOperationsAborted ? L" (aborted)" : L"");
+    if (GetFileAttributesW(root.c_str()) == INVALID_FILE_ATTRIBUTES) { if (why) *why = L"the save folder itself disappeared - stopped"; return -1; }
+    return n;
+}
 static bool ClearShotsDelete(const std::vector<ShotFile>& v, bool recycle, int& deleted) {
     deleted = 0; if (v.empty()) return true; std::wstring list; for (auto& f : v) { list += f.path; list.push_back(L'\0'); } list.push_back(L'\0');
     SHFILEOPSTRUCTW op = {}; op.wFunc = FO_DELETE; op.pFrom = list.c_str(); op.fFlags = (recycle ? FOF_ALLOWUNDO : 0) | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR;
@@ -76,6 +116,93 @@ static std::wstring RcFfmpeg() { if (!g_rc.ffmpeg.empty()) return GetFileAttribu
 static bool RecapBusy() {
     for (auto it = g_rcProcs.begin(); it != g_rcProcs.end();) { if (WaitForSingleObject(*it, 0) == WAIT_TIMEOUT) return true; CloseHandle(*it); it = g_rcProcs.erase(it); }
     HANDLE m = OpenMutexW(SYNCHRONIZE, FALSE, L"Local\\RaidPlayByPlay_Render"); if (m) { CloseHandle(m); return true; } return false; }
+static int ClearTarkovShotsNow(std::wstring* why) {
+    if (RecapBusy()) { if (why) *why = L"a raid recap is running"; return -1; }
+    if (!ClearShotsFolderOk(g_shotDir, why)) return -1;
+    std::vector<ShotFile> v = ClearShotsList(g_shotDir); if (v.empty()) return 0;
+    int n = 0; bool ok = ClearShotsDelete(v, true, n);
+    if (!ok && n == 0) { if (why) *why = L"the Recycle Bin did not accept the screenshots"; return -1; }
+    return n;
+}
+static ULONGLONG BackupDirSize(const std::wstring& root) {
+    ULONGLONG total = 0; if (root.empty()) return 0; std::vector<std::wstring> stack; stack.push_back(root);
+    while (!stack.empty()) {
+        std::wstring dir = stack.back(); stack.pop_back(); WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((dir + L"\\*").c_str(), &fd);
+        if (h == INVALID_HANDLE_VALUE) continue;
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) continue;   // never follow a link out of the save folder
+            std::wstring p = dir + L"\\" + fd.cFileName;
+            if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) stack.push_back(p);
+            else total += ((ULONGLONG)fd.nFileSizeHigh << 32) | fd.nFileSizeLow;
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    return total;
+}
+static std::wstring BackupSizeLabel(ULONGLONG b) {
+    wchar_t t[40];
+    if (b >= (1ull << 30)) swprintf(t, 40, L"%.1f GB", b / (double)(1ull << 30));
+    else if (b >= (1ull << 20)) swprintf(t, 40, L"%.1f MB", b / (double)(1ull << 20));
+    else if (b >= 1024) swprintf(t, 40, L"%.0f KB", b / 1024.0);
+    else swprintf(t, 40, L"%llu B", b);
+    return t;
+}
+static std::wstring BackupSizeText() { return BackupSizeLabel(BackupDirSize(BackupRootDir())); }
+static bool BackupRecyclePath(const std::wstring& path) {
+    if (path.empty()) return false; std::wstring list = path; list.push_back(L'\0'); list.push_back(L'\0');
+    SHFILEOPSTRUCTW op = {}; op.wFunc = FO_DELETE; op.pFrom = list.c_str();
+    op.fFlags = FOF_ALLOWUNDO | FOF_NOCONFIRMATION | FOF_SILENT | FOF_NOERRORUI | FOF_NOCONFIRMMKDIR;
+    SHFileOperationW(&op); return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
+}
+static bool BackupSamePath(const std::wstring& a, const std::wstring& b) { return Lower(RcLowerNorm(a)) == Lower(RcLowerNorm(b)); }
+static void BackupLimitEnforce(const std::wstring& keepDir) {
+    if (g_backupLimitGb <= 0) return;
+    std::wstring root = BackupRootDir(), why;
+    if (!ClearBackupFolderOk(root, &why)) { Log(L"raid save size cap skipped: %ls", why.c_str()); return; }
+    ULONGLONG cap = (ULONGLONG)g_backupLimitGb << 30, used = BackupDirSize(root);
+    if (used <= cap) return;
+    std::wstring usedLab = BackupSizeLabel(used), capLab = std::to_wstring(g_backupLimitGb) + L" GB";
+    if (!g_backupLimitAuto) {
+        Notice(L"Raid saves are over the " + capLab + L" limit (" + usedLab + L"). Oldest raids were not deleted (Warn Only).");
+        Log(L"raid save size cap: %ls used, limit %ls, warn only", usedLab.c_str(), capLab.c_str());
+        return;
+    }
+    struct RaidDir { std::wstring path; FILETIME created, written; };
+    std::vector<RaidDir> raids; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            std::wstring p = root + L"\\" + fd.cFileName;
+            if (!keepDir.empty()) {
+                size_t sl = keepDir.find_last_of(L"\\/"); std::wstring keepName = sl == std::wstring::npos ? keepDir : keepDir.substr(sl + 1);
+                if (BackupSamePath(p, keepDir) || Lower(fd.cFileName) == Lower(keepName)) continue;   // never recycle the raid folder just written
+            }
+            if (BackupPathForbidden(p)) continue;
+            RaidDir r; r.path = p; r.created = fd.ftCreationTime; r.written = fd.ftLastWriteTime; raids.push_back(r);
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(raids.begin(), raids.end(), [](const RaidDir& a, const RaidDir& b) {
+        LONG c = CompareFileTime(&a.created, &b.created); if (c) return c < 0;
+        LONG w = CompareFileTime(&a.written, &b.written); if (w) return w < 0;
+        return Lower(a.path) < Lower(b.path);
+    });
+    int n = 0;
+    for (auto& r : raids) {
+        if (BackupDirSize(root) <= cap) break;
+        if (!ClearBackupFolderOk(root, &why)) break;
+        if (GetFileAttributesW(r.path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
+        DWORD a = GetFileAttributesW(r.path.c_str()); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+        if (BackupRecyclePath(r.path)) { n++; Log(L"raid save size cap: recycled oldest raid folder %ls", r.path.c_str()); }
+        else Log(L"raid save size cap: could not recycle %ls", r.path.c_str());
+    }
+    used = BackupDirSize(root); usedLab = BackupSizeLabel(used);
+    if (n > 0) Notice(L"Raid saves were over " + capLab + L": " + std::to_wstring(n) + L" oldest raid folder(s) moved to the Recycle Bin (" + usedLab + L" left).");
+    if (used > cap) Notice(L"Raid saves are still over " + capLab + L" (" + usedLab + L"). The newest raid folder was kept.");
+    else if (n == 0) Notice(L"Raid saves are over the " + capLab + L" limit (" + usedLab + L"). No older raid folder could be recycled.");
+}
 
 // ---- summary map filters: "<mode>,<loot layers>,<poi mask>,<layer-style on mask>" given to the background renderer
 static int RcMinimalLy() { return (1 << LY_TRACK) | (1 << LY_POI) | (1 << LY_EXTRACTS); }

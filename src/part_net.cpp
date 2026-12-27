@@ -363,7 +363,7 @@ static void MpFillMenu(std::vector<Btn>& v, RectF& panel, float anchorX, float t
     add(B_MP_SENDPOS, L"Send my position and route (off = only watch)", Color(255, 150, 210, 255), g_mpSendPos, -5);
     add(B_MP_ALLOW, L"Allow multiplayer (uses the network)", MpAccent(), OssMpAllowed(), -5);
     add(B_MP_CLEAR, L"Clear multiplayer markers / routes", Color(255, 255, 160, 120), false, -10);
-    float ph = 30.f + y + 38.f, py = top - ph - 4; panel = RectF(px, py, pw, ph); g_mpHelpY = (int)(30.f + y + 4.f);
+    float ph = 30.f + y + 38.f, py = top - ph - 10; panel = RectF(px, py, pw, ph); g_mpHelpY = (int)(30.f + y + 4.f);
     for (auto& b : rows) { b.r.X += px; b.r.Y += py + 30.f; v.push_back(b); } }
 static bool MpPopupCmd(int id) {   // panel rows -> the same actions as Tray > Multiplayer
     if (id == B_MP_CREATE) return MpTrayCmd(ID_MP_CREATE);

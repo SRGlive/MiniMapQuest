@@ -8,6 +8,7 @@ dist/
 MiniMapQuest.ini
 MiniMapQuest.log
 pins/
+pin_backups/
 tracks/
 routes/
 data/

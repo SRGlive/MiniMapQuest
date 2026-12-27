@@ -28,7 +28,11 @@ still opens it after that.
 bottom and pick it.
 - Markers: press your screenshot key in Tarkov (default Insert). MMQ reads the position from the
 screenshot name. Tracks (the default) extends your route. Pins drops a pin. Off pauses capture.
-The Markers button on the bottom bar is where you choose.
+The Markers button on the bottom bar is where you choose. The same menu has Save every raid
+(on by default), Open save location, and two-click Clear save location / Clear Tarkov screenshot
+folder (items go to the Recycle Bin). Tray > Raid saves shows the folder size, can change the
+folder, and can set a size limit (Off, 5 GB, 10 GB, 20 GB). A limit asks you to type AUTO DELETE
+to recycle the oldest raid folders when over the cap, or Warn Only.
 - Settings live in MiniMapQuest.ini. Exit MMQ (tray icon > Exit) before editing it by hand, then
 start it again.
 - Updating: unzip the new version over/next to the old one; keep your MiniMapQuest.ini, pins, data
@@ -62,9 +66,13 @@ points where the route changes floor stay short (`g`, `2f`, `u`). A map with no 
 the name only. The same labels are on the mini HUD.
 
 ## 4. Features
-Extract selector. POI menu > Extract > pick an exit. It gets a green ring, the head line shows its
-name, distance and direction, and an arrow points to it when it is off screen. 'Only show the
-selected extract' hides the rest. Saved per map.
+Extract selector. POI menu > Extract opens the Extracts menu. Check one or more exits or transits;
+each checked extract gets a green ring, and an arrow points to it when it is off screen. The menu
+stays open while you check extracts, switch All / PMC only / Scav only / Transit only, or tick
+Only show selected extracts. Clear selected unchecks them. Esc, an outside click, or Extract again
+closes the menu. The filter is saved in `[poi] extract_filter`.
+Find (bottom bar, or Ctrl+F) searches loot and BTR stops. Category chips and typed slang such as
+hungry, salewa or btr pick the nearest match, ring it, and point the mini-map edge glow at it.
 
 Mini HUD. Num* (or the Mini button) shows a small always-on-top map with the same pins and route as
 the main window, including the name and floor labels (`Name -g`). Right-click it for shape, zoom
