@@ -151,16 +151,17 @@ static void QFromJson(int c, const JV& root) {
         q.extra = JV::Obj(); for (auto& p : o.o) { bool kn = false; for (auto* s : qk) if (p.first == s) kn = true; if (!kn) q.extra.o.push_back(p); }
         k.q.push_back(q); } }
 static void TempS2Apply(int c); static void TempS2RememberRemoved(int c, const std::vector<std::wstring>& ids);   // TEMPORARY Season 2 quests (0.9.2), end of this file
+static void QuestSyncApply(int c);   // 2026-12-28 tarkov.dev quest additions (part_mapsync.cpp)
 static bool QLoad(int c) {
     QCat& k = g_qc[c]; k.q.clear(); k.extra = JV::Obj(); k.err.clear(); k.loaded = true; std::wstring f = QFile(c); std::string raw;
-    if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) { TempS2Apply(c); Log(L"quests: %ls - no file yet (%ls)", k.label, f.c_str()); return true; }
+    if (GetFileAttributesW(f.c_str()) == INVALID_FILE_ATTRIBUTES) { TempS2Apply(c); QuestSyncApply(c); Log(L"quests: %ls - no file yet (%ls)", k.label, f.c_str()); return true; }
     if (!ReadAll(f, raw)) { k.err = L"could not read " + f; Log(L"quests: %ls", k.err.c_str()); return false; }
-    JV root; JParser jp; if (raw.find_first_not_of(" \t\r\n") == std::string::npos) { TempS2Apply(c); return true; }
+    JV root; JParser jp; if (raw.find_first_not_of(" \t\r\n") == std::string::npos) { TempS2Apply(c); QuestSyncApply(c); return true; }
     if (!jp.parse(raw, root) || root.t != JV::OBJ) {   // keep the damaged file: copy it to the backup folder and start this tab empty
         std::wstring bd = QBackupDir(); QMkDirs(bd); std::wstring dst = bd + L"\\" + std::wstring(k.file).substr(0, wcslen(k.file) - 5) + L"_" + QStamp() + L"_unreadable.json";
         CopyFileW(f.c_str(), dst.c_str(), FALSE); MoveFileExW(f.c_str(), (f + L".unreadable_" + QStamp()).c_str(), MOVEFILE_REPLACE_EXISTING);
-        k.err = L"quest file was unreadable (" + QW(jp.err.empty() ? "not a JSON object" : jp.err) + L"); a copy was saved to " + dst; Log(L"quests: %ls: %ls", k.label, k.err.c_str()); TempS2Apply(c); return false; }
-    QFromJson(c, root); TempS2Apply(c); Log(L"quests: loaded %ls (%d quests) from %ls", k.label, (int)k.q.size(), f.c_str()); return true; }
+        k.err = L"quest file was unreadable (" + QW(jp.err.empty() ? "not a JSON object" : jp.err) + L"); a copy was saved to " + dst; Log(L"quests: %ls: %ls", k.label, k.err.c_str()); TempS2Apply(c); QuestSyncApply(c); return false; }
+    QFromJson(c, root); TempS2Apply(c); QuestSyncApply(c); Log(L"quests: loaded %ls (%d quests) from %ls", k.label, (int)k.q.size(), f.c_str()); return true; }
 static void QEnsureLoaded() { for (int c = 0; c < 3; c++) if (!g_qc[c].loaded) QLoad(c); }
 static bool QSave(int c) {
     std::wstring d = QDataDir(); if (!QMkDirs(d)) { Log(L"quests: cannot create %ls", d.c_str()); return false; }

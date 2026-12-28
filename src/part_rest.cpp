@@ -193,8 +193,8 @@ static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst)
     merge("deleted", false); merge("added", true); d.set("updated", JV::Str(QU8(QNow())));
     std::wstring e; return LootEditsWrite(dst, d, &e); }
 
-static const wchar_t* POI_KIND_NAME[6] = {L"place", L"exit", L"transit", L"btr", L"spawn", L"door"};
-static int PoiKindFromName(const std::wstring& s) { for (int i = 0; i < 6; i++) if (s == POI_KIND_NAME[i]) return i; return -1; }
+static const wchar_t* POI_KIND_NAME[7] = {L"place", L"exit", L"transit", L"btr", L"spawn", L"door", L"padlock"};
+static int PoiKindFromName(const std::wstring& s) { for (int i = 0; i < 7; i++) if (s == POI_KIND_NAME[i]) return i; return -1; }
 static void ApplyOwnPoi(MapDef& m) {
     std::wstring path = OwnPoiFile(m.key); std::string raw;
     if (!ReadAll(path, raw)) return;
@@ -334,7 +334,7 @@ static void AssignDoorFloors(MapDef& m) {
     if (m.floors.empty()) return;
     int nDoor = 0, fromY = 0, fromHint = 0, fromNear = 0, fromCov = 0, asGround = 0;
     for (auto& p : m.pois) {
-        if (p.kind != P_DOOR) continue;
+        if (p.kind != P_DOOR && p.kind != P_PADLOCK) continue;
         nDoor++;
         if (fabs(p.y) > 0.01) { p.fl = FloorAt(m, p.x, p.y, p.z); fromY++; continue; }
         int hi = FloorHintFromText(m, p.text);
@@ -364,13 +364,13 @@ static int UntarSelfTest(const std::wstring& outdir, const std::wstring& freshJs
 static const int B_UNTAR = 1166;   // Spawns menu: UNTAR Spawns checkbox
 // ================================================================ v0.5.0 layer styles (Layers panel): on/off, size, colour per map element type, saved in [layer_styles]
 // colour "default" = the built-in colours (exactly as up to 0.4.3); size 1.0 = built-in size. Defaults = how 0.4.3 looks (facing arrow + party off).
-enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_ZONES, LY_ROUTES, LY_UNTAR, LY_COUNT };   // v0.9.2 LY_UNTAR; LY_ROUTES planned routes
-static const wchar_t* LYKEY[LY_COUNT] = {L"track", L"pins", L"facing", L"loot", L"poi", L"extracts", L"btr", L"doors", L"spawns", L"quests", L"notes", L"num5", L"party", L"share", L"team", L"zones", L"routes", L"untar"};
+enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_ZONES, LY_ROUTES, LY_UNTAR, LY_PADLOCKS, LY_COUNT };   // v0.9.2 LY_UNTAR; LY_ROUTES planned routes; LY_PADLOCKS tarkov.dev padlocks
+static const wchar_t* LYKEY[LY_COUNT] = {L"track", L"pins", L"facing", L"loot", L"poi", L"extracts", L"btr", L"doors", L"spawns", L"quests", L"notes", L"num5", L"party", L"share", L"team", L"zones", L"routes", L"untar", L"padlocks"};
 static const wchar_t* LYTITLE[LY_COUNT] = {L"Track / trace line", L"Pins", L"Facing arrow (newest pin)", L"Loot markers", L"POI labels (T1-T3)", L"Extracts + transits", L"BTR stops", L"Locked doors",
-    L"Spawns", L"Quest highlights", L"Map notes", L"Num5 ring", L"Party members (party.txt)", L"Friends (multiplayer)", L"Team map layer (room)", L"Custom zones (drawn)", L"Planned routes", L"UNTAR Spawns"};
-static const bool LYDEFON[LY_COUNT] = {true, true, false, true, true, true, true, true, true, true, true, true, false, false, true, true, true, true};   // planned routes + UNTAR Spawns on by default
+    L"Spawns", L"Quest highlights", L"Map notes", L"Num5 ring", L"Party members (party.txt)", L"Friends (multiplayer)", L"Team map layer (room)", L"Custom zones (drawn)", L"Planned routes", L"UNTAR Spawns", L"Padlocks"};
+static const bool LYDEFON[LY_COUNT] = {true, true, false, true, true, true, true, true, true, true, true, true, false, false, true, true, true, true, true};   // planned routes + UNTAR Spawns + Padlocks on by default
 static const Color LYDEFCOL[LY_COUNT] = {Color(255, 90, 230, 255), Color(255, 255, 40, 40), Color(255, 255, 230, 40), Color(255, 255, 196, 0), Color(255, 255, 240, 205), Color(255, 90, 235, 110),
-    Color(255, 255, 160, 60), Color(255, 225, 175, 110), Color(255, 70, 170, 255), Color(255, 220, 90, 255), Color(255, 255, 210, 60), Color(255, 255, 230, 80), Color(255, 120, 255, 150), Color(255, 120, 200, 255), Color(255, 0, 220, 200), Color(255, 90, 170, 255), Color(255, 255, 196, 70), Color(255, 0, 158, 219)};   // swatch for "default"; routes = gold; UNTAR = UN blue
+    Color(255, 255, 160, 60), Color(255, 225, 175, 110), Color(255, 70, 170, 255), Color(255, 220, 90, 255), Color(255, 255, 210, 60), Color(255, 255, 230, 80), Color(255, 120, 255, 150), Color(255, 120, 200, 255), Color(255, 0, 220, 200), Color(255, 90, 170, 255), Color(255, 255, 196, 70), Color(255, 0, 158, 219), Color(255, 255, 210, 90)};   // swatch for "default"; routes = gold; UNTAR = UN blue; padlocks = brass
 struct LyStyle { bool on = true; float size = 1.f; bool hasCol = false; Color col; };
 static LyStyle g_ly[LY_COUNT];
 static const Color LYPAL[9] = {Color(255, 255, 60, 60), Color(255, 255, 150, 40), Color(255, 255, 230, 40), Color(255, 90, 235, 110), Color(255, 80, 230, 255), Color(255, 80, 140, 255), Color(255, 190, 110, 255), Color(255, 255, 110, 200), Color(255, 255, 255, 255)};
@@ -475,7 +475,7 @@ static float TextW(const std::wstring& s, float size, bool bold) {
 }
 static const int HEAD = 22, ROWH = 26, COLLAPSED_W = 410;
 // ---- POI icons + colours
-static const Color PCOL[6] = {Color(255, 255, 244, 214), Color(255, 90, 235, 110), Color(255, 80, 220, 255), Color(255, 255, 160, 60), Color(255, 235, 235, 235), Color(255, 225, 175, 110)};
+static const Color PCOL[7] = {Color(255, 255, 244, 214), Color(255, 90, 235, 110), Color(255, 80, 220, 255), Color(255, 255, 160, 60), Color(255, 235, 235, 235), Color(255, 225, 175, 110), Color(255, 255, 210, 90)};
 static void DrawPoiIcon0(Graphics& g, int kind, float x, float y, Color c);
 static void DrawPoiIcon(Graphics& g, int kind, float x, float y, Color c) {
     if (g_mkScale != 1.f) { GraphicsState st = g.Save(); g.TranslateTransform(x, y); g.ScaleTransform(g_mkScale, g_mkScale); DrawPoiIcon0(g, kind, 0, 0, c); g.Restore(st); return; }
@@ -489,6 +489,7 @@ static void DrawPoiIcon0(Graphics& g, int kind, float x, float y, Color c) {
     case P_BTR: { g.FillRectangle(&b, x - 6.f, y - 3.5f, 12.f, 7.f); g.DrawRectangle(&k, x - 6.f, y - 3.5f, 12.f, 7.f); SolidBrush kb(Color(255, 40, 30, 10)); g.FillEllipse(&kb, x - 4.5f, y + 1.f, 3.f, 3.f); g.FillEllipse(&kb, x + 1.5f, y + 1.f, 3.f, 3.f); break; }
     case P_SPAWN: { Pen o(Color(255, 0, 0, 0), 3.2f), p(c, 1.6f); g.DrawEllipse(&o, x - 3.5f, y - 3.5f, 7.f, 7.f); g.DrawEllipse(&p, x - 3.5f, y - 3.5f, 7.f, 7.f); break; }
     case P_DOOR: { g.FillRectangle(&b, x - 3.5f, y - 5.f, 7.f, 10.f); g.DrawRectangle(&k, x - 3.5f, y - 5.f, 7.f, 10.f); SolidBrush kb(Color(255, 40, 20, 0)); g.FillEllipse(&kb, x + 0.5f, y - 0.5f, 2.f, 2.f); break; }
+    case P_PADLOCK: { g.FillRectangle(&b, x - 4.f, y - 1.f, 8.f, 6.5f); g.DrawRectangle(&k, x - 4.f, y - 1.f, 8.f, 6.5f); Pen sh(c, 1.6f); g.DrawArc(&sh, x - 2.6f, y - 5.4f, 5.2f, 5.4f, 200.f, 140.f); SolidBrush kb(Color(255, 40, 24, 0)); g.FillEllipse(&kb, x - 1.1f, y + 1.1f, 2.2f, 2.2f); break; }
     default: { SolidBrush kb(Color(255, 0, 0, 0)); g.FillEllipse(&kb, x - 2.5f, y - 2.5f, 5.f, 5.f); g.FillEllipse(&b, x - 1.6f, y - 1.6f, 3.2f, 3.2f); }
     }
 }
@@ -1261,12 +1262,12 @@ template <class SF> static void DrawPois(Graphics& g, MapDef* m, SF S, int W, in
         if (!force && !Free(r)) return; taken.push_back(r);
         SolidBrush sb(Color(230, 0, 0, 0)); for (int dx = -1; dx <= 1; dx++) for (int dy = -1; dy <= 1; dy++) if (dx || dy) g.DrawString(s.c_str(), -1, &f, PointF(lx + dx, ly + dy), &sb);
         SolidBrush tb(c); g.DrawString(s.c_str(), -1, &f, PointF(lx, ly), &tb); };
-    auto KLy = [](int kind) { return kind == P_PLACE ? LY_POI : kind == P_EXIT || kind == P_TRANSIT ? LY_EXTRACTS : kind == P_BTR ? LY_BTR : kind == P_DOOR ? LY_DOORS : kind == P_SPAWN ? LY_SPAWNS : LY_POI; };
+    auto KLy = [](int kind) { return kind == P_PLACE ? LY_POI : kind == P_EXIT || kind == P_TRANSIT ? LY_EXTRACTS : kind == P_BTR ? LY_BTR : kind == P_DOOR ? LY_DOORS : kind == P_PADLOCK ? LY_PADLOCKS : kind == P_SPAWN ? LY_SPAWNS : LY_POI; };
     struct Pass { int kind, tier, bit; };
-    static const Pass passes[] = {{P_PLACE, 1, 0}, {P_EXIT, 0, 3}, {P_TRANSIT, 0, 3}, {P_BTR, 0, 4}, {P_PLACE, 2, 1}, {P_DOOR, 0, 6}, {P_PLACE, 3, 2}, {P_SPAWN, 0, 5}};
+    static const Pass passes[] = {{P_PLACE, 1, 0}, {P_EXIT, 0, 3}, {P_TRANSIT, 0, 3}, {P_BTR, 0, 4}, {P_PLACE, 2, 1}, {P_DOOR, 0, 6}, {P_PADLOCK, 0, -1}, {P_PLACE, 3, 2}, {P_SPAWN, 0, 5}};
     // icons first (so text never hides under them) ...
-    auto doorHide = [&](const Poi& p) { return p.kind == P_DOOR && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m); };
-    for (auto& ps : passes) { if (ps.kind == P_PLACE || ps.kind == P_SPAWN || !((g_poi >> ps.bit) & 1) || !LyOn(KLy(ps.kind))) continue;
+    auto doorHide = [&](const Poi& p) { return (p.kind == P_DOOR || p.kind == P_PADLOCK) && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m); };
+    for (auto& ps : passes) { if (ps.kind == P_PLACE || ps.kind == P_SPAWN || (ps.bit >= 0 && !((g_poi >> ps.bit) & 1)) || !LyOn(KLy(ps.kind))) continue;
         for (auto& p : m->pois) if (p.kind == ps.kind && !doorHide(p) && !ExtHidden(m, p)) { double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
             int ly = KLy(p.kind); ScaledIcon(LySz(ly), [&] { DrawPoiIcon(g, p.kind, x, y, LyCol(ly, PCOL[p.kind])); }); float hs = 5 * LySz(ly); taken.push_back(RectF(x - hs, y - hs, 2 * hs, 2 * hs)); } }
     static const int SPDRAW[SP_COUNT] = {SP_AISCAV, SP_PSCAV, SP_PMC, SP_SNIPER, SP_OTHER, SP_BOSS};   // most important on top
@@ -1274,14 +1275,16 @@ template <class SF> static void DrawPois(Graphics& g, MapDef* m, SF S, int W, in
         double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
         ScaledIcon(LySz(LY_SPAWNS), [&] { DrawSpawnIcon(g, c, x, y, LyCol(LY_SPAWNS, SPCOL[c])); }); float hs = 5 * LySz(LY_SPAWNS); taken.push_back(RectF(x - hs, y - hs, 2 * hs, 2 * hs)); }
     // ... then text by priority
-    for (auto& ps : passes) { if ((ps.kind == P_SPAWN ? !(g_poi & SP_ALLMASK) : !((g_poi >> ps.bit) & 1)) || !LyOn(KLy(ps.kind))) continue; float lz = LySz(KLy(ps.kind));
+    for (auto& ps : passes) { if ((ps.kind == P_SPAWN ? !(g_poi & SP_ALLMASK) : (ps.bit >= 0 && !((g_poi >> ps.bit) & 1))) || !LyOn(KLy(ps.kind))) continue; float lz = LySz(KLy(ps.kind));
         for (auto& p : m->pois) { if (p.kind != ps.kind || (ps.tier && p.tier != ps.tier) || doorHide(p) || ExtHidden(m, p)) continue;
             double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y);
             if (p.kind == P_PLACE) { int t = p.tier - 1; Label(p.text, x, y, TSZ[t][zi] * lz, LyCol(LY_POI, TC[t]), t == 0, true, t == 0); continue; }
             if (p.kind == P_SPAWN) { int c = SpVis(p); if (c < 0 || (c != SP_BOSS && c != SP_OTHER && g_zoom < 4)) continue;   // boss / other AI names always, other spawn types only when zoomed in
                 Label(SpLabel(p, c), x + 8 * lz, y, (zi ? 11.f : 10.f) * lz, LyCol(LY_SPAWNS, SPCOL[c]), c == SP_BOSS, false, false); continue; }
-            float sz = p.kind == P_DOOR || p.kind == P_SPAWN ? (zi ? 11.f : 10.f) : (zi ? 12.f : 11.f);
-            Label(p.text, x + 8 * lz, y, sz * lz, LyCol(KLy(p.kind), PCOL[p.kind]), p.kind == P_EXIT, false, false); } }
+            float sz = p.kind == P_DOOR || p.kind == P_SPAWN || p.kind == P_PADLOCK ? (zi ? 11.f : 10.f) : (zi ? 12.f : 11.f);
+            std::wstring lab = p.text;
+            if (p.kind == P_PADLOCK && !m->floors.empty()) lab += L" - " + FloorName(m, p.fl);
+            Label(lab, x + 8 * lz, y, sz * lz, LyCol(KLy(p.kind), PCOL[p.kind]), p.kind == P_EXIT, false, false); } }
     if (!(LyOn(LY_ZONES) && !m->zones.empty())) UntarDraw(g, m, S, W, H);   // v0.9.2 UNTAR Spawns (drawn after the zones instead when the map has drawn zones)
 }
 // ---------------------------------------------------------------- hover labels (short name of the marker under the mouse)
@@ -1322,12 +1325,13 @@ static bool HoverFind(MapDef* m, const std::vector<Pin>& pins, double u0, double
     best = 8.5 * 8.5; const LPoint* bl = nullptr;
     for (auto& p : m->pts) { if (!((g_layers >> p.layer) & 1) || !LyOn(LY_LOOT) || !TypeOk(p)) continue; if (g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; double d = D(p.x, p.z); if (d < best || (bl && d == best && p.layer == L_KEY)) { best = d; bl = &p; } }
     if (bl) { txt = LootTip(m, *bl) + SosHoverSuffix(*bl); wx = bl->x; wz = bl->z; return true; }
-    static const int KBIT[6] = {-1, 3, 3, 4, 5, 6}; static const wchar_t* KN[6] = {L"", L"Exit", L"Transit", L"BTR stop", L"Spawn", L"Locked door"};
+    static const int KBIT[7] = {-1, 3, 3, 4, 5, 6, -1}; static const wchar_t* KN[7] = {L"", L"Exit", L"Transit", L"BTR stop", L"Spawn", L"Locked door", L"Padlock"};
     if (UntarHover(m, u0, v0, sc, mx, my, x, y, txt, wx, wz)) return true;   // v0.9.2 UNTAR markers are drawn on top of other spawns
     best = 8.5 * 8.5; const Poi* bp = nullptr;
-    for (auto& p : m->pois) { if (p.kind == P_PLACE || (p.kind == P_SPAWN ? SpVis(p) < 0 : !((g_poi >> KBIT[p.kind]) & 1))) continue;
-        if (!LyOn(p.kind == P_EXIT || p.kind == P_TRANSIT ? LY_EXTRACTS : p.kind == P_BTR ? LY_BTR : p.kind == P_DOOR ? LY_DOORS : LY_SPAWNS)) continue; if (p.kind == P_DOOR && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; if (ExtHidden(m, p)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
+    for (auto& p : m->pois) { if (p.kind == P_PLACE || (p.kind == P_SPAWN ? SpVis(p) < 0 : (p.kind != P_PADLOCK && !((g_poi >> KBIT[p.kind]) & 1)))) continue;
+        if (!LyOn(p.kind == P_EXIT || p.kind == P_TRANSIT ? LY_EXTRACTS : p.kind == P_BTR ? LY_BTR : p.kind == P_DOOR ? LY_DOORS : p.kind == P_PADLOCK ? LY_PADLOCKS : LY_SPAWNS)) continue; if ((p.kind == P_DOOR || p.kind == P_PADLOCK) && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; if (ExtHidden(m, p)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
     if (bp && bp->kind == P_SPAWN) { txt = L"Spawn: " + SpTip(*bp); wx = bp->x; wz = bp->z; return true; }
+    if (bp && bp->kind == P_PADLOCK) { txt = L"Padlock"; if (!m->floors.empty()) txt += L" - " + FloorName(m, bp->fl); wx = bp->x; wz = bp->z; return true; }
     if (bp) { txt = std::wstring(KN[bp->kind]) + (bp->text.empty() ? L"" : L": " + bp->text); wx = bp->x; wz = bp->z; return true; }
     best = 13.0 * 13.0;
     for (auto& p : m->pois) { if (p.kind != P_PLACE || p.tier < 1 || p.tier > 3 || !((g_poi >> (p.tier - 1)) & 1) || !LyOn(LY_POI)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
@@ -1449,6 +1453,8 @@ static void DrawMapView(Graphics& g, MapDef* m, const std::vector<Pin>& pins, fl
 static void DrawMainInfo(Graphics& g, MapDef* m, float mx, float my, float mw, float mh); static void TrackEditDraw(Graphics& g, MapDef* m);
 static void DrawQl(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini);
 static bool g_helpOn = false; static void DrawHelp(Graphics& g, int W, int H);   // v0.6.0 F1 help overlay
+static void DrawEolBanner(Graphics& g, MapDef* m, float mx, float my, float mw);   // part_mapsync.cpp
+static int MapSyncSelfTest(const std::wstring& outdir);
 static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>& pins, bool fast = false) {
     Graphics g(&bmp); g.SetSmoothingMode(SmoothingModeAntiAlias); g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
     g.SetInterpolationMode(fast ? InterpolationModeBilinear : InterpolationModeHighQualityBilinear); g.Clear(Color(0, 0, 0, 0));
@@ -1473,6 +1479,7 @@ static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>&
             auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
             if (g_card.on) { double u, v; float x, y; ToImg(*m, g_card.x, g_card.z, u, v); S(u, v, x, y); Pen hp(Color(255, 255, 255, 255), 2.f); g.DrawEllipse(&hp, x - 9, y - 9, 18.f, 18.f); DrawCard(g, mx, my, mw, mh, x, y); }
             if (g_tip.on && g_hoverOn) { double u, v; float x, y; ToImg(*m, g_tip.wx, g_tip.wz, u, v); S(u, v, x, y); DrawTip(g, g_tip.text, x, y, mx + mw, my + mh); }
+            DrawEolBanner(g, m, mx, my, mw);
             TrackEditDraw(g, m);   // v0.5.9
             ZoneDrawPreview(g, m);   // v0.9.1 zone drawing preview + hint bar
             RouteDrawPreview(g, m);  // planned route drawing preview + hint bar
@@ -3695,6 +3702,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--stub-selftest") == 0) { int r = StubSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.6.0
     if (argc >= 3 && wcscmp(argv[1], L"--track-selftest") == 0) { g_raid = L"selftest"; int r = TrackSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }   // v0.5.9
     if (argc >= 3 && wcscmp(argv[1], L"--extracts-selftest") == 0) { g_noPinWrites = true; int r = ExtractsSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // 0.9.3
+    if (argc >= 3 && wcscmp(argv[1], L"--mapsync-selftest") == 0) { g_noPinWrites = true; int r = MapSyncSelfTest(argv[2]); GdiplusShutdown(gtok); return r; }
     if (argc >= 3 && wcscmp(argv[1], L"--defaults-selftest") == 0) { g_noPinWrites = true; int r = DefaultsSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // 0.9.2
     if (argc >= 3 && wcscmp(argv[1], L"--untar-selftest") == 0) { g_noPinWrites = true; int r = UntarSelfTest(argv[2], argc >= 4 ? std::wstring(argv[3]) : L""); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // v0.9.2
     if (argc >= 3 && wcscmp(argv[1], L"--zone-selftest") == 0) { g_noPinWrites = true; int r = ZoneSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }   // v0.9.1 --zone-selftest <outdir>

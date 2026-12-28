@@ -21,6 +21,7 @@ static std::wstring NormalizeLoc(std::wstring s) {
     for (auto& m : g_maps) { if (s == m.key) return m.key; for (auto& a : m.aliases) if (s == a) return m.key; }   // ini aliases= (EFT location id / scene bundle name)
     if (s == L"bigmap" || s.find(L"customs") != std::wstring::npos) return L"customs";
     if (s.find(L"woods") != std::wstring::npos) return L"woods";
+    if (s.find(L"end_of_line") != std::wstring::npos || s.find(L"end-of-the-line") != std::wstring::npos || s.find(L"endoftheline") != std::wstring::npos) return L"end-of-the-line";
     return s;
 }
 static bool DetectFromLogs() {   // returns true if map or raid changed

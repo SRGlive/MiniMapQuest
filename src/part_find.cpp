@@ -3,8 +3,8 @@
 // rank matching containers on the current map. The nearest match gets a bright ring; other nearby matches get a
 // softer ring. If that nearest match is off the mini-map, an amber 8-direction edge/corner glow points to it.
 
-enum { FC_FOOD, FC_WATER, FC_MEDS, FC_HBLED, FC_LBLED, FC_PK, FC_SURG, FC_TECH, FC_TOOLS, FC_FUEL, FC_VAL, FC_CLEAN, FC_BTR, FC_COUNT };
-static const wchar_t* FCNAME[FC_COUNT] = {L"Food", L"Water", L"Meds", L"Heavy Bleed", L"Light Bleed", L"Painkillers", L"Surgery", L"Tech", L"Tools", L"Fuel", L"Valuables", L"Cleaning", L"BTR"};
+enum { FC_FOOD, FC_WATER, FC_MEDS, FC_HBLED, FC_LBLED, FC_PK, FC_SURG, FC_TECH, FC_TOOLS, FC_FUEL, FC_VAL, FC_CLEAN, FC_BTR, FC_PADLOCK, FC_COUNT };
+static const wchar_t* FCNAME[FC_COUNT] = {L"Food", L"Water", L"Meds", L"Heavy Bleed", L"Light Bleed", L"Painkillers", L"Surgery", L"Tech", L"Tools", L"Fuel", L"Valuables", L"Cleaning", L"BTR", L"Padlock"};
 static bool g_findType = false;
 static std::wstring g_findQ, g_findStatus, g_findMap;
 static int g_findCat = -1;   // FC_* or -1 = container-name substring
@@ -47,6 +47,7 @@ static int FindAliasCat(const std::wstring& raw) {
         {L"lion", FC_VAL}, {L"vase", FC_VAL}, {L"gp coin", FC_VAL},
         {L"cleaning", FC_CLEAN}, {L"cleaner", FC_CLEAN}, {L"toilet bowl cleaner", FC_CLEAN}, {L"soap", FC_CLEAN}, {L"bleach", FC_CLEAN},
         {L"btr", FC_BTR}, {L"btr stop", FC_BTR}, {L"btr stops", FC_BTR},
+        {L"padlock", FC_PADLOCK}, {L"padlocks", FC_PADLOCK}, {L"lockpick", FC_PADLOCK}, {L"multitool", FC_PADLOCK},
     };
     for (auto& a : T) if (q == a.k) return a.c;
     for (int i = 0; i < FC_COUNT; i++) if (q == Lower(FCNAME[i])) return i;
@@ -151,17 +152,18 @@ static void FindRefresh() {
     g_findHits.clear(); g_findStatus.clear(); g_findCat = -1;
     MapDef* m = FindMap(CurMap()); if (!m || !g_findOn) return;
     std::wstring q = FindNorm(g_findQ); if (q.empty()) { g_findStatus = L"Pick a category or type what you need"; g_findMap = m->key; return; }
-    int cat = FindAliasCat(q); g_findCat = cat; g_findBtr = cat == FC_BTR;
+    int cat = FindAliasCat(q); g_findCat = cat; g_findBtr = cat == FC_BTR || cat == FC_PADLOCK;
     double px, pz; QlPlayer(m, px, pz);
     if (g_findBtr) {
+        int want = cat == FC_PADLOCK ? P_PADLOCK : P_BTR;
         struct Hit { int i; double d; }; std::vector<Hit> hits;
-        for (int i = 0; i < (int)m->pois.size(); i++) if (m->pois[i].kind == P_BTR) hits.push_back({i, hypot(m->pois[i].x - px, m->pois[i].z - pz)});
+        for (int i = 0; i < (int)m->pois.size(); i++) if (m->pois[i].kind == want) hits.push_back({i, hypot(m->pois[i].x - px, m->pois[i].z - pz)});
         std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.d < b.d; });
         for (auto& h : hits) g_findHits.push_back(h.i); g_findMap = m->key;
-        if (hits.empty()) { g_findStatus = L"No BTR stops on " + m->title; return; }
-        auto& p = m->pois[hits[0].i]; std::wstring nm = p.text.empty() ? L"BTR stop" : p.text;
+        if (hits.empty()) { g_findStatus = (want == P_PADLOCK ? L"No padlocks on " : L"No BTR stops on ") + m->title; return; }
+        auto& p = m->pois[hits[0].i]; std::wstring nm = p.text.empty() ? (want == P_PADLOCK ? L"Padlock" : L"BTR stop") : p.text;
         double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, p.x, p.z, u1, v1);
-        wchar_t b[220]; swprintf(b, 220, L"Nearest BTR: %ls (~%.0fm %ls)", nm.c_str(), hits[0].d, CompassDir(u1 - u0, v1 - v0).c_str());
+        wchar_t b[220]; swprintf(b, 220, L"Nearest %ls: %ls (~%.0fm %ls)", want == P_PADLOCK ? L"padlock" : L"BTR", nm.c_str(), hits[0].d, CompassDir(u1 - u0, v1 - v0).c_str());
         g_findStatus = b; return;
     }
     bool floors = !m->floors.empty(); int cf = floors ? CurFloor(m) : -1;
@@ -344,6 +346,7 @@ static int FindSelfTest(const std::wstring& outdir) {
     C(FindAliasCat(L"roler") == FC_VAL && FindAliasCat(L"bitcoin") == FC_VAL && FindAliasCat(L"bleach") == FC_CLEAN, L"valuables / cleaning aliases");
     C(FindAliasCat(L"jacket") < 0 && FindAliasCat(L"ration") < 0, L"container names stay substring searches, not category aliases");
     C(FindAliasCat(L"btr") == FC_BTR && FindAliasCat(L"BTR") == FC_BTR && FindAliasCat(L"btr stop") == FC_BTR, L"BTR aliases: btr / BTR / btr stop");
+    C(FindAliasCat(L"padlock") == FC_PADLOCK && FindAliasCat(L"lockpick") == FC_PADLOCK && FindAliasCat(L"multitool") == FC_PADLOCK, L"padlock aliases: padlock / lockpick / multitool");
     LPoint ration; ration.layer = L_PROV; ration.text = L"Ration Supply Crate";
     LPoint duffle; duffle.layer = L_DUFFLE; duffle.text = L"Duffle Bag";
     LPoint jacket; jacket.layer = L_JACKET; jacket.text = L"Jacket";

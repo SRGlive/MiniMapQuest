@@ -15,7 +15,6 @@ static const SeasonPt SEASON_PTS[] = {
     {L"woods",             P_TRANSIT, -268.23, -411.44, L"Transit to End of the Line", false},
     {L"woods",             P_TRANSIT, -156.91, -271.65, L"Transit to End of the Line", false},
     {L"lighthouse",        P_EXIT,   -364.40, -121.40, L"Passage to Shoreline",        false},
-    {L"lighthouse",        P_EXIT,   -328.95, -784.36, L"UN Road to Reserve V-Ex (PMC)", false},
     {L"shoreline",         P_EXIT,   -543.13, -378.59, L"UN Road to North V-Ex (PMC)", false},
     {L"interchange",       P_EXIT,   -292.90, -291.00, L"Power plant transformer (Scav)", false},
     {L"interchange",       P_EXIT,    457.20,  386.10, L"Exit to Railway (PMC)",       false},
@@ -55,7 +54,7 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
     QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\extracts_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
     auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); Log(L"extracts selftest %ls %ls", ok ? L"PASS" : L"FAIL", w.c_str()); };
     struct Exp { const wchar_t* key; int exits; int transits; };   // exits / transits in the stock poi.txt (0.9.3 map-data pack)
-    static const Exp EXP[] = {{L"customs", 27, 4}, {L"woods", 21, 6}, {L"lighthouse", 13, 4}, {L"shoreline", 19, 4}, {L"interchange", 12, 2}, {L"streets-of-tarkov", 20, 3}, {L"ground-zero", 9, 1}};
+    static const Exp EXP[] = {{L"customs", 29, 4}, {L"woods", 23, 6}, {L"lighthouse", 13, 4}, {L"shoreline", 20, 4}, {L"interchange", 12, 2}, {L"streets-of-tarkov", 20, 3}, {L"ground-zero", 11, 1}, {L"factory", 10, 3}};
     for (auto& s : SEASON_PTS) {
         MapDef* m = FindMap(s.map); if (!m) { C(false, std::wstring(L"map missing: ") + s.map); continue; }
         int n = 0; for (auto& p : m->pois) if (p.kind == s.kind && SeasonNormName(p.text) == SeasonNormName(s.text) && std::hypot(p.x - s.x, p.z - s.z) <= 15.0) n++;

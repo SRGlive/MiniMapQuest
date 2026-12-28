@@ -40,13 +40,14 @@ static std::wstring QMapKeyOf(const std::wstring& name) {
     if (s == L"ground zero" || s == L"ground-zero" || s == L"ground zero 21+" || s == L"ground zero 21" || s == L"ground-zero-21") return L"ground-zero";
     if (s == L"terminal") return L"terminal";
     if (s == L"labyrinth" || s == L"the labyrinth" || s == L"the-labyrinth") return L"the-labyrinth";
+    if (s == L"end of the line" || s == L"end-of-the-line" || s == L"end_of_line" || s == L"end_of_line_preset") return L"end-of-the-line";
     return L"";
 }
 static std::wstring QMapTitleOf(const std::wstring& key) {
     if (key == L"factory") return L"Factory"; if (key == L"customs") return L"Customs"; if (key == L"woods") return L"Woods";
     if (key == L"lighthouse") return L"Lighthouse"; if (key == L"shoreline") return L"Shoreline"; if (key == L"reserve") return L"Reserve";
     if (key == L"interchange") return L"Interchange"; if (key == L"streets-of-tarkov") return L"Streets of Tarkov"; if (key == L"the-lab") return L"The Lab";
-    if (key == L"ground-zero") return L"Ground Zero"; if (key == L"terminal") return L"Terminal"; if (key == L"the-labyrinth") return L"The Labyrinth";
+    if (key == L"ground-zero") return L"Ground Zero"; if (key == L"terminal") return L"Terminal"; if (key == L"the-labyrinth") return L"The Labyrinth"; if (key == L"end-of-the-line") return L"End of the Line";
     return L"";
 }
 static void QRAddLoc(std::vector<QRLoc>& v, QRLoc L) {

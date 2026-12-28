@@ -76,7 +76,7 @@ struct LPoint { int layer; double x, z, y; std::wstring text, card; int fl = -1;
     std::wstring author; long long whenMs = 0; bool fresh = false;   // loot edits: who found it, when (ms since 1970), highlighted as new since the last sync
     int type = -1;   // loose-loot type tag (LT_*): -1 = not set (shown as Other)
 };
-enum { P_PLACE, P_EXIT, P_TRANSIT, P_BTR, P_SPAWN, P_DOOR };
+enum { P_PLACE, P_EXIT, P_TRANSIT, P_BTR, P_SPAWN, P_DOOR, P_PADLOCK };
 struct Poi { int kind, tier; double x, z; std::wstring text; double y = 0; int fl = -1; };   // y optional; fl = floor (-1 ground) like LPoint
 struct MapNote { double x = 0, z = 0, y = 0; int fl = -1; std::wstring id, title, text; };   // user map notes/pins (data\notes\<map>.json)
 enum { ZN_POLY = 0, ZN_CIRCLE = 1 };   // v0.9.1 custom zones
@@ -166,6 +166,7 @@ static void ApplyLootEdits(MapDef& m); static void ApplyLootTypes(MapDef& m); st
 static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
 static void ApplySeasonExtracts(MapDef& m);   // v0.9.3 new tarkov.dev extracts / transits built into the exe (part_extracts.cpp)
+static void MapSyncAfterLoad();   // 2026-12-28 tarkov.dev padlocks, extract/lock sync, End of the Line (part_mapsync.cpp)
 static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
 static void ApplyOwnNotes(MapDef& m); // data\notes\<map>.json (additive user notes/pins)
 static void ApplyOwnZones(MapDef& m); // v0.9.1 data\zones\<map>.json (custom polygon / circle zones)
@@ -245,12 +246,12 @@ static void LoadMaps() {
                 } }
         }
         if (ReadAll(md + L"\\" + k + L".poi.txt", s)) {
-            static const char* KN[] = {"place", "exit", "transit", "btr", "spawn", "door"};
+            static const char* KN[] = {"place", "exit", "transit", "btr", "spawn", "door", "padlock"};
             for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
                 std::string ln = s.substr(p, e - p); p = e + 1; if (ln.empty() || ln[0] == '#') continue;
                 char kd[32]; int tier = 0; double x, z; int n = 0;
                 if (sscanf(ln.c_str(), "%31s %d %lf %lf %n", kd, &tier, &x, &z, &n) >= 4) {
-                    int ki = -1; for (int i = 0; i < 6; i++) if (strcmp(kd, KN[i]) == 0) ki = i; if (ki < 0) continue;
+                    int ki = -1; for (int i = 0; i < 7; i++) if (strcmp(kd, KN[i]) == 0) ki = i; if (ki < 0) continue;
                     std::string t = n > 0 ? ln.substr(n) : ""; while (!t.empty() && (t.back() == '\r' || t.back() == ' ')) t.pop_back();
                     if (ki == P_PLACE) tier = std::clamp(tier, 1, 3);
                     if (ki == P_SPAWN && tier <= 0) tier = 1;   // spawn tier = category mask (1 PMC, 2 player Scav, 4 AI Scav, 8 sniper, 16 boss, 32 other AI); old files -> PMC
@@ -272,6 +273,7 @@ static void LoadMaps() {
         g_maps.push_back(m);
     }
     std::sort(g_maps.begin(), g_maps.end(), [](const MapDef& a, const MapDef& b) { return Lower(a.title) < Lower(b.title); });
+    MapSyncAfterLoad();
 }
 static MapDef* FindMap(const std::wstring& k) { for (auto& m : g_maps) if (m.key == k) return &m; return nullptr; }
 
