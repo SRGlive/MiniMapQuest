@@ -1491,7 +1491,7 @@ static void DrawGotoPin(Graphics& g, MapDef* m, float mx, float my, double sc, d
 static void DrawGotoMiniArrow(Graphics& g, MapDef* m, int W, int H);
 static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H);
 static void MiniSpreadAngles(std::vector<float>& ang, float sep);
-struct QPinAim { int rgb = 0; double x = 0, z = 0; };
+struct QPinAim { int rgb = 0; int num = 0; double x = 0, z = 0; };
 static void QuestPinAims(const std::wstring& mapKey, double px, double pz, std::vector<QPinAim>& out);
 static bool QuestPinTwoOn(const std::wstring& mapKey);
 static void QuestPinClear(); static void QuestPinsResetLoaded(); static void QuestPinsLoad();
@@ -1897,6 +1897,7 @@ static void LayoutMiniCtrls(int W, int H, MapDef* m) {
         float bandTop = topBan, bandBot = (float)H - botBan; if (bandBot - bandTop < ch + 2.f) continue;
         float oy = bandTop + (bandBot - bandTop - ch) / 2.f, leftNeed = 0.f, rightLim = (float)W; bool ok = true;
         for (int row = 0; row < 3 && ok; row++) { float y = oy + row * step + bs * 0.5f; if (y < 2.f || y > H - 2.f) { ok = false; break; } leftNeed = std::max(leftNeed, MiniEdgeX(W, H, y, true)); rightLim = std::min(rightLim, MiniEdgeX(W, H, y, false)); }
+        leftNeed = std::max(leftNeed, 20.f); rightLim = std::min(rightLim, (float)W - 20.f);   // outer rim strip for edge pills
         if (!ok || leftNeed + cw > rightLim - 1.f) continue;
         auto R = [&](int col, int row) { return RectF(leftNeed + col * step, oy + row * step, (float)bs, (float)bs); };
         RectF t[MC_N]; for (int i = 0; i < MC_N; i++) t[i] = RectF();
@@ -1910,7 +1911,7 @@ static void LayoutMiniCtrls(int W, int H, MapDef* m) {
             float pw = x1 - x0, ph = y1 - y0, nx = x0, ny = y0; const std::wstring& P = g_mcPos;
             bool L_ = P == L"left" || P == L"top-left" || P == L"bottom-left", R_ = P == L"right" || P == L"top-right" || P == L"bottom-right";
             bool T_ = P == L"top" || P == L"top-left" || P == L"top-right", B_ = P == L"bottom" || P == L"bottom-left" || P == L"bottom-right";
-            if (R_) nx = (float)W - 6.f - pw - (x0 - leftNeed) ; else if (!L_) nx = ((float)W - pw) / 2.f;
+            if (R_) nx = (float)W - 20.f - pw; else if (!L_) nx = ((float)W - pw) / 2.f; else nx = std::max(nx, 20.f);
             if (T_) ny = bandTop; else if (B_) ny = bandBot - ph;
             nx += (float)g_mcDx; ny += (float)g_mcDy;
             nx = std::clamp(nx, 2.f, std::max(2.f, (float)W - 2.f - pw)); ny = std::clamp(ny, 2.f, std::max(2.f, (float)H - 2.f - ph));
@@ -2050,7 +2051,7 @@ static void DrawGotoPin(Graphics& g, MapDef* m, float mx, float my, double sc, d
     g.DrawLine(&sh, sx - R - 4.f, sy, sx + R + 4.f, sy); g.DrawLine(&sh, sx, sy - R - 4.f, sx, sy + R + 4.f);
     g.DrawLine(&p, sx - R - 3.f, sy, sx + R + 3.f, sy); g.DrawLine(&p, sx, sy - R - 3.f, sx, sy + R + 3.f);
     if (!mini) GotoLabel(g, L"Go To", sx + 12.f, sy - 8.f, 11.f, c); }
-struct MiniArrDrawn { int kind = 0; int rgb = 0; float ang = 0, ax = 0, ay = 0; double dist = 0; };
+struct MiniArrDrawn { int kind = 0; int rgb = 0; float ang = 0, ax = 0, ay = 0, px = 0, py = 0, pw = 0, ph = 0; double dist = 0; };
 static std::vector<MiniArrDrawn> g_miniArr;
 static void MiniSpreadAngles(std::vector<float>& ang, float sep) {
     int n = (int)ang.size(); if (n < 2) return;
@@ -2065,13 +2066,13 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
     g_miniArr.clear(); if (!m || !m->img) return;
     double px = 0, pz = 0; bool have = ExtRef(m, px, pz);
     if (!have) return;   // no live position: markers stay, arrows stay off
-    struct Item { float ang; Color col; double dist; int kind; };
+    struct Item { float ang; Color col; double dist; int kind; int num = 0; };
     std::vector<Item> items;
-    auto add = [&](double tx, double tz, Color col, int kind) {
+    auto add = [&](double tx, double tz, Color col, int kind, int num = 0) {
         double dist = hypot(tx - px, tz - pz); if (!std::isfinite(dist)) return;
         double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, tx, tz, u1, v1);
         float ang = (float)atan2(v1 - v0, u1 - u0);
-        items.push_back({ang, col, dist, kind});
+        items.push_back({ang, col, dist, kind, num});
     };
     for (auto* e : ExtSelAll(m)) {
         double u, v; ToImg(*m, e->x, e->z, u, v);
@@ -2082,31 +2083,73 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
     if (g_gotoOn && g_gotoMap == m->key) add(g_gotoX, g_gotoZ, Color(255, 80, 220, 255), 2);
     if (g_miniQuests && LyOn(LY_QUESTS)) {
         std::vector<QPinAim> aims; QuestPinAims(m->key, px, pz, aims);
-        for (auto& a : aims) add(a.x, a.z, Color(255, (BYTE)((a.rgb >> 16) & 255), (BYTE)((a.rgb >> 8) & 255), (BYTE)(a.rgb & 255)), 3);
+        for (auto& a : aims) add(a.x, a.z, Color(255, (BYTE)((a.rgb >> 16) & 255), (BYTE)((a.rgb >> 8) & 255), (BYTE)(a.rgb & 255)), 3, a.num);
     }
-    std::vector<float> ang; for (auto& it : items) ang.push_back(it.ang);
-    MiniSpreadAngles(ang, 0.34f);
     if (g_mcShow) LayoutMiniCtrls(W, H, m);
-    float cx = W / 2.f, cy = H / 2.f; std::vector<RectF> labs;
+    struct Drawn { float ang, ax, ay, ux, uy; RectF pill; };
+    std::vector<Drawn> placed;
+    GraphicsPath clip; MiniPath(clip, (float)W, (float)H); Region rg(&clip); g.SetClip(&rg);
+    auto border = [&](float ang, float& ax, float& ay, float& ux, float& uy) {
+        ux = cosf(ang); uy = sinf(ang); float cx = W / 2.f, cy = H / 2.f; ax = cx; ay = cy;
+        for (float t = 1.f; t < (float)std::max(W, H); t += 0.5f) { float x = cx + ux * t, y = cy + uy * t; if (!MiniInside(W, H, x, y)) break; ax = x; ay = y; }
+    };
     for (size_t i = 0; i < items.size(); i++) {
-        float sx = cx + cosf(ang[i]) * (float)std::max(W, H), sy = cy + sinf(ang[i]) * (float)std::max(W, H);
-        float ax, ay, ux, uy; if (!MiniNavArrowPos(W, H, sx, sy, 16.f, ax, ay, ux, uy)) continue;
-        for (int k = 0; k < 10 && MiniCtrlOverlap(ax, ay, 16.f); k++) { ax -= ux * 6.f; ay -= uy * 6.f; }
-        float qx = -uy, qy = ux; PointF tri[3] = {{ax + ux * 9.f, ay + uy * 9.f}, {ax - ux * 5.f + qx * 7.f, ay - uy * 5.f + qy * 7.f}, {ax - ux * 5.f - qx * 7.f, ay - uy * 5.f - qy * 7.f}};
-        SolidBrush fb(items[i].col); Pen o(Color(230, 0, 0, 0), 1.4f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
-        wchar_t b[32]; swprintf(b, 32, L"%.0f m", items[i].dist); float tw = TextW(b, 10.f, true);
-        float lx = std::clamp(ax - ux * 20.f - tw / 2.f, 4.f, std::max(4.f, (float)W - tw - 4.f));
-        float ly = std::clamp(ay - uy * 20.f - 7.f, 4.f, std::max(4.f, (float)H - 16.f));
-        for (int k = 0; k < 8; k++) {
-            RectF lr(lx, ly, tw, 13.f); bool hit = MiniCtrlOverlap(lx + tw / 2.f, ly + 6.f, std::max(tw, 13.f) / 2.f + 2.f);
-            for (auto& p : labs) if (p.IntersectsWith(lr)) hit = true;
-            if (!hit) break;
-            lx = std::clamp(lx - ux * 8.f, 4.f, std::max(4.f, (float)W - tw - 4.f));
-            ly = std::clamp(ly - uy * 8.f + (k % 2 ? 12.f : -12.f), 4.f, std::max(4.f, (float)H - 16.f));
+        float ax, ay, ux, uy; border(items[i].ang, ax, ay, ux, uy);
+        float tx = -uy, ty = ux, half = 11.f;
+        for (int s = 5; s >= 1; s--) {
+            float inset = 1.2f + s * 2.f; BYTE a = (BYTE)(18 + (5 - s) * 16);
+            Pen bloom(Color(a, items[i].col.GetR(), items[i].col.GetG(), items[i].col.GetB()), 3.4f);
+            g.DrawLine(&bloom, ax - ux * inset - tx * half, ay - uy * inset - ty * half, ax - ux * inset + tx * half, ay - uy * inset + ty * half);
         }
-        GotoLabel(g, b, lx, ly, 10.f, items[i].col); labs.push_back(RectF(lx, ly, tw, 13.f));
-        g_miniArr.push_back({items[i].kind, (items[i].col.GetR() << 16) | (items[i].col.GetG() << 8) | items[i].col.GetB(), ang[i], ax, ay, items[i].dist});
+        Pen core(items[i].col, 2.6f); g.DrawLine(&core, ax - tx * half, ay - ty * half, ax + tx * half, ay + ty * half);
+        placed.push_back({items[i].ang, ax, ay, ux, uy, RectF()});
     }
+    std::vector<RectF> pills;
+    auto pillHits = [&](const RectF& r) {
+        RectF pad = r; pad.Inflate(1.5f, 1.5f);
+        for (int i = 0; i < MC_N; i++) if (g_mCtrl[i].Width > 1.f && g_mCtrl[i].IntersectsWith(pad)) return true;
+        if (g_mFlR.Width > 1.f && g_mFlR.IntersectsWith(pad)) return true;
+        if (g_mLbfR.Width > 1.f && g_mLbfR.IntersectsWith(pad)) return true;
+        for (auto& p : pills) if (p.IntersectsWith(pad)) return true;
+        return false;
+    };
+    for (size_t i = 0; i < items.size(); i++) {
+        wchar_t b[32];
+        if (items[i].kind == 3 && items[i].num > 0) swprintf(b, 32, L"%d · %.0fm", items[i].num, items[i].dist);
+        else swprintf(b, 32, L"%.0fm", items[i].dist);
+        FontFamily segoe(L"Segoe UI"); const FontFamily* ff = segoe.GetLastStatus() == Ok ? &segoe : FontFamily::GenericSansSerif();
+        Font f(ff, 10.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(b, -1, &f, PointF(0, 0), &tr);
+        float tw = std::max(18.f, tr.Width), pw = tw + 8.f, ph = 15.f;
+        float ax = placed[i].ax, ay = placed[i].ay, ux = placed[i].ux, uy = placed[i].uy;
+        float lx = 0, ly = 0; bool left = ux < -0.45f, right = ux > 0.45f, top = uy < -0.45f;
+        auto place = [&](float bx, float by) {
+            if (left) { lx = std::max(2.f, MiniEdgeX(W, H, by, true) - 1.f); ly = by - ph / 2.f; }
+            else if (right) { lx = std::min((float)W - pw - 2.f, MiniEdgeX(W, H, by, false) - pw + 1.f); ly = by - ph / 2.f; }
+            else if (top) { lx = bx - pw / 2.f; ly = 2.f; }
+            else { lx = bx - pw / 2.f; ly = (float)H - ph - 2.f; }
+            lx = std::clamp(lx, 2.f, std::max(2.f, (float)W - pw - 2.f));
+            ly = std::clamp(ly, 2.f, std::max(2.f, (float)H - ph - 2.f));
+        };
+        place(ax, ay);
+        if (pillHits(RectF(lx, ly, pw, ph))) {
+            bool found = false;
+            for (int step = 1; step <= 28 && !found; step++) for (int dir : {-1, 1}) {
+                float bx = ax, by = ay;
+                if (left || right) by = ay + dir * step * 4.f; else bx = ax + dir * step * 4.f;
+                if ((left || right) ? (by < 10.f || by > H - 10.f) : (bx < 10.f || bx > W - 10.f)) continue;
+                place(bx, by);
+                if (!pillHits(RectF(lx, ly, pw, ph))) { found = true; break; }
+            }
+            if (!found) place(ax, ay);
+        }
+        RectF pill(lx, ly, pw, ph); pills.push_back(pill); placed[i].pill = pill;
+        SolidBrush fill(Color(220, 10, 12, 16)); g.FillRectangle(&fill, pill);
+        Pen edge(items[i].col, 1.f); g.DrawRectangle(&edge, pill);
+        SolidBrush tb(items[i].col);
+        g.DrawString(b, -1, &f, PointF(lx + 4.f, ly + 1.f), &tb);
+        g_miniArr.push_back({items[i].kind, (items[i].col.GetR() << 16) | (items[i].col.GetG() << 8) | items[i].col.GetB(), items[i].ang, ax, ay, lx, ly, pw, ph, items[i].dist});
+    }
+    g.ResetClip();
 }
 static void DrawGotoMiniArrow(Graphics& g, MapDef* m, int W, int H) {
     double dist, du, dv; bool have = false; if (!GotoMeasure(m, dist, du, dv, have) || !have) return;
@@ -2163,7 +2206,7 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
         float tx = (W - tr.Width) / 2, ty = H - tr.Height - (g_mShape == 1 ? 6.f : g_mShape == 2 ? 8.f : H * 0.09f);
         if (tipOn && g_mTipMode != 2) DrawMiniTipFixed(g, g_mTip.text, W, H, ty + tr.Height);
         else { SolidBrush tb(Color(170, 0, 0, 0)); g.FillRectangle(&tb, tx - 4, ty, tr.Width + 8, tr.Height); SolidBrush tw(Color(255, 230, 230, 230)); g.DrawString(t.c_str(), -1, &f, PointF(tx, ty), &tw); }
-        g.ResetClip(); DrawMiniEdgeArrows(g, m, W, H);
+        g.ResetClip();
         g_mFlR = RectF(); g_mLbfR = RectF();
         if (!m->floors.empty()) {   // compact floor selector: [down] floor [up] + [Loot by floor] toggle
             int cf = CurFloor(m); std::wstring fl = GetTickCount64() < g_floorMsgUntil ? FloorName(m, cf) : FloorShort(m, cf);
@@ -2198,6 +2241,7 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
             float R = 9.f * LySz(LY_INFO) * (main1 ? 1.f : 0.8f); Color rc = LyCol(LY_INFO, Color(255, 255, 230, 80)); if (!main1) rc = Color(150, rc.GetR(), rc.GetG(), rc.GetB());
             Pen rs(Color(160, 0, 0, 0), 3.f); g.DrawEllipse(&rs, sx - R, sy - R, 2 * R, 2 * R); Pen rp(rc, main1 ? 1.6f : 1.2f); g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R); }
         DrawQl(g, m, 0, 0, g_mvSc, g_mvU0, g_mvV0, true); DrawGotoPin(g, m, 0, 0, g_mvSc, g_mvU0, g_mvV0, true); FindDrawMarks(g, m, 0, 0, g_mvSc, g_mvU0, g_mvV0, true); if (g_mcShow) { LayoutMiniCtrls(W, H, m); DrawMiniCtrls(g); } else for (int i = 0; i < MC_N; i++) g_mCtrl[i] = RectF();
+        DrawMiniEdgeArrows(g, m, W, H);
         if (GetTickCount64() < g_mZoomUntil) { std::wstring zt = std::to_wstring(g_mZoom) + L"x"; FontFamily ff(L"Segoe UI"); Font f(&ff, 13.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(zt.c_str(), -1, &f, PointF(0, 0), &tr);
             float tx = (W - tr.Width) / 2, ty = H * 0.12f + (m->floors.empty() ? 0.f : 12.f); SolidBrush zb(Color(170, 0, 0, 0)); g.FillRectangle(&zb, tx - 5, ty, tr.Width + 10, tr.Height); SolidBrush zw(Color(255, 255, 230, 120)); g.DrawString(zt.c_str(), -1, &f, PointF(tx, ty), &zw); }
         g.ResetClip(); }
@@ -3800,7 +3844,7 @@ static int UxSelfTest(const std::wstring& outdir) {
     }
     { std::vector<float> ang = {1.0f, 1.0f}; MiniSpreadAngles(ang, 0.34f);
       float d = fabsf(ang[0] - ang[1]); if (d > 3.14159f) d = 6.28318f - d;
-      C(d >= 0.33f, L"two targets on the same bearing are spread apart on the mini edge"); }
+      C(d >= 0.33f, L"two pills on the same bearing can be spread along the mini edge"); }
     { bool was = g_miniQuests; std::wstring saved = IniGet(g_ini, L"mini", L"mini_quests", L"");
       if (IniGet(g_ini, L"mini", L"mini_quests", L"").empty()) IniSet(L"mini", L"mini_quests", L"1");
       C(IniD(L"mini", L"mini_quests", 1) != 0, L"mini_quests defaults on");
@@ -3811,26 +3855,47 @@ static int UxSelfTest(const std::wstring& outdir) {
       MapDef* cu = FindMap(L"customs");
       QuestPinsResetLoaded(); IniSet(L"quests", L"pinned", L""); QuestPinsLoad();
       bool pinned = cu && QuestPinTwoOn(L"customs");
-      C(pinned, L"two Customs quests with locations are available for mini quest arrows");
+        C(pinned, L"two Customs quests with locations are available for mini quest arrows");
       if (pinned) {
         g_manual = L"customs"; g_pinsMap = L"customs"; g_pins.clear(); g_trk.clear(); g_trackOn = false;
-        Pin you{50, 0, 50, 0, 0, L"you"}; g_pins.push_back(you);
-        const Poi* ex = nullptr; double farD = -1; for (auto& p : cu->pois) if (p.kind == P_EXIT) { double d = hypot(p.x - you.x, p.z - you.z); if (d > farD) { farD = d; ex = &p; } }
-        g_extLoaded = true; g_extSel[L"customs"].clear(); if (ex) g_extSel[L"customs"].insert(ex->text);
-        GotoSet(cu, you.x + 80, you.z + 40);
-        g_miniQuests = true; g_mW = 280; g_mH = 280; g_mZoom = 12; g_mFollow = true; g_ly[LY_QUESTS].on = true;
+        g_mcShow = true; g_mcPos = L"left"; g_mShape = 2; g_mW = 280; g_mH = 280; g_mZoom = 8; g_mFollow = true; g_ly[LY_QUESTS].on = true;
+        const Poi* westEx = nullptr; Pin you{}; bool placed = false;
+        std::vector<QPinAim> aims0; QuestPinAims(L"customs", 0, 0, aims0);
+        for (auto& p : cu->pois) if (p.kind == P_EXIT && !placed) {
+            double eu, ev; ToImg(*cu, p.x, p.z, eu, ev); double wx, wz; FromImg(*cu, eu + 140, ev, wx, wz);
+            QuestPinAims(L"customs", wx, wz, aims0);
+            int questWest = 0, questElse = 0; for (auto& a : aims0) { double u0, v0, u1, v1; ToImg(*cu, wx, wz, u0, v0); ToImg(*cu, a.x, a.z, u1, v1); if (u1 < u0 - 8 && fabs(v1 - v0) < 110) questWest++; else questElse++; }
+            if (questWest < 1 || questElse < 1) continue;
+            westEx = &p; you = Pin{wx, 0, wz, 0, 0, L"you"}; placed = true;
+        }
+        if (!placed) { for (auto& p : cu->pois) if (p.kind == P_EXIT) { westEx = &p; double eu, ev; ToImg(*cu, p.x, p.z, eu, ev); double wx, wz; FromImg(*cu, eu + 140, ev, wx, wz); you = Pin{wx, 0, wz, 0, 0, L"you"}; break; } }
+        g_pins.push_back(you);
+        g_extLoaded = true; g_extSel[L"customs"].clear(); if (westEx) g_extSel[L"customs"].insert(westEx->text);
+        double gu, gv; ToImg(*cu, you.x, you.z, gu, gv); double gx, gz; FromImg(*cu, gu, gv - 120, gx, gz); GotoSet(cu, gx, gz);
+        g_miniQuests = true;
         Bitmap mini(280, 280, PixelFormat32bppPARGB); RenderMini(mini, 280, 280, cu, g_pins);
         C(SavePng(mini, outdir + L"\\mini_quest_arrows.png"), L"mini quest arrow render saved");
-        int nExt = 0, nGo = 0, nQ = 0; bool colOk = true; std::vector<QPinAim> aims; QuestPinAims(L"customs", 50, 50, aims);
+        C(SavePng(mini, outdir + L"\\mini_edge_glow_controls.png"), L"mini edge glow control stress render saved");
+        int nExt = 0, nGo = 0, nQ = 0; bool colOk = true; std::vector<QPinAim> aims; QuestPinAims(L"customs", you.x, you.z, aims);
         for (auto& ar : g_miniArr) { if (ar.kind == 1) nExt++; else if (ar.kind == 2) nGo++; else if (ar.kind == 3) { nQ++; bool hit = false; for (auto& v : aims) if (v.rgb == ar.rgb) hit = true; if (!hit) colOk = false; C(std::isfinite(ar.dist) && ar.dist > 0, L"quest arrow distance is a real metre value"); } }
-        C(nExt >= 1 && nGo == 1 && nQ >= 2, L"mini edge shows extract, Go To, and two pinned quest arrows");
-        if (f) for (auto& ar : g_miniArr) fwprintf(f, L"arrow kind=%d rgb=%06x ang=%.2f at %.0f,%.0f dist=%.0f\n", ar.kind, ar.rgb, ar.ang, ar.ax, ar.ay, ar.dist);
-        C(colOk && aims.size() >= 2 && aims[0].rgb != aims[1].rgb, L"pinned quest arrow colours match the quest pin colours");
-        bool spaced = true, clear = true;
-        for (size_t i = 0; i < g_miniArr.size(); i++) { if (MiniCtrlOverlap(g_miniArr[i].ax, g_miniArr[i].ay, 10.f)) clear = false;
-            for (size_t j = i + 1; j < g_miniArr.size(); j++) { float dx = g_miniArr[i].ax - g_miniArr[j].ax, dy = g_miniArr[i].ay - g_miniArr[j].ay; if (dx * dx + dy * dy < 14.f * 14.f) spaced = false; } }
-        C(spaced, L"mini edge arrows stay separated");
-        C(clear, L"mini edge arrows stay clear of the mini control buttons");
+        C(nExt >= 1 && nGo == 1 && nQ >= 2, L"mini edge shows extract, Go To, and two pinned quest glows");
+        if (f) for (auto& ar : g_miniArr) fwprintf(f, L"glow kind=%d rgb=%06x ang=%.2f border %.0f,%.0f pill %.0f,%.0f %.0fx%.0f dist=%.0f\n", ar.kind, ar.rgb, ar.ang, ar.ax, ar.ay, ar.px, ar.py, ar.pw, ar.ph, ar.dist);
+        C(colOk && aims.size() >= 2 && aims[0].rgb != aims[1].rgb, L"pinned quest glow colours match the quest pin colours");
+        bool west = false, rim = true, clear = true, pillsApart = true;
+        for (auto& ar : g_miniArr) {
+            if (ar.kind == 1 && ar.ax < 18.f && ar.ax < 280.f * 0.22f) west = true;
+            if (ar.ax > 280.f * 0.28f && ar.ax < 280.f * 0.72f && ar.ay > 280.f * 0.28f && ar.ay < 280.f * 0.72f) rim = false;
+            RectF pill(ar.px, ar.py, ar.pw, ar.ph);
+            for (int i = 0; i < MC_N; i++) if (g_mCtrl[i].Width > 1.f && g_mCtrl[i].IntersectsWith(pill)) clear = false;
+        }
+        for (size_t i = 0; i < g_miniArr.size(); i++) for (size_t j = i + 1; j < g_miniArr.size(); j++) {
+            RectF a(g_miniArr[i].px, g_miniArr[i].py, g_miniArr[i].pw, g_miniArr[i].ph), b(g_miniArr[j].px, g_miniArr[j].py, g_miniArr[j].pw, g_miniArr[j].ph);
+            if (a.IntersectsWith(b)) pillsApart = false;
+        }
+        C(west, L"west extract glow stays anchored to the left border");
+        C(rim, L"edge glows stay on the outer rim and never move to the map centre");
+        C(clear, L"distance pills stay clear of the mini control buttons");
+        C(pillsApart, L"distance pills do not overlap each other");
         g_miniQuests = false; RenderMini(mini, 280, 280, cu, g_pins); int qOff = 0; for (auto& ar : g_miniArr) if (ar.kind == 3) qOff++;
         C(qOff == 0, L"Quests on minimap off hides quest edge arrows");
         g_miniQuests = true; g_pins.clear(); RenderMini(mini, 280, 280, cu, g_pins);

@@ -261,7 +261,7 @@ static void QuestPinAims(const std::wstring& mapKey, double px, double pz, std::
     for (auto& r : rows) { const QPinSpot* best = nullptr; double bd = 1e18;
         for (auto& s : spots) if (s.num == r.num && !s.done) { double d = hypot(s.x - px, s.z - pz); if (d < bd) { bd = d; best = &s; } }
         if (!best) for (auto& s : spots) if (s.num == r.num) { double d = hypot(s.x - px, s.z - pz); if (d < bd) { bd = d; best = &s; } }
-        if (best) out.push_back({(r.col.GetR() << 16) | (r.col.GetG() << 8) | r.col.GetB(), best->x, best->z}); }
+        if (best) out.push_back({(r.col.GetR() << 16) | (r.col.GetG() << 8) | r.col.GetB(), r.num, best->x, best->z}); }
 }
 static bool QuestPinTwoOn(const std::wstring& mapKey) {
     QEnsureLoaded(); int cat = 1; QLLoad(cat); auto& Q = g_qc[cat].q; int a = -1, b = -1;
