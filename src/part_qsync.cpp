@@ -105,7 +105,7 @@ static void QsApply(const std::vector<QsEv>& evs, std::vector<Quest>* tabs[3], Q
         if (e.tab < 0 || e.tab > 2) { st.nomode++; if (log) Log(L"quest auto-sync: event type %d for %ls at %ls skipped (game mode unknown)", e.type, QW(e.tid).c_str(), QW(e.ts).c_str()); continue; }
         if (e.type == 10) { st.started++; continue; }
         Quest* q = QsFind(*tabs[e.tab], e.tid);
-        if (!q) { st.unknown++; if (st.unknownIds.insert(e.tid).second && log) Log(L"quest auto-sync: quest id %ls (%ls) is not in the %ls quest list (daily / weekly or not in tarkov.dev's list) - skipped", QW(e.tid).c_str(), e.type == 12 ? L"finished" : L"failed", g_qc[e.tab].label); continue; }
+        if (!q) { st.unknown++; if (st.unknownIds.insert(e.tid).second && log) Log(L"quest auto-sync: skipped unknown quest id %ls on %ls (not in the local list)", QW(e.tid).c_str(), g_qc[e.tab].label); continue; }
         int si = QStatusIdx(q->status);
         if (si == 3) { st.already++; continue; }
         if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) %ls in the game log, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[e.tab].label, e.type == 12 ? L"finished" : L"failed"); continue; }

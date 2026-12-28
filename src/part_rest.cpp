@@ -689,6 +689,20 @@ static bool LatestFollow(const MapDef* m, const std::vector<Pin>& pins, double& 
     return false; }
 static bool ExtRef(MapDef* m, double& x, double& z) {   // newest own position on this map: active marker list, else the other
     return m && g_pinsMap == m->key && LatestFollow(m, g_pins, x, z); }
+#include "extract_req.inc"
+static std::wstring ExtReqOf(MapDef* m, const Poi& p) {
+    if (!m || (p.kind != P_EXIT && p.kind != P_TRANSIT)) return L"";
+    if (p.kind == P_TRANSIT) return L"No item needed";
+    std::wstring bare = p.text; for (const wchar_t* tag : {L" (PMC)", L" (Scav)", L" (Shared)", L" (Co-op)", L" (Co-Op)"}) { size_t n = wcslen(tag); if (bare.size() > n && bare.compare(bare.size() - n, n, tag) == 0) { bare.resize(bare.size() - n); break; } }
+    const ExtReq* best = nullptr; double bd = 1e9; bool bestName = false;
+    for (int i = 0; i < EXT_REQ_N; i++) if (m->key == EXT_REQ[i].map) {
+        double d = std::hypot(p.x - EXT_REQ[i].x, p.z - EXT_REQ[i].z);
+        bool name = bare == EXT_REQ[i].name;
+        if (d >= 8.0 || (!name && d >= 1.5)) continue;
+        if (!best || (name && !bestName) || (name == bestName && d < bd)) { bd = d; best = &EXT_REQ[i]; bestName = name; }
+    }
+    return best ? best->req : L"No item needed";
+}
 static std::wstring ExtDist(MapDef* m) {   // "120 m NE" or empty
     const Poi* e = ExtSel(m); double x, z; if (!e || !ExtRef(m, x, z)) return L"";
     double u0, v0, u1, v1; ToImg(*m, x, z, u0, v0); ToImg(*m, e->x, e->z, u1, v1); wchar_t b[48]; swprintf(b, 48, L"%.0f m %ls", hypot(e->x - x, e->z - z), CompassDir(u1 - u0, v1 - v0).c_str()); return b; }
@@ -966,13 +980,13 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     }
     if (g_menu == 8) {   // v0.5.8 extract picker: faction filter, only-selected toggle, None, matching exits / transits
         ExtLoad(); auto ex = ExtList(m); float pw = 300;   // widened to the longest extract name (label starts 42 px into the row, 10 px right margin)
-        for (auto& e : ex) pw = std::max(pw, TextW(e->text, 12.f, false) + 42.f + 16.f + 10.f); pw = std::max(pw, TextW(L"Extract (ring + distance on every view)", 12.f, true) + 20.f); pw = std::min(pw, (float)W - 8.f);
-        float ph = 30 + (ex.size() + 7) * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
+        for (auto& e : ex) pw = std::max(pw, TextW(e->text + L"  ·  " + ExtReqOf(m, *e), 12.f, false) + 42.f + 16.f + 18.f); pw = std::max(pw, TextW(L"Extract (ring + distance on every view)", 12.f, true) + 28.f); pw = std::max(pw, 360.f); pw = std::min(pw, (float)W - 8.f);
+        float ph = 30 + (ex.size() + 7) * rh + 10, px = std::clamp(anchor.X, 4.f, std::max(4.f, (float)W - pw - 4)), py = barTop - ph - 18; if (py < 4.f) py = 4.f; if (py + ph > (float)H - 4.f) ph = std::max(80.f, (float)H - 8.f - py); panel = RectF(px, py, pw, ph);
         for (int i = 0; i < 4; i++) v.push_back({B_EXTF0 + i, RectF(px + 6, py + 30 + i * rh, pw - 12, rh - 1), EXFLAB[i], L"Show all extracts and transits, or only PMC, Scav, or Transit markers. Saved in [poi] extract_filter.", Color(255, 90, 255, 120), g_extFilter == i, -5});
         v.push_back({B_EXTONLY, RectF(px + 6, py + 30 + 4 * rh, pw - 12, rh - 1), L"Only show selected extracts", L"When checked and at least one extract is selected, hide the others.", Color(255, 90, 255, 120), g_extOnly, -5});
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear selected", L"Uncheck every selected extract on this map. The menu stays open.", Color(255, 220, 220, 225), false, -6});
         v.push_back({B_EXTNAVCLR, RectF(px + 6, py + 30 + 6 * rh, pw - 12, rh - 1), L"Clear nav", L"Unpin extract quick-navigation targets on this map. The menu stays open.", Color(255, 120, 230, 150), ExtNavCount(m) > 0, -6});
-        for (size_t i = 0; i < ex.size(); i++) v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (7 + i) * rh, pw - 12, rh - 1), ex[i]->text, L"Click to check or uncheck. The Extracts menu stays open.", PCOL[ex[i]->kind], ExtIsSel(m, ex[i]->text), -5});
+        for (size_t i = 0; i < ex.size(); i++) { std::wstring req = ExtReqOf(m, *ex[i]); v.push_back({B_EXT0 + 1 + (int)i, RectF(px + 6, py + 30 + (7 + i) * rh, pw - 12, rh - 1), ex[i]->text + L"  ·  " + req, L"Click to check or uncheck. " + req + L". The Extracts menu stays open.", PCOL[ex[i]->kind], ExtIsSel(m, ex[i]->text), -5}); }
         return v; }
     if (g_menu == 12) {   // Storage / Screenshots
         for (auto& b : bs) if (b.id == B_TRACK) anchor = b.r;
@@ -1278,9 +1292,10 @@ template <class SF> static void DrawPois(Graphics& g, MapDef* m, SF S, int W, in
     for (auto& ps : passes) { if ((ps.kind == P_SPAWN ? !(g_poi & SP_ALLMASK) : (ps.bit >= 0 && !((g_poi >> ps.bit) & 1))) || !LyOn(KLy(ps.kind))) continue; float lz = LySz(KLy(ps.kind));
         for (auto& p : m->pois) { if (p.kind != ps.kind || (ps.tier && p.tier != ps.tier) || doorHide(p) || ExtHidden(m, p)) continue;
             double u, v; float x, y; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y);
-            if (p.kind == P_PLACE) { int t = p.tier - 1; Label(p.text, x, y, TSZ[t][zi] * lz, LyCol(LY_POI, TC[t]), t == 0, true, t == 0); continue; }
+            if (p.kind == P_PLACE) { int t = p.tier - 1; if (!g_slimPins && g_zoom <= 1 && t > 0) continue; Label(p.text, x, y, TSZ[t][zi] * lz, LyCol(LY_POI, TC[t]), t == 0, true, t == 0); continue; }
             if (p.kind == P_SPAWN) { int c = SpVis(p); if (c < 0 || (c != SP_BOSS && c != SP_OTHER && g_zoom < 4)) continue;   // boss / other AI names always, other spawn types only when zoomed in
                 Label(SpLabel(p, c), x + 8 * lz, y, (zi ? 11.f : 10.f) * lz, LyCol(LY_SPAWNS, SPCOL[c]), c == SP_BOSS, false, false); continue; }
+            if (!g_slimPins && g_zoom <= 1 && (p.kind == P_EXIT || p.kind == P_TRANSIT || p.kind == P_DOOR || p.kind == P_PADLOCK)) continue;   // zoomed out: icons only, labels wait until zoom 2
             float sz = p.kind == P_DOOR || p.kind == P_SPAWN || p.kind == P_PADLOCK ? (zi ? 11.f : 10.f) : (zi ? 12.f : 11.f);
             std::wstring lab = p.text;
             if (p.kind == P_PADLOCK && !m->floors.empty()) lab += L" - " + FloorName(m, p.fl);
@@ -1333,7 +1348,7 @@ static bool HoverFind(MapDef* m, const std::vector<Pin>& pins, double u0, double
         if (!LyOn(p.kind == P_EXIT || p.kind == P_TRANSIT ? LY_EXTRACTS : p.kind == P_BTR ? LY_BTR : p.kind == P_DOOR ? LY_DOORS : p.kind == P_PADLOCK ? LY_PADLOCKS : LY_SPAWNS)) continue; if ((p.kind == P_DOOR || p.kind == P_PADLOCK) && g_lootByFloor && !m->floors.empty() && p.fl != CurFloor(m)) continue; if (ExtHidden(m, p)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
     if (bp && bp->kind == P_SPAWN) { txt = L"Spawn: " + SpTip(*bp); wx = bp->x; wz = bp->z; return true; }
     if (bp && bp->kind == P_PADLOCK) { txt = L"Padlock"; if (!m->floors.empty()) txt += L" - " + FloorName(m, bp->fl); wx = bp->x; wz = bp->z; return true; }
-    if (bp) { txt = std::wstring(KN[bp->kind]) + (bp->text.empty() ? L"" : L": " + bp->text); wx = bp->x; wz = bp->z; return true; }
+    if (bp) { txt = std::wstring(KN[bp->kind]) + (bp->text.empty() ? L"" : L": " + bp->text); if (bp->kind == P_EXIT || bp->kind == P_TRANSIT) txt += L" — " + ExtReqOf(m, *bp); wx = bp->x; wz = bp->z; return true; }
     best = 13.0 * 13.0;
     for (auto& p : m->pois) { if (p.kind != P_PLACE || p.tier < 1 || p.tier > 3 || !((g_poi >> (p.tier - 1)) & 1) || !LyOn(LY_POI)) continue; double d = D(p.x, p.z); if (d < best) { best = d; bp = &p; } }
     if (bp) { txt = bp->text; wx = bp->x; wz = bp->z; return true; }
@@ -1383,7 +1398,7 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
             if ((li == L_KEY || li == L_SAFE) && !p.text.empty() && (g_zoom > 1 || (g_layers & ~(1 << li)) == 0)) Text(g, p.text, x + 8 * g_mkScale, y - 8 * g_mkScale, (mkS0 < 1 ? 9.f : 10.5f) * lootK, lc); } }
     g_mkScale = mkS0;
     if (g_pinsMap == m->key && !g_trk.empty() && LyOn(LY_TRACK)) {   // route on the main map and the mini HUD; mini uses a thinner stroke
-        size_t n = g_trk.size(); float lw = (g_slimPins ? 1.15f : 2.f * g_ovLw) * LySz(LY_TRACK), dr = (g_slimPins ? 1.35f : 2.6f * g_ovLw) * LySz(LY_TRACK); Color tc = LyCol(LY_TRACK, Color(255, 90, 230, 255));
+        size_t n = g_trk.size(); float zoomK = (!g_slimPins && g_zoom >= 4) ? 1.75f : 1.f; float lw = (g_slimPins ? 1.15f : 2.f * g_ovLw) * zoomK * LySz(LY_TRACK), dr = (g_slimPins ? 1.35f : 2.6f * g_ovLw) * zoomK * LySz(LY_TRACK); Color tc = LyCol(LY_TRACK, Color(255, 90, 230, 255));
         auto P = [&](const TPt& p, float& x, float& y) { double u, v; ToImg(*m, p.x, p.z, u, v); S(u, v, x, y); };
         auto A = [&](size_t i) { return (BYTE)(n <= 1 ? 255 : 70 + 185.0 * i / (n - 1)); };
         for (size_t i = 1; i < n; i++) { if (g_trk[i].seg != g_trk[i - 1].seg || !POK(g_trk[i].x, g_trk[i].y, g_trk[i].z)) continue; float x0, y0, x1, y1; P(g_trk[i - 1], x0, y0); P(g_trk[i], x1, y1);
@@ -1402,13 +1417,14 @@ static void DrawItems(Graphics& g, MapDef* m, const std::vector<Pin>& pins, floa
             ToImg(*m, p.x, p.z, u, v); ToImg(*m, p.x + p.fx * 10, p.z + p.fz * 10, u2, v2); S(u, v, x, y); S(u2, v2, x2, y2);
             float dx = x2 - x, dy = y2 - y, l = sqrtf(dx * dx + dy * dy); if (l < 1e-3f) { dx = 0; dy = -1; l = 1; } dx /= l; dy /= l;
             int age = (int)(n - 1 - i); BYTE a = last ? 255 : (BYTE)std::max(120, 230 - age * 30);
-            float r = last ? 2.6f * k : std::max(1.6f, (2.1f - 0.12f * age) * k), L = last ? 10.f * k : 6.f * k;
+            float r = last ? 4.4f * k : std::max(2.2f, (2.8f - 0.12f * age) * k), L = last ? 14.f * k : 8.f * k;
             Color c = last ? LyCol(LY_PINS, Color(255, 255, 45, 45)) : LyCol(LY_PINS, Color(a, 255, 160, 60));
-            Pen ol(Color((BYTE)(a * 0.8), 0, 0, 0), last ? 2.6f : 2.0f); Pen ln(c, last ? 1.6f : 1.1f); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
+            Pen ol(Color((BYTE)(a * 0.85), 0, 0, 0), last ? 4.2f : 2.6f); Pen ln(c, last ? 2.6f : 1.5f); ln.SetStartCap(LineCapRound); ln.SetEndCap(LineCapRound);
             float ex = x + dx * (r + L), ey = y + dy * (r + L); g.DrawLine(&ol, x + dx * r, y + dy * r, ex, ey); g.DrawLine(&ln, x + dx * r, y + dy * r, ex, ey);
-            if (last) { PointF hd[3] = {{ex + dx * 3.5f * k, ey + dy * 3.5f * k}, {ex - dy * 2.4f * k, ey + dx * 2.4f * k}, {ex + dy * 2.4f * k, ey - dx * 2.4f * k}}; SolidBrush hb(c); g.FillPolygon(&hb, hd, 3); }
-            SolidBrush cb(c); Pen w(Color(a, 255, 255, 255), 1.f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
-            Text(g, NameFloorLabelAt(LocalPlayerName(), m, p.x, p.y, p.z), x + r + 1.f, y - (last ? 11.f : 10.f), last ? 9.f : 8.f, Color(255, 236, 248, 236), true); }
+            if (last) { PointF hd[3] = {{ex + dx * 6.2f * k, ey + dy * 6.2f * k}, {ex - dy * 4.2f * k, ey + dx * 4.2f * k}, {ex + dy * 4.2f * k, ey - dx * 4.2f * k}}; SolidBrush hb(c); Pen ho(Color(230, 0, 0, 0), 1.4f); g.FillPolygon(&hb, hd, 3); g.DrawPolygon(&ho, hd, 3); }
+            SolidBrush cb(c); Pen w(Color(a, 255, 255, 255), last ? 1.8f : 1.2f); g.FillEllipse(&cb, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&w, x - r, y - r, 2 * r, 2 * r);
+            float lx = x - dy * (r + 12.f * k), ly = y + dx * (r + 12.f * k);   // name sits beside the dot, off the heading arrow
+            Text(g, NameFloorLabelAt(LocalPlayerName(), m, p.x, p.y, p.z), lx, ly, last ? 9.f : 8.f, Color(255, 236, 248, 236), true); }
         Facing(0.62f * k0); DrawParty(g, m, mx, my, sc, u0, v0, W, H, true); return; }
     for (size_t i = 0; i < (LyOn(LY_PINS) ? pins.size() : 0); i++) {
         const Pin& p = pins[i]; bool last = i + 1 == pins.size(); if (!POK(p.x, p.y, p.z)) continue; double u, v, u2, v2; float x, y, x2, y2;
@@ -1988,7 +2004,9 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
     if (m && m->img) {
         if (!g_mFollow && g_mPanMap != m->key) g_mFollow = true;   // another map: follow again
         double cu, cv, px, pz; if (!g_mFollow) { cu = g_mCu; cv = g_mCv; } else if (LatestFollow(m, pins, px, pz)) ToImg(*m, px, pz, cu, cv); else if (g_cu >= 0) { cu = g_cu; cv = g_cv; } else { cu = m->img->GetWidth() / 2.0; cv = m->img->GetHeight() / 2.0; }
-        g_mZoom = ClampZoom(g_mZoom, m); double sc = FitScale(m, W, H) * g_mZoom; Region rg(&path); g.SetClip(&rg);
+        g_mZoom = ClampZoom(g_mZoom, m); double sc = FitScale(m, W, H) * g_mZoom;
+        { double vw = W / sc, vh = H / sc, iw = m->img->GetWidth(), ih = m->img->GetHeight(); cu = vw >= iw ? iw / 2 : std::clamp(cu, vw / 2, iw - vw / 2); cv = vh >= ih ? ih / 2 : std::clamp(cv, vh / 2, ih - vh / 2); }
+        Region rg(&path); g.SetClip(&rg);
         int saveZ = g_zoom; g_zoom = g_mZoom; g_mkScale = 0.6f; g_slimPins = true; g_extRound = g_mShape == 0 || g_mShape == 3; DrawMapView(g, m, pins, 0, 0, (float)W, (float)H, sc, cu - W / sc / 2, cv - H / sc / 2, W, H); g_zoom = saveZ; g_mkScale = 1.f; g_slimPins = false;
         if (LyOn(LY_QUESTS)) { QuestDrawOverlay(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); QuestPinDraw(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); }
         g_mvU0 = cu - W / sc / 2; g_mvV0 = cv - H / sc / 2; g_mvSc = sc;
@@ -2077,6 +2095,7 @@ static void PresentMini() {
     HDC sdc = GetDC(nullptr); HDC mdc = CreateCompatibleDC(sdc);
     BITMAPINFO bi = {}; bi.bmiHeader.biSize = sizeof bi.bmiHeader; bi.bmiHeader.biWidth = W; bi.bmiHeader.biHeight = -H; bi.bmiHeader.biPlanes = 1; bi.bmiHeader.biBitCount = 32;
     void* bits = nullptr; HBITMAP hb = CreateDIBSection(sdc, &bi, DIB_RGB_COLORS, &bits, nullptr, 0); HGDIOBJ old = SelectObject(mdc, hb);
+    if (bits) memset(bits, 0, (size_t)W * (size_t)H * 4);   // fresh DIB memory is otherwise uncleared and streaks the square HUD
     { Bitmap b(W, H, W * 4, PixelFormat32bppPARGB, (BYTE*)bits); RenderMini(b, W, g_mH, m, g_pinsMap == CurMap() ? g_pins : std::vector<Pin>()); }
     g_inPresent = true;
     if (g_obs) {   // opacity is ignored; the shape comes from a window region
@@ -2575,7 +2594,7 @@ static void SyncPins() { std::wstring k = CurMap(); if (k != g_pinsMap) { SavePi
 static bool RefreshDetection() {
     std::wstring prevRaid = g_raid; bool ch = DetectFromLogs(); if (ch && QuestViewActive() && !QuestViewRetarget(g_manual == L"auto" ? g_logMap : g_manual, L"new raid / map in the EFT log")) QuestViewEnd(L"new raid / map in the EFT log", true); if (ch) g_floorSel.clear(); SyncPins();   // new raid: back to ground level
     if (ch && g_clearOnRaid && g_manual == L"auto" && !g_pinsMap.empty() && g_pinsMap == g_logMap) LoadPins(g_pinsMap);
-    if (!prevRaid.empty() && g_raid != prevRaid) MpOnNewRaid();
+    if (!prevRaid.empty() && g_raid != prevRaid) { MpOnNewRaid(); ExtLoad(); std::vector<std::wstring> keys; for (auto& kv : g_extSel) keys.push_back(kv.first); for (auto& k : keys) { g_extSel.erase(k); ExtSaveMap(k); } g_extNav.clear(); Log(L"extracts: cleared selections and nav pins for the new raid"); }
     return ch;
 }
 static void CenterOnLatest(MapDef* m) { double x, z; if (!m || g_pinsMap != m->key || !LatestFollow(m, g_pins, x, z)) { g_cu = g_cv = -1; return; } ToImg(*m, x, z, g_cu, g_cv); }

@@ -103,6 +103,13 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
         }
         g_extFilter = oldF; g_extLoaded = oldL; g_extSel.erase(c->key); g_extNav.erase(c->key);
       } }
+    { MapDef* w = FindMap(L"woods"); const Poi* zb = nullptr, *flare = nullptr, *vex = nullptr, *plain = nullptr;
+      if (w) for (auto& p : w->pois) if (p.kind == P_EXIT) { if (p.text.find(L"ZB-014") != std::wstring::npos) zb = &p; if (p.text.find(L"Flare") != std::wstring::npos) flare = &p; if (p.text == L"Bridge V-Ex (PMC)") vex = &p; if (p.text.find(L"Outskirts") != std::wstring::npos) plain = &p; }
+      C(zb && ExtReqOf(w, *zb) == L"No item needed", L"ZB-014 hover requirement stays No item needed when the extract data has no item");
+      C(flare && ExtReqOf(w, *flare) == L"Green flare/smoke", L"Flare extract requirement is Green flare/smoke");
+      C(vex && ExtReqOf(w, *vex) == L"Cash (V-Ex)", L"V-Ex extract requirement is Cash (V-Ex)");
+      C(plain && ExtReqOf(w, *plain) == L"No item needed", L"plain extract requirement is No item needed");
+      if (w) { ExtLoad(); g_extSel[w->key].insert(L"Outskirts (PMC)"); ExtSaveMap(w->key); g_extSel.erase(w->key); ExtSaveMap(w->key); C(!ExtIsSel(w, L"Outskirts (PMC)"), L"clearing extract selection removes the saved Woods selection"); } }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     return fails ? 1 : 0;
 }

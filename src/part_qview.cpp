@@ -149,7 +149,8 @@ static void QuestDrawOverlay(Graphics& g, MapDef* m, double u0, double v0, doubl
     if (!g_qv.objs.empty() && mh > 240) { int n = std::min((int)g_qv.objs.size(), mh > 520 ? 9 : 5); float lw = 0; std::vector<std::wstring> ln;
         for (int i = 0; i < n; i++) { auto& o = g_qv.objs[i]; ln.push_back(std::to_wstring(o.num) + L"  " + o.label + (o.done ? L"  \u2713" : L"") + (o.locs[0].zone || o.locs.size() < 2 ? L"" : L"  (one of " + std::to_wstring(o.locs.size()) + L" spots)")); lw = std::max(lw, TextW(ln.back(), 11.f, false)); }
         if ((int)g_qv.objs.size() > n) ln.push_back(L"+" + std::to_wstring(g_qv.objs.size() - n) + L" more");
-        float w = std::min(mw - 12, lw + 16), h = 6.f + 15.f * ln.size(), x = mx + 6, y = my + mh - h - 6;
+        float w = std::min(std::min(mw - 12.f, mw * 0.36f), lw + 16), h = 6.f + 15.f * ln.size(), x = mx + 6, y = my + mh - h - 10.f;
+        if (y < my + 32.f) y = my + 32.f;
         SolidBrush bg(Color(205, 16, 10, 20)); g.FillRectangle(&bg, x, y, w, h); Pen bp(Color(180, QVCs.GetR(), QVCs.GetG(), QVCs.GetB()), 1.f); g.DrawRectangle(&bp, x, y, w, h);
         FontFamily ff(L"Segoe UI"); Font f(&ff, 11.f, FontStyleRegular, UnitPixel); StringFormat sf; sf.SetTrimming(StringTrimmingEllipsisCharacter); sf.SetFormatFlags(StringFormatFlagsNoWrap);
         for (size_t i = 0; i < ln.size(); i++) { bool dn = i < (size_t)n && g_qv.objs[i].done; SolidBrush tb(dn ? Color(255, 160, 160, 170) : Color(255, 240, 225, 245)); g.DrawString(ln[i].c_str(), -1, &f, RectF(x + 8, y + 3 + 15.f * i, w - 12, 15), &sf, &tb); } }
@@ -231,7 +232,8 @@ static void QuestPinDraw(Graphics& g, MapDef* m, double u0, double v0, double sc
     int n = std::min((int)rows.size(), 8); float lw = 0; std::vector<std::wstring> ln;
     for (int i = 0; i < n; i++) { std::wstring t = std::to_wstring(rows[i].num) + L"  " + rows[i].name + (rows[i].markers ? L"" : L"  (no map spot)"); if (t.size() > 42) t = t.substr(0, 40) + L".."; ln.push_back(t); lw = std::max(lw, TextW(t, 11.f, true)); }
     if ((int)rows.size() > n) ln.push_back(L"+" + std::to_wstring((int)rows.size() - n) + L" more");
-    float w = std::min(mw - 16.f, lw + 28.f), h = 8.f + 16.f * ln.size(), x = mx + mw - w - 8.f, y = my + 8.f;
+    float w = std::min(std::min(mw - 16.f, mw * 0.36f), lw + 28.f), h = 8.f + 16.f * ln.size(), x = mx + mw - w - 8.f, y = my + 8.f;
+    if (y + h > my + mh - 8.f) h = std::max(24.f, my + mh - 8.f - y);
     SolidBrush bg(Color(220, 16, 18, 22)); g.FillRectangle(&bg, x, y, w, h); Pen edge(Color(255, 220, 224, 230), 1.f); g.DrawRectangle(&edge, x, y, w, h);
     FontFamily ff(L"Segoe UI"); Font f(&ff, 11.f, FontStyleBold, UnitPixel);
     for (size_t i = 0; i < ln.size(); i++) { float ry = y + 4.f + 16.f * i;

@@ -94,7 +94,7 @@ static void DrawEolBanner(Graphics& g, MapDef* m, float mx, float my, float mw) 
     g.DrawString(EOL_WIP, -1, &f, RectF(box.X + 8.f, box.Y + 4.f, box.Width - 12.f, 20.f), nullptr, &tx);
 }
 static void QuestSyncApply(int c) {
-    if (c != 0 && c != 1) return;   // regular tasks belong on PvE and PvP; Season 2 list stays as it is
+    if (c < 0 || c > 2) return;   // the same live tarkov.dev ids are on the seasonal feed too; temporary Season 2 quests stay
     QCat& k = g_qc[c];
     for (int i = 0; i < QUEST_ADD_N; i++) {
         bool have = false; for (auto& q : k.q) if (q.taskId == QUEST_ADD[i].taskId) { have = true; break; }
@@ -158,8 +158,9 @@ static int MapSyncSelfTest(const std::wstring& outdir) {
         C(n == 1, std::wstring(L"quest sync adds A Familiar Face once on ") + g_qc[c].label);
         C(!hasWs || ws, std::wstring(L"Work Smarter mentions End of the Line on ") + g_qc[c].label);
     }
-    int seasonBefore = (int)g_qc[2].q.size(); QuestSyncApply(2);
-    C((int)g_qc[2].q.size() == seasonBefore, L"quest sync leaves the PvP Seasonal list unchanged");
+    if (!g_qc[2].loaded) QLoad(2); else QuestSyncApply(2);
+    int seasonNew = 0; for (auto& q : g_qc[2].q) if (q.taskId == L"6a763df2161e4b45b1015663") seasonNew++;
+    C(seasonNew == 1, L"season quest sync adds a live tarkov.dev id once and keeps temporary Season 2 quests");
     C(WS_ZONES_N >= 1, L"Work Smarter includes an End of the Line zone");
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; }
