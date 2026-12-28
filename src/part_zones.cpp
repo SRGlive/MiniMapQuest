@@ -124,10 +124,10 @@ static bool SaveOwnZones(const MapDef& m, std::wstring* err) {
 // ---- rendering
 static void ZoneScreenPts(MapDef* m, const std::vector<ZPt>& pts, float mx, float my, double sc, double u0, double v0, std::vector<PointF>& out) {
     out.clear();
-    for (auto& p : pts) { double u, v; ToImg(*m, p.x, p.z, u, v); out.push_back(PointF((float)(mx + (u - u0) * sc), (float)(my + (v - v0) * sc))); }
+    for (auto& p : pts) { double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); out.push_back(PointF(sx, sy)); }
 }
 static void ZoneCircleRect(MapDef* m, const ZPt& c, double r, float mx, float my, double sc, double u0, double v0, RectF& rc, PointF& cc) {
-    double u, v; ToImg(*m, c.x, c.z, u, v); cc = PointF((float)(mx + (u - u0) * sc), (float)(my + (v - v0) * sc));
+    double u, v; ToImg(*m, c.x, c.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); cc = PointF(sx, sy);
     double u1, v1, u2, v2; ToImg(*m, c.x + r, c.z, u1, v1); ToImg(*m, c.x, c.z + r, u2, v2);
     float rx = (float)(hypot(u1 - u, v1 - v) * sc), ry = (float)(hypot(u2 - u, v2 - v) * sc);
     rc = RectF(cc.X - rx, cc.Y - ry, 2 * rx, 2 * ry);
@@ -178,7 +178,13 @@ static void ZoneDrawOne(Graphics& g, MapDef* m, const MapZone& z, float mx, floa
 static void ZonesDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0) {
     if (!m || !LyOn(LY_ZONES) || m->zones.empty()) return;
     GraphicsState st = g.Save(); g.SetSmoothingMode(SmoothingModeAntiAlias);
-    for (auto& z : m->zones) if (ZoneVisibleOn(m, z)) ZoneDrawOne(g, m, z, mx, my, sc, u0, v0, true);
+    for (auto& z : m->zones) if (ZoneVisibleOn(m, z)) {
+        if (g_miniPass == 2) { ZStyle s = ZoneStyle(z.preset); float k = std::clamp(g_mkScale, 0.6f, 2.f); std::vector<PointF> sp; RectF cr; PointF cc;
+            if (z.shape == ZN_CIRCLE) { if (z.pts.empty()) continue; ZoneCircleRect(m, z.pts[0], z.r, mx, my, sc, u0, v0, cr, cc); }
+            else { if (z.pts.size() < 3) continue; ZoneScreenPts(m, z.pts, mx, my, sc, u0, v0, sp); }
+            ZonePill(g, z.label, ZoneLabelAnchor(z, sp, cc), z.preset, k); }
+        else ZoneDrawOne(g, m, z, mx, my, sc, u0, v0, g_miniPass != 1);
+    }
     g.Restore(st);
 }
 static void ZoneHint(Graphics& g, const std::wstring& t) {

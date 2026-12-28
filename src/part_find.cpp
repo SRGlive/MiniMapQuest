@@ -249,7 +249,7 @@ static void SosDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, 
     for (int k = n - 1; k >= 0; k--) {
         int i = g_sosHits[k]; if (i < 0 || i >= (int)m->pts.size()) continue;
         auto& p = m->pts[i]; bool fade = false; if (!SosFloorFade(m, p, fade)) continue;
-        double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
+        double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy);
         bool best = k == 0; int tier = k < (int)g_sosTier.size() ? g_sosTier[k] : SosChanceTier(g_sos, p);
         float R = best ? (mini ? 10.f : 14.f) : (mini ? 6.f : 9.f);
         BYTE a = fade ? 90 : 255;
@@ -267,7 +267,7 @@ static void FindDrawHits(Graphics& g, MapDef* m, float mx, float my, double sc, 
         int i = hits[k]; double wx = 0, wz = 0;
         if (btr) { if (i < 0 || i >= (int)m->pois.size() || m->pois[i].kind != P_BTR) continue; wx = m->pois[i].x; wz = m->pois[i].z; }
         else { if (i < 0 || i >= (int)m->pts.size()) continue; wx = m->pts[i].x; wz = m->pts[i].z; }
-        double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc);
+        double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy);
         bool best = k == 0; float R = best ? (mini ? 10.f : 14.f) : (mini ? 6.f : 9.f);
         Color col = best ? Color(255, 255, 196, 40) : Color(170, 255, 186, 70);
         if (best) { Pen glow(Color(90, 255, 180, 40), mini ? 6.f : 8.f); g.DrawEllipse(&glow, sx - R - 3, sy - R - 3, 2 * (R + 3), 2 * (R + 3)); }

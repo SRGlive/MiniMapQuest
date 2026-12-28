@@ -255,7 +255,7 @@ static void RouteOnJoin() {
 
 // ---- drawing
 static void RouteScreenPts(MapDef* m, const std::vector<RPt>& pts, float mx, float my, double sc, double u0, double v0, std::vector<PointF>& out) {
-    out.clear(); for (auto& p : pts) { double u, v; ToImg(*m, p.x, p.z, u, v); out.push_back(PointF((float)(mx + (u - u0) * sc), (float)(my + (v - v0) * sc))); }
+    out.clear(); for (auto& p : pts) { double u, v; ToImg(*m, p.x, p.z, u, v); float sx = (float)(mx + (u - u0) * sc), sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); out.push_back(PointF(sx, sy)); }
 }
 static void RouteChevron(Graphics& g, PointF a, PointF b, Color col, float k) {
     float dx = b.X - a.X, dy = b.Y - a.Y, l = sqrtf(dx * dx + dy * dy); if (l < 18.f * k) return;
@@ -284,6 +284,7 @@ static void RouteDrawOne(Graphics& g, MapDef* m, const MapRoute& r, float mx, fl
         SolidBrush b(col); g.FillEllipse(&b, sp[i].X - rad, sp[i].Y - rad, 2 * rad, 2 * rad);
         Pen w(Color(255, 255, 255, 255), 1.2f * k); g.DrawEllipse(&w, sp[i].X - rad, sp[i].Y - rad, 2 * rad, 2 * rad);
         std::wstring lab = r.pts[i].label; if (lab.empty() && i == 0) lab = r.name; if (lab.empty() && i + 1 == sp.size()) lab = r.name;
+        if (g_miniPass == 1) continue;
         if (!lab.empty() && !slim) Text(g, lab, sp[i].X + rad + 3, sp[i].Y - 8 * k, 11.f * std::max(0.85f, k), col, true);
         else if (!lab.empty() && slim && (i == 0 || i + 1 == sp.size() || !r.pts[i].label.empty())) Text(g, lab, sp[i].X + rad + 2, sp[i].Y - 7, 9.f, col, true);
     }

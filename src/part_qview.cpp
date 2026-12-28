@@ -113,7 +113,7 @@ static void QCenterText(Graphics& g, const std::wstring& s, float x, float y, fl
 // Draws the highlight into any view (main window: labels, banner, list; mini HUD: markers only).
 static void QuestDrawOverlay(Graphics& g, MapDef* m, double u0, double v0, double sc, float mx, float my, float mw, float mh, bool full) {
     if (!g_qv.on || !m || m->key != g_qv.map) { if (full) g_qv.banner = RectF(); return; }
-    auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); };
+    auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); };
     auto in = [&](float x, float y, float pad) { return x >= mx - pad && x <= mx + mw + pad && y >= my - pad && y <= my + mh + pad; };
     float k = (full ? 1.f : 0.75f) * LySz(LY_QUESTS); const Color QVCs = LyCol(LY_QUESTS, QVC);   // v0.5.0 Layers: quest highlight size / colour
     auto Off = [&](const QLoc& L) { return L.hasY && OffFloor(m, L.x, L.y, L.z); };   // spot on another floor than the one shown: faded
@@ -223,7 +223,7 @@ static void QuestPinDropKey(int cat, const std::wstring& key) {
 static void QuestPinDropDone(int cat, const Quest& q) { QuestPinDropKey(cat, q.id); if (!q.taskId.empty()) QuestPinDropKey(cat, q.taskId); }
 static void QuestPinDraw(Graphics& g, MapDef* m, double u0, double v0, double sc, float mx, float my, float mw, float mh, bool full) {
     if (!m || !LyOn(LY_QUESTS)) return; std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(m->key, rows, spots); if (rows.empty()) return;
-    auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); };
+    auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); };
     float k = (full ? 1.f : 0.72f) * LySz(LY_QUESTS);
     for (auto& s : spots) { float x, y; S(s.x, s.z, x, y); bool off = s.hasY && OffFloor(m, s.x, s.y, s.z); Color c = off ? Color((BYTE)(s.col.GetA() * 0.35f), s.col.GetR(), s.col.GetG(), s.col.GetB()) : s.col;
         if (s.outline.size() >= 3) { std::vector<PointF> p; for (auto& q : s.outline) { float px, py; S(q.first, q.second, px, py); p.push_back(PointF(px, py)); }
