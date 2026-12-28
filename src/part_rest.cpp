@@ -362,6 +362,7 @@ static void UntarIcon(Graphics& g, int t, float x, float y, Color col);
 static int UntarCount(const MapDef* m, int t);
 static int UntarSelfTest(const std::wstring& outdir, const std::wstring& freshJson);
 static const int B_UNTAR = 1166;   // Spawns menu: UNTAR Spawns checkbox
+static const int B_PADLOCKS = 1167;   // POI menu: Padlocks checkbox, same switch as Layers > Padlocks
 // ================================================================ v0.5.0 layer styles (Layers panel): on/off, size, colour per map element type, saved in [layer_styles]
 // colour "default" = the built-in colours (exactly as up to 0.4.3); size 1.0 = built-in size. Defaults = how 0.4.3 looks (facing arrow + party off).
 enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_ZONES, LY_ROUTES, LY_UNTAR, LY_PADLOCKS, LY_COUNT };   // v0.9.2 LY_UNTAR; LY_ROUTES planned routes; LY_PADLOCKS tarkov.dev padlocks
@@ -489,7 +490,13 @@ static void DrawPoiIcon0(Graphics& g, int kind, float x, float y, Color c) {
     case P_BTR: { g.FillRectangle(&b, x - 6.f, y - 3.5f, 12.f, 7.f); g.DrawRectangle(&k, x - 6.f, y - 3.5f, 12.f, 7.f); SolidBrush kb(Color(255, 40, 30, 10)); g.FillEllipse(&kb, x - 4.5f, y + 1.f, 3.f, 3.f); g.FillEllipse(&kb, x + 1.5f, y + 1.f, 3.f, 3.f); break; }
     case P_SPAWN: { Pen o(Color(255, 0, 0, 0), 3.2f), p(c, 1.6f); g.DrawEllipse(&o, x - 3.5f, y - 3.5f, 7.f, 7.f); g.DrawEllipse(&p, x - 3.5f, y - 3.5f, 7.f, 7.f); break; }
     case P_DOOR: { g.FillRectangle(&b, x - 3.5f, y - 5.f, 7.f, 10.f); g.DrawRectangle(&k, x - 3.5f, y - 5.f, 7.f, 10.f); SolidBrush kb(Color(255, 40, 20, 0)); g.FillEllipse(&kb, x + 0.5f, y - 0.5f, 2.f, 2.f); break; }
-    case P_PADLOCK: { g.FillRectangle(&b, x - 4.f, y - 1.f, 8.f, 6.5f); g.DrawRectangle(&k, x - 4.f, y - 1.f, 8.f, 6.5f); Pen sh(c, 1.6f); g.DrawArc(&sh, x - 2.6f, y - 5.4f, 5.2f, 5.4f, 200.f, 140.f); SolidBrush kb(Color(255, 40, 24, 0)); g.FillEllipse(&kb, x - 1.1f, y + 1.1f, 2.2f, 2.2f); break; }
+    case P_PADLOCK: { Color gold(255, 255, 214, 48); SolidBrush gb(gold); Pen halo(Color(255, 0, 0, 0), 1.f); Pen sh(gold, 1.f);
+        SmoothingMode sm = g.GetSmoothingMode(); g.SetSmoothingMode(SmoothingModeNone);
+        Pen shHalo(Color(255, 0, 0, 0), 2.4f); g.DrawArc(&shHalo, x - 2.4f, y - 4.8f, 4.8f, 4.4f, 200.f, 140.f);
+        g.DrawArc(&sh, x - 2.4f, y - 4.8f, 4.8f, 4.4f, 200.f, 140.f);
+        g.FillRectangle(&gb, x - 3.5f, y - 0.5f, 7.f, 6.f); g.DrawRectangle(&halo, x - 3.5f, y - 0.5f, 7.f, 6.f);
+        SolidBrush kb(Color(255, 40, 24, 0)); g.FillRectangle(&kb, x - 0.5f, y + 1.5f, 1.f, 2.f);
+        g.SetSmoothingMode(sm); break; }
     default: { SolidBrush kb(Color(255, 0, 0, 0)); g.FillEllipse(&kb, x - 2.5f, y - 2.5f, 5.f, 5.f); g.FillEllipse(&b, x - 1.6f, y - 1.6f, 3.2f, 3.2f); }
     }
 }
@@ -744,8 +751,8 @@ static std::vector<Btn> Buttons(int W, int H, MapDef* m, int* footOut = nullptr)
     if (QuestViewActive()) add(B_QCLEAR, L"\u2715 Clear quest", L"Clear the quest highlight (also Esc, clicking the QUEST banner, or picking the same quest again). The track is saved first; pins and track are kept.", Color(255, 255, 90, 200), true);
     int non = 0; for (int i = 0; i < L_COUNT; i++) if ((g_layers >> i) & 1) non++;
     add(B_LOOT, L"Loot " + std::to_wstring(non) + L"/" + std::to_wstring(L_COUNT) + L" \u25B4", L"Loot layers: one checkbox per loot type, plus All / None", Color(255, 255, 196, 0), g_menu == 1 || non > 0);
-    int pon = 0; for (int i : {0, 1, 2, 3, 4, 6}) if ((g_poi >> i) & 1) pon++;
-    add(B_POI, L"POI " + std::to_wstring(pon) + L"/6 \u25B4", L"Points of interest: label tiers T1/T2/T3, exits, BTR stops, locked doors", Color(255, 255, 236, 190), g_menu == 2 || pon > 0);
+    int pon = 0; for (int i : {0, 1, 2, 3, 4, 6}) if ((g_poi >> i) & 1) pon++; if (LyOn(LY_PADLOCKS)) pon++;
+    add(B_POI, L"POI " + std::to_wstring(pon) + L"/7 \u25B4", L"Points of interest: label tiers T1/T2/T3, exits, BTR stops, locked doors, padlocks", Color(255, 255, 236, 190), g_menu == 2 || pon > 0);
     { int son = 0, first = -1; for (int c : SPPRIO) if (SpOn(c)) { son++; if (first < 0) first = c; }
       if (LyOn(LY_UNTAR)) son++;
       add(B_SPAWNS, L"Spawns " + std::to_wstring(son) + L"/" + std::to_wstring((int)SP_COUNT + 1) + L" \u25B4", L"Spawn points by type (tarkov.dev): PMC, Player Scav, AI Scav, Sniper, Boss, Other AI, UNTAR - one checkbox each",
@@ -1043,11 +1050,12 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         int extN = 0; if (m) for (auto& p : m->pois) if ((p.kind == P_EXIT || p.kind == P_TRANSIT) && ExtPassFilter(p)) extN++;
         int counts[6] = {CountPoi(m, P_PLACE, 1), CountPoi(m, P_PLACE, 2), CountPoi(m, P_PLACE, 3), extN, CountPoi(m, P_BTR), CountPoi(m, P_DOOR)};
         static const int icon[6] = {-2, -3, -4, 100 + P_EXIT, 100 + P_BTR, 100 + P_DOOR};
-        float pw = 260, ph = 30 + 7 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
+        float pw = 260, ph = 30 + 8 * rh + 10, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         { auto sel = ExtSelAll(m); std::wstring lab = sel.empty() ? L"none" : sel.size() == 1 ? sel[0]->text : (std::to_wstring(sel.size()) + L" selected");
-          v.push_back({B_EXTPICK, RectF(px + 6, py + 32 + 6 * rh, pw - 12, rh - 1), L"Extract: " + lab + L"  \u25B8", L"", Color(255, 90, 255, 120), false, -6}); }   // v0.5.8
+          v.push_back({B_EXTPICK, RectF(px + 6, py + 32 + 7 * rh, pw - 12, rh - 1), L"Extract: " + lab + L"  \u25B8", L"", Color(255, 90, 255, 120), false, -6}); }   // v0.5.8
         for (int k = 0; k < 6; k++) { Color c = k < 3 ? (k == 0 ? Color(255, 255, 240, 205) : k == 1 ? Color(255, 220, 228, 238) : Color(255, 180, 192, 205)) : PCOL[k == 3 ? P_EXIT : k == 4 ? P_BTR : P_DOOR];
             v.push_back({B_MPOI0 + bits[k], RectF(px + 6, py + 30 + k * rh, pw - 12, rh - 1), std::wstring(names[k]) + L"  " + std::to_wstring(counts[k]), L"", c, ((g_poi >> bits[k]) & 1) != 0, icon[k]}); }
+        v.push_back({B_PADLOCKS, RectF(px + 6, py + 30 + 6 * rh, pw - 12, rh - 1), L"Padlocks  " + std::to_wstring(CountPoi(m, P_PADLOCK)), L"Padlocks from tarkov.dev. Same switch as Layers > Padlocks.", Color(255, 255, 214, 48), LyOn(LY_PADLOCKS), 100 + P_PADLOCK});
     }
     return v;
 }
@@ -1295,7 +1303,7 @@ template <class SF> static void DrawPois(Graphics& g, MapDef* m, SF S, int W, in
             if (p.kind == P_PLACE) { int t = p.tier - 1; if (!g_slimPins && g_zoom <= 1 && t > 0) continue; Label(p.text, x, y, TSZ[t][zi] * lz, LyCol(LY_POI, TC[t]), t == 0, true, t == 0); continue; }
             if (p.kind == P_SPAWN) { int c = SpVis(p); if (c < 0 || (c != SP_BOSS && c != SP_OTHER && g_zoom < 4)) continue;   // boss / other AI names always, other spawn types only when zoomed in
                 Label(SpLabel(p, c), x + 8 * lz, y, (zi ? 11.f : 10.f) * lz, LyCol(LY_SPAWNS, SPCOL[c]), c == SP_BOSS, false, false); continue; }
-            if (!g_slimPins && g_zoom <= 1 && (p.kind == P_EXIT || p.kind == P_TRANSIT || p.kind == P_DOOR || p.kind == P_PADLOCK)) continue;   // zoomed out: icons only, labels wait until zoom 2
+            if (!g_slimPins && g_zoom <= 1 && (p.kind == P_EXIT || p.kind == P_TRANSIT || p.kind == P_DOOR)) continue;   // zoomed out: icons only; padlock labels stay so the tiny icons can be found
             float sz = p.kind == P_DOOR || p.kind == P_SPAWN || p.kind == P_PADLOCK ? (zi ? 11.f : 10.f) : (zi ? 12.f : 11.f);
             std::wstring lab = p.text;
             if (p.kind == P_PADLOCK && !m->floors.empty()) lab += L" - " + FloorName(m, p.fl);
@@ -3057,6 +3065,7 @@ static void OnButton(int id) {
     if (id == B_MAP) { g_menu = g_menu == 6 ? 0 : 6; WatchOutside(); Present(); return; }
     if (id >= B_MSPAWN0 && id < B_MSPAWN0 + SP_COUNT) { TogglePoi(SP_SHIFT + id - B_MSPAWN0); return; }
     if (id == B_UNTAR) { g_ly[LY_UNTAR].on = !g_ly[LY_UNTAR].on; SaveLayerStyle(LY_UNTAR); Present(); if (g_mini) PresentMini(); return; }   // v0.9.2
+    if (id == B_PADLOCKS) { g_ly[LY_PADLOCKS].on = !g_ly[LY_PADLOCKS].on; SaveLayerStyle(LY_PADLOCKS); Present(); if (g_mini) PresentMini(); return; }
     if (id == B_SPALL || id == B_SPNONE) { g_poi = (g_poi & ~SP_ALLMASK) | (id == B_SPALL ? SP_ALLMASK : 0); g_ly[LY_UNTAR].on = id == B_SPALL; SaveLayerStyle(LY_UNTAR); SaveState(); Present(); if (g_mini) PresentMini(); return; }   // v0.9.2: All / None include UNTAR Spawns
     if (id >= B_SPNAME0 && id < B_SPNAME0 + 64) { MapDef* sm = FindMap(CurMap()); auto bn = SpNameList(sm, SP_BOSS), on = SpNameList(sm, SP_OTHER); bn.insert(bn.end(), on.begin(), on.end()); int k = id - B_SPNAME0;   // v0.5.9
         if (k < (int)bn.size()) { SpHideLoad(); std::wstring n = Lower(bn[k]); if (g_spHide.count(n)) g_spHide.erase(n); else g_spHide.insert(n); SpHideSave(); Log(L"spawn %ls: %ls", bn[k].c_str(), g_spHide.count(n) ? L"hidden" : L"shown"); }

@@ -124,6 +124,17 @@ static int MapSyncSelfTest(const std::wstring& outdir) {
         total += n; wchar_t b[160]; swprintf(b, 160, L"%ls padlocks %d (expect %d)", e.key, n, e.n); C(m && n == e.n, b);
     }
     C(total == 201, L"201 padlocks across the 10 maps");
+    { MapDef* w = FindMap(L"woods"); int inside = 0, n = 0;
+      if (w && w->img) for (auto& p : w->pois) if (p.kind == P_PADLOCK) { n++; double u, v; ToImg(*w, p.x, p.z, u, v); if (u > 0 && v > 0 && u < w->img->GetWidth() && v < w->img->GetHeight()) inside++; }
+      C(w && n == 13 && inside == 13, L"all 13 Woods padlocks project inside the Woods map image");
+      int oldMenu = g_menu; bool oldCol = g_collapsed; g_collapsed = false; g_menu = 2; RectF panel; auto poi = MenuItems(1400, 900, w, panel); bool row = false, lit = false;
+      for (auto& b : poi) if (b.label.rfind(L"Padlocks", 0) == 0) { row = true; lit = b.lit; }
+      C(row && lit == LyOn(LY_PADLOCKS), L"POI menu has a Padlocks row synced with the Padlocks layer");
+      bool was = g_ly[LY_PADLOCKS].on; g_ly[LY_PADLOCKS].on = false; poi = MenuItems(1400, 900, w, panel); bool off = false; for (auto& b : poi) if (b.label.rfind(L"Padlocks", 0) == 0) off = !b.lit;
+      g_ly[LY_PADLOCKS].on = was; g_menu = 7; g_curW = 1920; g_curH = 1080; auto ly = MenuItems(1920, 1080, w, panel); bool lyr = false, lyrIn = false;
+      for (auto& b : ly) if (b.label == L"Padlocks") { lyr = true; lyrIn = b.r.Y >= panel.Y - 0.5f && b.r.GetBottom() <= panel.GetBottom() + 0.5f && b.r.Y >= 0 && b.r.GetBottom() <= 1080; }
+      C(off && lyr && lyrIn, L"Padlocks toggle turns off with the layer, and Layers still lists Padlocks inside the 1080p panel");
+      g_menu = oldMenu; g_collapsed = oldCol; }
     MapDef* lh = FindMap(L"lighthouse");
     int vex = 0, path = 0, passage = 0, exits = 0;
     if (lh) for (auto& p : lh->pois) if (p.kind == P_EXIT) { exits++; if (p.text.find(L"UN Road to Reserve V-Ex") != std::wstring::npos) vex++; if (p.text == L"Path to Shoreline (PMC)") path++; if (p.text.find(L"Passage to Shoreline") != std::wstring::npos) passage++; }
