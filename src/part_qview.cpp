@@ -155,6 +155,105 @@ static void QuestDrawOverlay(Graphics& g, MapDef* m, double u0, double v0, doubl
         for (size_t i = 0; i < ln.size(); i++) { bool dn = i < (size_t)n && g_qv.objs[i].done; SolidBrush tb(dn ? Color(255, 160, 160, 170) : Color(255, 240, 225, 245)); g.DrawString(ln[i].c_str(), -1, &f, RectF(x + 8, y + 3 + 15.f * i, w - 12, 15), &sf, &tb); } }
 }
 static void QuestDrawMain(Graphics& g, MapDef* m, float mx, float my, float mw, float mh) { QuestDrawOverlay(g, m, g_vU0, g_vV0, g_vSc, mx, my, mw, mh, true); }
+
+// ---------------------------------------------------------------- pinned quests (Quest Stacker): stay across screenshots, raids and restarts
+struct QPinRec { int cat = 0; std::wstring key; };
+static std::vector<QPinRec> g_qPins;
+static bool g_qPinsLoaded = false;
+static const Color QPIN_COL[8] = {
+    Color(255, 255, 60, 200), Color(255, 0, 196, 255), Color(255, 255, 176, 32), Color(255, 64, 220, 96),
+    Color(255, 255, 96, 48), Color(255, 72, 120, 255), Color(255, 255, 214, 64), Color(255, 255, 120, 184) };
+static std::wstring QuestPinKeyOf(const Quest& q) { return q.taskId.empty() ? q.id : q.taskId; }
+static bool QuestPinSame(const QPinRec& p, int cat, const Quest& q) { return p.cat == cat && (p.key == q.id || (!q.taskId.empty() && p.key == q.taskId)); }
+static void QuestPinsSave() {
+    std::wstring s; for (auto& p : g_qPins) { if (!s.empty()) s += L";"; s += std::to_wstring(p.cat) + L":" + p.key; }
+    IniSet(L"quests", L"pinned", s);
+}
+static void QuestPinsLoad() {
+    if (g_qPinsLoaded) return; g_qPinsLoaded = true; g_qPins.clear();
+    std::wstring s = IniGet(g_ini, L"quests", L"pinned", L""); size_t a = 0;
+    while (a < s.size()) { size_t e = s.find(L';', a); std::wstring tok = s.substr(a, e == std::wstring::npos ? std::wstring::npos : e - a); a = e == std::wstring::npos ? s.size() : e + 1;
+        size_t c = tok.find(L':'); if (c == std::wstring::npos || c == 0) continue; int cat = _wtoi(tok.substr(0, c).c_str()); std::wstring key = tok.substr(c + 1);
+        if (cat < 0 || cat > 2 || key.empty()) continue; g_qPins.push_back({cat, key}); }
+}
+static Quest* QuestPinFind(const QPinRec& p) { if (p.cat < 0 || p.cat > 2) return nullptr; for (auto& q : g_qc[p.cat].q) if (q.id == p.key || q.taskId == p.key) return &q; return nullptr; }
+static bool QuestOnMap(const Quest& q, const std::wstring& mapKey) {
+    std::wstring s = q.map; size_t a = 0;
+    while (a <= s.size()) { size_t e = s.find(L',', a); std::wstring part = QTrim(s.substr(a, e == std::wstring::npos ? std::wstring::npos : e - a));
+        if (QuestMapKey(part) == mapKey) return true; if (e == std::wstring::npos) break; a = e + 1; }
+    return false;
+}
+static bool QuestLocReal(const QLoc& L) { return !(L.outline.empty() && fabs(L.x) < 1e-4 && fabs(L.z) < 1e-4); }
+struct QPinSpot { int num; Color col; std::wstring quest, obj; double x, y, z; bool hasY, zone; std::vector<std::pair<double, double>> outline; };
+struct QPinRow { int num; Color col; std::wstring name; bool markers; };
+static void QuestPinsSweep() {
+    QuestPinsLoad(); QEnsureLoaded(); bool dirty = false;
+    for (size_t i = 0; i < g_qPins.size();) { Quest* q = QuestPinFind(g_qPins[i]); if (q && QStatusIdx(q->status) == 3) { g_qPins.erase(g_qPins.begin() + (ptrdiff_t)i); dirty = true; } else i++; }
+    if (dirty) QuestPinsSave();
+}
+static void QuestPinsFor(const std::wstring& mapKey, std::vector<QPinRow>& rows, std::vector<QPinSpot>& spots) {
+    rows.clear(); spots.clear(); QuestPinsSweep(); int n = 0;
+    for (auto& p : g_qPins) { Quest* q = QuestPinFind(p); if (!q || QStatusIdx(q->status) == 3) continue;
+        const QLTask* T = QLTaskOf(p.cat, *q); std::vector<QPinSpot> add; bool on = QuestOnMap(*q, mapKey);
+        if (T) for (auto& O : T->objs) { std::wstring obj = O.label.empty() ? O.type : O.label;
+            for (size_t i = 0; i < q->objs.size(); i++) if (!O.id.empty() && q->objs[i].taskObjId == O.id) { obj = q->objs[i].text; break; }
+            for (auto& L : O.locs) if (L.map == mapKey && QuestLocReal(L)) { on = true; QPinSpot s; s.quest = q->name; s.obj = obj.empty() ? L"Objective" : obj; s.x = L.x; s.y = L.y; s.z = L.z; s.hasY = L.hasY; s.zone = L.zone; s.outline = L.outline; add.push_back(s); } }
+        if (!on) continue; n++; Color col = QPIN_COL[(n - 1) % 8];
+        rows.push_back({n, col, q->name, !add.empty()});
+        for (auto& s : add) { s.num = n; s.col = col; spots.push_back(s); } }
+}
+static bool QuestPinOn(int cat, const Quest& q) { QuestPinsLoad(); for (auto& p : g_qPins) if (QuestPinSame(p, cat, q)) return true; return false; }
+static void QuestPinSet(int cat, int qi, bool on) {
+    if (cat < 0 || cat > 2 || qi < 0 || qi >= (int)g_qc[cat].q.size()) return; Quest& q = g_qc[cat].q[qi]; QuestPinsLoad();
+    if (on && QStatusIdx(q.status) == 3) return;
+    std::wstring key = QuestPinKeyOf(q); bool have = false;
+    for (size_t i = 0; i < g_qPins.size();) { if (QuestPinSame(g_qPins[i], cat, q)) { have = true; if (!on) { g_qPins.erase(g_qPins.begin() + (ptrdiff_t)i); continue; } } i++; }
+    if (on && !have) g_qPins.push_back({cat, key});
+    if (on == have && on) return; QuestPinsSave(); if (g_hwnd) { Present(); if (g_mini) PresentMini(); }
+    Log(L"quest pin: \"%ls\" %ls", q.name.c_str(), on ? L"pinned" : L"unpinned");
+}
+static void QuestPinClear() { QuestPinsLoad(); g_qPins.clear(); QuestPinsSave(); if (g_hwnd) { Present(); if (g_mini) PresentMini(); } Log(L"quest pin: cleared"); }
+static void QuestPinDropKey(int cat, const std::wstring& key) {
+    if (key.empty()) return; QuestPinsLoad(); size_t n = g_qPins.size();
+    g_qPins.erase(std::remove_if(g_qPins.begin(), g_qPins.end(), [&](const QPinRec& p) { return p.cat == cat && p.key == key; }), g_qPins.end());
+    if (g_qPins.size() != n) { QuestPinsSave(); if (g_hwnd) { Present(); if (g_mini) PresentMini(); } }
+}
+static void QuestPinDropDone(int cat, const Quest& q) { QuestPinDropKey(cat, q.id); if (!q.taskId.empty()) QuestPinDropKey(cat, q.taskId); }
+static void QuestPinDraw(Graphics& g, MapDef* m, double u0, double v0, double sc, float mx, float my, float mw, float mh, bool full) {
+    if (!m || !LyOn(LY_QUESTS)) return; std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(m->key, rows, spots); if (rows.empty()) return;
+    auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); };
+    float k = (full ? 1.f : 0.72f) * LySz(LY_QUESTS);
+    for (auto& s : spots) { float x, y; S(s.x, s.z, x, y); bool off = s.hasY && OffFloor(m, s.x, s.y, s.z); Color c = off ? Color((BYTE)(s.col.GetA() * 0.35f), s.col.GetR(), s.col.GetG(), s.col.GetB()) : s.col;
+        if (s.outline.size() >= 3) { std::vector<PointF> p; for (auto& q : s.outline) { float px, py; S(q.first, q.second, px, py); p.push_back(PointF(px, py)); }
+            SolidBrush fb(Color(off ? 28 : 50, c.GetR(), c.GetG(), c.GetB())); g.FillPolygon(&fb, p.data(), (INT)p.size()); Pen op(c, 1.6f * k); g.DrawPolygon(&op, p.data(), (INT)p.size()); }
+        float r = 11.f * k; QDiamond(g, x, y, r, c, off ? 0.35f : 1.f); QCenterText(g, std::to_wstring(s.num), x, y + 0.5f, 10.f * k, Color(off ? 90 : 255, 255, 255, 255)); }
+    if (!full) return;
+    int n = std::min((int)rows.size(), 8); float lw = 0; std::vector<std::wstring> ln;
+    for (int i = 0; i < n; i++) { std::wstring t = std::to_wstring(rows[i].num) + L"  " + rows[i].name + (rows[i].markers ? L"" : L"  (no map spot)"); if (t.size() > 42) t = t.substr(0, 40) + L".."; ln.push_back(t); lw = std::max(lw, TextW(t, 11.f, true)); }
+    if ((int)rows.size() > n) ln.push_back(L"+" + std::to_wstring((int)rows.size() - n) + L" more");
+    float w = std::min(mw - 16.f, lw + 28.f), h = 8.f + 16.f * ln.size(), x = mx + mw - w - 8.f, y = my + 8.f;
+    SolidBrush bg(Color(220, 16, 18, 22)); g.FillRectangle(&bg, x, y, w, h); Pen edge(Color(255, 220, 224, 230), 1.f); g.DrawRectangle(&edge, x, y, w, h);
+    FontFamily ff(L"Segoe UI"); Font f(&ff, 11.f, FontStyleBold, UnitPixel);
+    for (size_t i = 0; i < ln.size(); i++) { float ry = y + 4.f + 16.f * i;
+        if (i < (size_t)n) { SolidBrush cb(rows[i].col); g.FillRectangle(&cb, x + 6.f, ry + 2.f, 10.f, 10.f); }
+        SolidBrush tb(Color(255, 245, 245, 248)); g.DrawString(ln[i].c_str(), -1, &f, PointF(x + 20.f, ry), &tb); }
+}
+static bool QuestPinHover(MapDef* m, double u0, double v0, double sc, float mx, float my, float x, float y, std::wstring& txt, double& wx, double& wz) {
+    if (!m || !LyOn(LY_QUESTS)) return false; std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(m->key, rows, spots);
+    double best = 12.0 * 12.0; const QPinSpot* hit = nullptr;
+    for (auto& s : spots) { double u, v; ToImg(*m, s.x, s.z, u, v); double dx = mx + (u - u0) * sc - x, dy = my + (v - v0) * sc - y; double d = dx * dx + dy * dy; if (d < best) { best = d; hit = &s; } }
+    if (!hit) return false; txt = std::to_wstring(hit->num) + L"  " + hit->quest + L" — " + hit->obj;
+    if (!m->floors.empty()) { int fi = hit->hasY ? FloorAt(*m, hit->x, hit->y, hit->z) : -1; txt += L" — " + FloorHoverCode(m, fi); }
+    wx = hit->x; wz = hit->z; return true; }
+
+struct QPinView { int num = 0; int rgb = 0; std::wstring name; bool legendOnly = false; int markers = 0; std::wstring tip; };
+static std::vector<QPinView> QuestPinViews(const std::wstring& mapKey) {
+    std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(mapKey, rows, spots); std::vector<QPinView> v;
+    for (auto& r : rows) { QPinView o; o.num = r.num; o.rgb = (r.col.GetR() << 16) | (r.col.GetG() << 8) | r.col.GetB(); o.name = r.name; o.legendOnly = !r.markers; int mk = 0;
+        for (auto& s : spots) if (s.num == r.num) { mk++; if (o.tip.empty()) o.tip = std::to_wstring(s.num) + L"  " + s.quest + L" — " + s.obj; } o.markers = mk; v.push_back(o); }
+    return v; }
+static int QuestPinCount() { QuestPinsLoad(); return (int)g_qPins.size(); }
+static void QuestPinsResetLoaded() { g_qPinsLoaded = false; g_qPins.clear(); }
 static bool QuestBannerHit(int x, int y) { return g_qv.on && LyOn(LY_QUESTS) && g_qv.banner.Width > 0 && g_qv.banner.Contains((REAL)x, (REAL)y); }
 // Short "where is it" text for the manager's details pane.
 static std::wstring QuestMapSummary(int cat, int qi) {
@@ -243,3 +342,50 @@ static int QuestMapSelfTest(const std::wstring& outdir, const std::function<void
                 CHECK(QuestViewActive() && g_qv.map == T2->maps[1] && CurMap() == T2->maps[1], L"clear: \"" + Q[q2].name + L"\" stays on when switching to " + T2->maps[1] + L" (objectives there)"); QuestViewEnd(L"self test", true); }
             g_trackDirOverride.clear(); g_manual = keepManual; g_pins.clear(); g_trk.clear(); g_qvMap.clear(); SyncPins(); } }
     QuestViewEnd(L"self test end", true); return 0; }
+
+static int QuestPinSelfTest(const std::wstring& outdir) {
+    QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\questpin_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
+    auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); Log(L"questpin %ls %ls", ok ? L"PASS" : L"FAIL", w.c_str()); };
+    std::wstring saved = IniGet(g_ini, L"quests", L"pinned", L"");
+    QEnsureLoaded(); QLLoad(1); auto& Q = g_qc[1].q; int a = -1, b = -1;
+    for (int i = 0; i < (int)Q.size(); i++) { const QLTask* T = QLTaskOf(1, Q[i]); if (!T || QLCount(T, L"customs") <= 0 || QLCount(T, L"woods") > 0) continue; if (a < 0) a = i; else if (Q[i].id != Q[a].id) { b = i; break; } }
+    C(a >= 0 && b >= 0, L"two Customs-only quests with locations are available to pin");
+    QuestPinsResetLoaded(); IniSet(L"quests", L"pinned", L""); QuestPinsLoad();
+    if (a >= 0 && b >= 0) {
+        QuestPinSet(1, a, true); QuestPinSet(1, b, true);
+        auto cu = QuestPinViews(L"customs"), wo = QuestPinViews(L"woods");
+        C(cu.size() == 2 && cu[0].num == 1 && cu[1].num == 2 && cu[0].rgb != cu[1].rgb, L"two pinned Customs quests are numbered 1 and 2 in different colours");
+        C(cu[0].markers > 0 && cu[1].markers > 0 && wo.empty(), L"markers stay on Customs and do not appear on Woods");
+        C(cu[0].tip.find(cu[0].name) != std::wstring::npos && cu[0].tip.find(L" — ") != std::wstring::npos, L"hover text carries the quest number, name and objective");
+        bool shown = false; QuestViewShow(1, a, L"customs", &shown); QuestViewEnd(L"new screenshot", true); QuestViewEnd(L"new raid / map in the EFT log", true);
+        C(!QuestViewActive() && QuestPinCount() == 2 && QuestPinViews(L"customs").size() == 2, L"pinned quests stay after a screenshot and a new raid; the preview highlight does not");
+        QuestPinsResetLoaded(); auto again = QuestPinViews(L"customs");
+        C(again.size() == 2 && again[0].name == Q[a].name && again[1].name == Q[b].name, L"pinned quest ids reload from [quests] pinned=");
+        std::wstring was = Q[a].status; Q[a].status = L"done"; QuestPinDropDone(1, Q[a]); auto left = QuestPinViews(L"customs");
+        C(left.size() == 1 && left[0].name == Q[b].name, L"marking a quest done unpins it");
+        Q[a].status = was;
+        MapDef* m = FindMap(L"customs");
+        if (m && !left.empty()) { std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(L"customs", rows, spots);
+            if (!spots.empty()) { double u, v; ToImg(*m, spots[0].x, spots[0].z, u, v); std::wstring tip; double wx, wz;
+                C(QuestPinHover(m, u, v, 1, 0, 0, 0, 0, tip, wx, wz) && tip.find(L" — ") != std::wstring::npos && (!m->floors.empty() ? tip.find(L"F") != std::wstring::npos || tip.find(L"UG") != std::wstring::npos : true), L"hover on a pinned marker includes the objective and a floor code"); } }
+    }
+    int base = (int)Q.size();
+    Quest none; none.id = L"pin-noloc"; none.name = L"No Coordinates"; none.map = L"Customs"; none.status = L"active"; none.taskId = L"pin-noloc"; Q.push_back(none);
+    QLTask zero; zero.name = L"Zero"; zero.maps.push_back(L"customs"); QLObj zo; QLoc zl; zl.map = L"customs"; zl.x = 0; zl.z = 0; zo.label = L"bogus"; zo.locs.push_back(zl); zero.objs.push_back(zo); g_ql[1][L"pin-zero"] = zero;
+    Quest zq; zq.id = L"pin-zero"; zq.taskId = L"pin-zero"; zq.name = L"Zero Spot"; zq.map = L"Customs"; zq.status = L"active"; Q.push_back(zq);
+    QuestPinSet(1, base, true); QuestPinSet(1, base + 1, true);
+    auto nl = QuestPinViews(L"customs"); bool noMark = false, noZero = false;
+    for (auto& r : nl) { if (r.name == L"No Coordinates" && r.legendOnly && r.markers == 0) noMark = true; if (r.name == L"Zero Spot" && r.markers == 0) noZero = true; }
+    C(noMark, L"a kill/extract quest with no zones is a legend reminder and draws no marker");
+    C(noZero, L"a (0,0) location is not drawn as a pin");
+    g_ly[LY_QUESTS].on = false;
+    std::wstring junk; double jx = 0, jz = 0; C(!QuestPinHover(FindMap(L"customs"), 0, 0, 1, 0, 0, 0, 0, junk, jx, jz), L"quests layer off hides pinned markers");
+    g_ly[LY_QUESTS].on = true;
+    Quest done; done.id = L"pin-done"; done.taskId = L"pin-done"; done.name = L"Already Done"; done.map = L"Customs"; done.status = L"done"; Q.push_back(done);
+    int before = QuestPinCount(); QuestPinSet(1, (int)Q.size() - 1, true); C(QuestPinCount() == before, L"a completed quest cannot be pinned");
+    QuestPinClear(); C(QuestPinCount() == 0 && QuestPinViews(L"customs").empty(), L"Clear pinned removes every pin");
+    Q.resize(base); g_ql[1].erase(L"pin-zero");
+    IniSet(L"quests", L"pinned", saved); QuestPinsResetLoaded();
+    if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
+    return fails ? 1 : 0;
+}

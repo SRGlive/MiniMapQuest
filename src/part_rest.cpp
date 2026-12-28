@@ -1318,6 +1318,7 @@ static bool HoverFind(MapDef* m, const std::vector<Pin>& pins, double u0, double
     auto D = [&](double gx, double gz) { double u, v; ToImg(*m, gx, gz, u, v); double sx = mx + (u - u0) * sc - x, sy = my + (v - v0) * sc - y; return sx * sx + sy * sy; };
     double best = 9.5 * 9.5; int bi = -1;
     { std::wstring nt; double nx, nz; if (MapEditHoverNote(m, mx, my, u0, v0, sc, x, y, nt, nx, nz)) { txt = nt; wx = nx; wz = nz; return true; } }
+    if (QuestPinHover(m, u0, v0, sc, mx, my, x, y, txt, wx, wz)) return true;
     if (LyOn(LY_PINS)) for (size_t i = 0; i < pins.size(); i++) { double d = D(pins[i].x, pins[i].z); if (d < best) { best = d; bi = (int)i; } }
     if (bi >= 0) { const Pin& p = pins[bi]; txt = L"Pin " + std::to_wstring(bi + 1) + (bi + 1 == (int)pins.size() ? L" (latest)" : L"") + (p.when.empty() || p.when == L"t" ? L"" : L"  " + p.when); wx = p.x; wz = p.z; return true; }
     if (m->key == g_pinsMap && LyOn(LY_TRACK)) { best = 7.5 * 7.5; bi = -1; for (size_t i = 0; i < g_trk.size(); i++) { double d = D(g_trk[i].x, g_trk[i].z); if (d <= best) { best = d; bi = (int)i; } }
@@ -1475,7 +1476,7 @@ static void Render(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<Pin>&
             DrawMapView(g, m, pins, mx, my, mw, mh, sc, u0, v0, W, H);
             DrawQl(g, m, mx, my, sc, u0, v0, false);
             FindDrawMarks(g, m, mx, my, sc, u0, v0, false);
-            if (LyOn(LY_QUESTS)) QuestDrawMain(g, m, mx, my, mw, mh);   // quest highlight layer (separate from pins / track)
+            if (LyOn(LY_QUESTS)) { QuestDrawMain(g, m, mx, my, mw, mh); QuestPinDraw(g, m, g_vU0, g_vV0, g_vSc, mx, my, mw, mh, true); }   // preview highlight, then pinned quest stack
             auto S = [&](double u, double v, float& x, float& y) { x = (float)(mx + (u - u0) * sc); y = (float)(my + (v - v0) * sc); };
             if (g_card.on) { double u, v; float x, y; ToImg(*m, g_card.x, g_card.z, u, v); S(u, v, x, y); Pen hp(Color(255, 255, 255, 255), 2.f); g.DrawEllipse(&hp, x - 9, y - 9, 18.f, 18.f); DrawCard(g, mx, my, mw, mh, x, y); }
             if (g_tip.on && g_hoverOn) { double u, v; float x, y; ToImg(*m, g_tip.wx, g_tip.wz, u, v); S(u, v, x, y); DrawTip(g, g_tip.text, x, y, mx + mw, my + mh); }
@@ -1989,7 +1990,7 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
         double cu, cv, px, pz; if (!g_mFollow) { cu = g_mCu; cv = g_mCv; } else if (LatestFollow(m, pins, px, pz)) ToImg(*m, px, pz, cu, cv); else if (g_cu >= 0) { cu = g_cu; cv = g_cv; } else { cu = m->img->GetWidth() / 2.0; cv = m->img->GetHeight() / 2.0; }
         g_mZoom = ClampZoom(g_mZoom, m); double sc = FitScale(m, W, H) * g_mZoom; Region rg(&path); g.SetClip(&rg);
         int saveZ = g_zoom; g_zoom = g_mZoom; g_mkScale = 0.6f; g_slimPins = true; g_extRound = g_mShape == 0 || g_mShape == 3; DrawMapView(g, m, pins, 0, 0, (float)W, (float)H, sc, cu - W / sc / 2, cv - H / sc / 2, W, H); g_zoom = saveZ; g_mkScale = 1.f; g_slimPins = false;
-        if (LyOn(LY_QUESTS)) QuestDrawOverlay(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false);
+        if (LyOn(LY_QUESTS)) { QuestDrawOverlay(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); QuestPinDraw(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); }
         g_mvU0 = cu - W / sc / 2; g_mvV0 = cv - H / sc / 2; g_mvSc = sc;
         g.ResetClip();
         bool tipOn = g_mTip.on && g_hoverOn;   // v0.5.7: fixed-position description (bottom bar / corner) instead of a label that follows the marker
@@ -3716,6 +3717,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     if (argc >= 3 && wcscmp(argv[1], L"--menu-selftest") == 0) { g_noPinWrites = true; int r = MenuSelfTest(argv[2], argc >= 4 ? argv[3] : L"streets-of-tarkov"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 6 && wcscmp(argv[1], L"--render-quest") == 0) { g_noPinWrites = true; int r = QuestRenderCli(argc, argv); GdiplusShutdown(gtok); return r; }   // --render-quest <pve|pvp|pvp_season> <taskId|name> <out.png> <width> [map=] [zoom=]
     if (argc >= 2 && wcscmp(argv[1], L"--quest-selftest") == 0) { g_noPinWrites = true; int r = QuestSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
+    if (argc >= 3 && wcscmp(argv[1], L"--questpin-selftest") == 0) { g_noPinWrites = true; int r = QuestPinSelfTest(argv[2]); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 5 && wcscmp(argv[1], L"--questsync-preview") == 0) { g_noPinWrites = true; int r = QuestSyncPreviewCli(argv[2], argv[3], argv[4]); GdiplusShutdown(gtok); return r; }
     if (argc >= 2 && wcscmp(argv[1], L"--questsync-selftest") == 0) { g_noPinWrites = true; int r = QuestSyncSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\questsync-selftest"); for (auto& mm : g_maps) { delete mm.img; mm.img = nullptr; } GdiplusShutdown(gtok); return r; }
     if (argc >= 2 && wcscmp(argv[1], L"--quest-refresh-selftest") == 0) { g_noPinWrites = true; int r = QuestRefreshSelfTest(argc >= 3 ? std::wstring(argv[2]) : g_dir + L"\\data\\refresh-selftest"); GdiplusShutdown(gtok); return r; }

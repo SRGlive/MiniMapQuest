@@ -66,6 +66,9 @@ static bool FloorStep(MapDef* m, int dir) {   // +1 up, -1 down; false at the to
 static bool QuestViewActive(); static void QuestViewEnd(const wchar_t* why, bool restore); static bool QuestViewRetarget(const std::wstring& key, const wchar_t* why); static bool QuestViewToggle(int cat, int qi); static bool TrackAutoSave(const wchar_t* why); static std::wstring QuestViewShow(int cat, int qi, const std::wstring& mapPref, bool* ok = nullptr);
 static bool QuestFit(MapDef* m, double mw, double mh); static void QuestDrawMain(Graphics& g, MapDef* m, float mx, float my, float mw, float mh);
 static void QuestDrawOverlay(Graphics& g, MapDef* m, double u0, double v0, double sc, float mx, float my, float mw, float mh, bool full);
+static void QuestPinDraw(Graphics& g, MapDef* m, double u0, double v0, double sc, float mx, float my, float mw, float mh, bool full);
+static bool QuestPinHover(MapDef* m, double u0, double v0, double sc, float mx, float my, float x, float y, std::wstring& txt, double& wx, double& wz);
+static int QuestPinSelfTest(const std::wstring& outdir);
 static bool QuestBannerHit(int x, int y); static std::wstring QuestMapSummary(int cat, int qi); static std::vector<std::pair<std::wstring, int>> QuestMapsFor(int cat, int qi);
 static std::wstring QTitle(const std::wstring& k); static int QuestRenderCli(int argc, LPWSTR* argv);
 static void Notice(const std::wstring& s) { g_notice = s; g_noticeUntil = GetTickCount64() + 6000; Log(L"%ls", s.c_str()); }

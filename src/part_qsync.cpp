@@ -109,7 +109,7 @@ static void QsApply(const std::vector<QsEv>& evs, std::vector<Quest>* tabs[3], Q
         int si = QStatusIdx(q->status);
         if (si == 3) { st.already++; continue; }
         if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) %ls in the game log, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[e.tab].label, e.type == 12 ? L"finished" : L"failed"); continue; }
-        if (e.type == 12) { q->status = L"done"; q->completed = QsIso(e.ts); for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("game log " + e.ts.substr(0, 19)));
+        if (e.type == 12) { q->status = L"done"; q->completed = QsIso(e.ts); for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("game log " + e.ts.substr(0, 19))); if (tabs[e.tab] == &g_qc[e.tab].q) QuestPinDropDone(e.tab, *q);
             dirty[e.tab] = true; st.done++; st.doneNames.push_back(q->name); if (log) Log(L"quest auto-sync: Quest done (auto): %ls (%ls, game log %ls)", q->name.c_str(), g_qc[e.tab].label, QW(e.ts.substr(0, 19)).c_str()); }
         else if (e.type == 11) { if (si != 4) { q->status = L"failed"; q->updated = QNow(); dirty[e.tab] = true; st.failed++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) failed in the game log - marked Failed", q->name.c_str(), g_qc[e.tab].label); } } } }
 // ---------------------------------------------------------------- prerequisite inference (quest links from tarkov.dev, part_qlinks.cpp)
@@ -167,7 +167,7 @@ static void QsFurthest(const std::set<std::string>& seen, const std::vector<Ques
         int p = QsPos(id, byId, memo); if (p <= 0 || p >= b->second) continue;
         Quest* q = QsFind(const_cast<std::vector<Quest>&>(tab), id);
         if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) before your furthest %ls quest, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[c].label, QW(L.trader).c_str()); continue; }
-        q->status = L"done"; for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("inferred from furthest quest"));
+        q->status = L"done"; for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("inferred from furthest quest")); if (&tab == &g_qc[c].q) QuestPinDropDone(c, *q);
         dirty = true; st.inferred++; st.infFurthest++; st.infNames.push_back(q->name); st.fdNames.push_back(q->name + L" (" + g_qc[c].label + L")");
         if (log) Log(L"quest auto-sync: Quest done (auto, furthest-done): %ls (%ls) - before %ls, your furthest %ls quest", q->name.c_str(), g_qc[c].label, QW(byId.find(bestId[L.trader])->second->name).c_str(), QW(L.trader).c_str()); } }
 // Infer into tabs (real ones or preview copies). evidence = log events (types 10/12 count as "seen"). }
@@ -189,7 +189,7 @@ static void QsInfer(const std::vector<QsEv>& evidence, std::vector<Quest>* tabs[
             if (seen.count(p)) continue;   // started in the logs but not finished: not proved done
             if (si == 4) continue;         // marked Failed by hand or by a failed event: leave it
             if (QsOverridden(*q)) { st.over++; if (log) Log(L"quest auto-sync: \"%ls\" (%ls) inferred from later quests, but you reopened it by hand - left as it is", q->name.c_str(), g_qc[c].label); continue; }
-            q->status = L"done"; for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("inferred from later quests"));
+            q->status = L"done"; for (auto& o : q->objs) o.done = true; q->updated = QNow(); if (q->extra.t != JV::OBJ) q->extra = JV::Obj(); q->extra.set("autoDone", JV::Str("inferred from later quests")); if (tabs[c] == &g_qc[c].q) QuestPinDropDone(c, *q);
             dirty[c] = true; st.inferred++; st.infChain++; st.infNames.push_back(q->name); if (log) Log(L"quest auto-sync: Quest done (auto, inferred): %ls (%ls) - a later quest requires it", q->name.c_str(), g_qc[c].label); }
         QsFurthest(seen, *tabs[c], c, byId, skip, st, dirty[c], log); } }
 static void QsInferLive(const std::wstring& logs, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3]);
