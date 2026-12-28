@@ -1875,6 +1875,19 @@ static bool MiniNavArrowPos(int W, int H, float sx, float sy, float inset, float
     }
     return MiniInside(W, H, ax, ay);
 }
+static float MiniCornerR(int W, int H) {
+    if (g_mShape == 2) return std::min((float)W - 2.f, (float)H - 2.f) * 0.18f;
+    if (g_mShape == 0 || g_mShape == 3) return std::min((float)W, (float)H) * 0.18f;
+    return 6.f;
+}
+static void LayoutMiniNorth(int W, int H) {
+    float bs = 18.f, r = MiniCornerR(W, H), cx, cy;
+    if (g_mShape == 2) {
+        float arcX = (float)W - 1.f - r, arcY = 1.f + r, dist = std::max(8.f, r - bs * 0.5f - 8.f);
+        cx = arcX - dist * 0.70710678f; cy = arcY + dist * 0.70710678f;
+    } else { cx = (float)W - 16.f - bs * 0.5f; cy = 16.f + bs * 0.5f; }
+    g_mNorthR = RectF(cx - bs * 0.5f, cy - bs * 0.5f, bs, bs);
+}
 static bool MiniInside(int W, int H, float x, float y) {
     if (x < 1.f || y < 1.f || x > W - 1.f || y > H - 1.f) return false;
     if (g_mShape == 1) return true;
@@ -2148,8 +2161,9 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
             else if (right) { lx = std::min((float)W - pw - 2.f, MiniEdgeX(W, H, by, false) - pw + 1.f); ly = by - ph / 2.f; }
             else if (top) { lx = bx - pw / 2.f; ly = 2.f; }
             else { lx = bx - pw / 2.f; ly = (float)H - ph - 2.f; }
-            lx = std::clamp(lx, 2.f, std::max(2.f, (float)W - pw - 2.f));
-            ly = std::clamp(ly, 2.f, std::max(2.f, (float)H - ph - 2.f));
+            float corner = MiniCornerR(W, H) + 4.f;
+            if (top || !(left || right)) { lx = std::clamp(lx, corner, std::max(corner, (float)W - corner - pw)); ly = std::clamp(ly, 2.f, std::max(2.f, (float)H - ph - 2.f)); }
+            else { lx = std::clamp(lx, 2.f, std::max(2.f, (float)W - pw - 2.f)); ly = std::clamp(ly, corner, std::max(corner, (float)H - corner - ph)); }
         };
         place(ax, ay);
         if (pillHits(RectF(lx, ly, pw, ph))) {
@@ -2279,15 +2293,18 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
             float R = 9.f * LySz(LY_INFO) * (main1 ? 1.f : 0.8f); Color rc = LyCol(LY_INFO, Color(255, 255, 230, 80)); if (!main1) rc = Color(150, rc.GetR(), rc.GetG(), rc.GetB());
             Pen rs(Color(160, 0, 0, 0), 3.f); g.DrawEllipse(&rs, sx - R, sy - R, 2 * R, 2 * R); Pen rp(rc, main1 ? 1.6f : 1.2f); g.DrawEllipse(&rp, sx - R, sy - R, 2 * R, 2 * R); }
         DrawQl(g, m, 0, 0, g_mvSc, g_mvU0, g_mvV0, true); DrawGotoPin(g, m, 0, 0, g_mvSc, g_mvU0, g_mvV0, true); FindDrawMarks(g, m, 0, 0, g_mvSc, g_mvU0, g_mvV0, true); if (g_mcShow) { LayoutMiniCtrls(W, H, m); DrawMiniCtrls(g); } else for (int i = 0; i < MC_N; i++) g_mCtrl[i] = RectF();
+        LayoutMiniNorth(W, H);
         DrawMiniEdgeArrows(g, m, W, H);
-        { float bs = 18.f, bx = (float)W - bs - 8.f, by = 8.f; g_mNorthR = RectF(bx, by, bs, bs);
-          Color fill = g_miniHeadingUp ? Color(210, 48, 36, 12) : Color(170, 16, 18, 22);
-          Color edge = g_miniHeadingUp ? Color(255, 255, 196, 90) : Color(220, 200, 204, 214);
-          SolidBrush bg(fill); g.FillEllipse(&bg, g_mNorthR); Pen pn(edge, 1.2f); g.DrawEllipse(&pn, g_mNorthR);
-          FontFamily ffN(L"Segoe UI"); Font fN(&ffN, 11.f, FontStyleBold, UnitPixel); SolidBrush tb(g_miniHeadingUp ? Color(255, 255, 214, 120) : Color(255, 230, 232, 236));
-          StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter); g.DrawString(L"N", -1, &fN, g_mNorthR, &sf, &tb);
-          if (g_miniHeadingUp) { float na = -1.5707963f + g_miniRot, cx = bx + bs / 2.f, cy = by + bs / 2.f; float px = cx + cosf(na) * 11.f, py = cy + sinf(na) * 11.f;
-            SolidBrush pip(Color(255, 255, 70, 70)); g.FillEllipse(&pip, px - 2.4f, py - 2.4f, 4.8f, 4.8f); } }
+        { float bs = g_mNorthR.Width, bx = g_mNorthR.X, by = g_mNorthR.Y, cx = bx + bs / 2.f, cy = by + bs / 2.f;
+          Color fill = g_miniHeadingUp ? Color(220, 36, 28, 10) : Color(210, 12, 14, 18);
+          Color edge = g_miniHeadingUp ? Color(255, 255, 196, 90) : Color(230, 214, 218, 224);
+          SolidBrush bg(fill); g.FillEllipse(&bg, g_mNorthR); Pen pn(edge, 1.4f); g.DrawEllipse(&pn, g_mNorthR);
+          FontFamily ffN(L"Segoe UI"); const FontFamily* nff = ffN.GetLastStatus() == Ok ? &ffN : FontFamily::GenericSansSerif();
+          Font fN(nff, 12.f, FontStyleBold, UnitPixel); SolidBrush tb(g_miniHeadingUp ? Color(255, 255, 214, 96) : Color(255, 236, 238, 242));
+          StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
+          RectF nr(bx, by - 0.5f, bs, bs); g.DrawString(L"N", -1, &fN, nr, &sf, &tb);
+          if (g_miniHeadingUp) { float na = -1.5707963f + g_miniRot; float px = cx + cosf(na) * (bs * 0.5f + 3.2f), py = cy + sinf(na) * (bs * 0.5f + 3.2f);
+            SolidBrush pip(Color(255, 255, 70, 70)); g.FillEllipse(&pip, px - 2.6f, py - 2.6f, 5.2f, 5.2f); } }
         if (GetTickCount64() < g_mZoomUntil) { std::wstring zt = std::to_wstring(g_mZoom) + L"x"; FontFamily ff(L"Segoe UI"); Font f(&ff, 13.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(zt.c_str(), -1, &f, PointF(0, 0), &tr);
             float tx = (W - tr.Width) / 2, ty = H * 0.12f + (m->floors.empty() ? 0.f : 12.f); SolidBrush zb(Color(170, 0, 0, 0)); g.FillRectangle(&zb, tx - 5, ty, tr.Width + 10, tr.Height); SolidBrush zw(Color(255, 255, 230, 120)); g.DrawString(zt.c_str(), -1, &f, PointF(tx, ty), &zw); }
         g.ResetClip(); }
