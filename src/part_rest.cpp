@@ -363,7 +363,7 @@ static int UntarCount(const MapDef* m, int t);
 static int UntarSelfTest(const std::wstring& outdir, const std::wstring& freshJson);
 static const int B_UNTAR = 1166;   // Spawns menu: UNTAR Spawns checkbox
 static const int B_PADLOCKS = 1167;   // POI menu: Padlocks checkbox, same switch as Layers > Padlocks
-static const int B_GOTO = 2185, B_QLOFF = 2186, B_MCLRQL = 2187;
+static const int B_GOTO = 2185, B_QLOFF = 2186, B_MCLRQL = 2187, B_MINIQUESTS = 2188;
 // ================================================================ v0.5.0 layer styles (Layers panel): on/off, size, colour per map element type, saved in [layer_styles]
 // colour "default" = the built-in colours (exactly as up to 0.4.3); size 1.0 = built-in size. Defaults = how 0.4.3 looks (facing arrow + party off).
 enum { LY_TRACK, LY_PINS, LY_FACING, LY_LOOT, LY_POI, LY_EXTRACTS, LY_BTR, LY_DOORS, LY_SPAWNS, LY_QUESTS, LY_NOTES, LY_INFO, LY_PARTY, LY_SHARE, LY_TEAM, LY_ZONES, LY_ROUTES, LY_UNTAR, LY_PADLOCKS, LY_COUNT };   // v0.9.2 LY_UNTAR; LY_ROUTES planned routes; LY_PADLOCKS tarkov.dev padlocks
@@ -555,6 +555,7 @@ enum { B_NONE = 0, B_HIDE, B_ALL, B_L0, B_L4 = B_L0 + 4, B_ZOOM, B_MAP, B_CLEAR,
        B_MALL = 150, B_MNONE, B_SPALL, B_SPNONE, B_MHOVER = 155, B_MCLRSHOTS = 160, B_MCLRNOW, B_EXIT = 170, B_MIN, B_ZORDER, B_MINI, B_FULL, B_TRACK, B_TCLEAR = 180, B_TSAVE, B_MCLRTRACK, B_TCLRBTN, B_QUESTS = 185, B_LOOTBYFLOOR = 186, B_LAYERS = 187, B_LYRESET = 188, B_MPLAY = 192, B_HELP = 193, B_MAPCTRL = 194, B_MK_TRACK = 196, B_MK_PINS = 197, B_MK_OFF = 198, B_QCLEAR = 189, B_EXTPICK = 190, B_SPNAME0 = 1100 /* v0.5.9 + boss / other AI name index */, B_EXTONLY = 191, B_EXT0 = 1000 /* + 1 + extract index; 1000 = none (v0.5.8) */, B_LYSUB0 = 790, B_LY0 = 800 /* + 4 * layer + 0 on/off, 1 smaller, 2 bigger, 3 colour */, B_MLOOT0 = 200, B_MPOI0 = 300, B_MSPAWN0 = 320, B_CARDX = 400, B_PANEL = 401, B_MMAP0 = 600, B_FLOOR0 = 700 /* + 1 + floor index; 700 = ground */, B_SCH0 = 2100 /* + scheme */, B_CK0 = 2120 /* + hotkey index, custom capture */, B_CKRESET = 2140, B_FEAT_MINI = 2141, B_FEAT_IG = 2142, B_FEAT_SYNC = 2143, B_FEAT_SIZE = 2144, B_CSIZE = 2145, B_NLOCK = 2163, B_AUTOSAVE = 2164, B_OPENSAVE = 2165, B_CLRSAVE = 2166, B_CLRSHOTMK = 2167, B_FIND = 2168, B_SOS = 2169, B_EXTF0 = 2170, B_SOSFOOD = 2175, B_SOSWATER = 2176, B_SOSHEALTH = 2177, B_SOSCLEAR = 2178, B_EXTNAVCLR = 2179, B_STORAGE = 2180, B_STCAP = 2181, B_STTRIM = 2182, B_STCLREFT = 2183, B_STCLRPIN = 2184 /* + 0 All, 1 PMC, 2 Scav, 3 Transit */, B_MCTRL_SIZE = 2146, B_MCTRL_POS = 2147, B_MCTRL_DX = 2148, B_MCTRL_DY = 2149, B_MCTRL_RESET = 2150, B_MCTRL_SHOW = 2151, B_MENUSIZE = 2152, B_LCYC0 = 1440, B_CLRMP = 199, B_QL_ON = 2160, B_QL_CAT = 2161, B_QL_ROUTE = 2162 };
 static bool g_qlOn = false, g_qlRoute = true, g_qlActive = false;   // [mini] quick_locate / quick_locate_route; category below
 static bool g_gotoOn = false, g_gotoArm = false; static std::wstring g_gotoMap; static double g_gotoX = 0, g_gotoZ = 0;
+static bool g_miniQuests = true;   // [mini] mini_quests: pinned quest markers and edge arrows on the mini HUD
 static RectF g_qlOffR, g_gotoPinR;
 static int g_qlCat = 0, g_qlRank = 0, g_qlPt = -1;   // g_qlCat: loot layer, or -1 = Teammate
 static std::wstring g_qlMap, g_qlBuddy;
@@ -725,6 +726,7 @@ static void DrawExtSelOne(Graphics& g, MapDef* m, const Poi* e, float mx, float 
     if (inside) { Pen sh(Color(180, 0, 0, 0), 4.f), p1(c, 2.f); for (float r : {10.f, 15.f}) { g.DrawEllipse(&sh, x - r, y - r, 2 * r, 2 * r); g.DrawEllipse(&p1, x - r, y - r, 2 * r, 2 * r); }
         if (((g_poi >> 3) & 1) && LyOn(LY_EXTRACTS)) return;   // the exit label is already drawn by DrawPois
         std::wstring lab = L"\u25B6 " + e->text; float tw = TextW(lab, 12.f, true), lx = x + 18; if (lx + tw > mx + mw - 4) lx = x - 18 - tw; Text(g, lab, lx, y - 9, 12.f, c, true); return; }
+    if (g_slimPins) return;   // mini HUD edge arrows are laid out together so they do not overlap
     float dx = x - cx, dy = y - cy, len = std::max(1e-3f, sqrtf(dx * dx + dy * dy)), ux = dx / len, uy = dy / len, t;
     if (round) { float rx = mw / 2 - ins, ry = mh / 2 - ins; t = 1.f / sqrtf((ux * ux) / (rx * rx) + (uy * uy) / (ry * ry)); }
     else { float tx = fabsf(ux) > 1e-4f ? (mw / 2 - ins) / fabsf(ux) : 1e9f, ty = fabsf(uy) > 1e-4f ? (mh / 2 - ins) / fabsf(uy) : 1e9f; t = std::min(tx, ty); }
@@ -937,7 +939,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
         { float need = TextW(L"Auto (EFT logs)", 12.f, false); for (auto& mm : g_maps) need = std::max(need, TextW(mm.title, 12.f, false)); if (FindMap(g_logMap)) need = std::max(need, TextW(L"Auto (EFT logs): " + FindMap(g_logMap)->title, 12.f, false));
           rw = std::max(rw, need + 22.f + 16.f + 14.f); }   // checkbox + padding; wide enough for "Auto (EFT logs): <map>"
         float pw = lw + rw + 8.f; pw = std::min(pw, (float)W - 8.f); rw = pw - lw - 8.f;
-        const int lrows = 3 + 1 + NHK + 1 + 5 + 1 + 6 + 1, rrows = 1 + nmaps;   // left: schemes, bindings, features, mini HUD control buttons, menu size; right: Map header + Auto + maps
+        const int lrows = 3 + 1 + NHK + 1 + 6 + 1 + 6 + 1, rrows = 1 + nmaps;   // left: schemes, bindings, features, mini HUD control buttons, menu size; right: Map header + Auto + maps
         const float noteH = 50.f;
         float ph = 30 + std::max(lrows, rrows) * rh + 6 + noteH + 6, px = std::clamp(anchor.X, 4.f, (float)W - pw - 4), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         v.push_back({B_CKRESET, RectF(px + pw - 158, py + 5, 150, 20), L"Reset custom keys", L"", Color(255, 230, 230, 230), false, -1});
@@ -950,6 +952,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
             v.push_back({g_scheme == 2 ? B_CK0 + i : B_PANEL, RectF(lx, y, lwid, rh - 1), HKSHORT[i], key, Color(255, 140, 220, 255), g_hkCapture == i, -11}); y += rh; }
         v.push_back({B_PANEL, RectF(lx, y, lwid, rh - 1), L"Map features", L"", Color(255, 255, 210, 90), false, -12}); y += rh;
         v.push_back({B_FEAT_MINI, RectF(lx, y, lwid, rh - 1), L"Mini HUD", L"", Color(255, 120, 220, 255), g_mini, -5}); y += rh;
+        v.push_back({B_MINIQUESTS, RectF(lx, y, lwid, rh - 1), L"Quests on minimap", L"Pinned quest markers and colour-coded edge arrows on the mini HUD. The main map is unchanged. Saved in [mini] mini_quests.", Color(255, 255, 120, 200), g_miniQuests, -5}); y += rh;
         v.push_back({B_FEAT_IG, RectF(lx, y, lwid, rh - 1), L"In-game map", L"", Color(255, 230, 200, 120), g_ig, -5}); y += rh;
         v.push_back({B_FEAT_SYNC, RectF(lx, y, lwid, rh - 1), L"Sync zoom (mini HUD and map window)", L"", Color(255, 180, 210, 255), g_syncZoom, -5}); y += rh;
         v.push_back({B_FULL, RectF(lx, y, lwid, rh - 1), L"Full screen", L"On = fill the monitor. Off = a resizable window. Same as the Full Screen button in the top bar.", Color(255, 180, 210, 255), g_full, -5}); y += rh;
@@ -1486,6 +1489,12 @@ static void DrawQl(Graphics& g, MapDef* m, float mx, float my, double sc, double
 static void DrawQlOffChip(Graphics& g, float mx, float my, float mw);
 static void DrawGotoPin(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini);
 static void DrawGotoMiniArrow(Graphics& g, MapDef* m, int W, int H);
+static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H);
+static void MiniSpreadAngles(std::vector<float>& ang, float sep);
+struct QPinAim { int rgb = 0; double x = 0, z = 0; };
+static void QuestPinAims(const std::wstring& mapKey, double px, double pz, std::vector<QPinAim>& out);
+static bool QuestPinTwoOn(const std::wstring& mapKey);
+static void QuestPinClear(); static void QuestPinsResetLoaded(); static void QuestPinsLoad();
 static bool g_helpOn = false; static void DrawHelp(Graphics& g, int W, int H);   // v0.6.0 F1 help overlay
 static void DrawEolBanner(Graphics& g, MapDef* m, float mx, float my, float mw);   // part_mapsync.cpp
 static int MapSyncSelfTest(const std::wstring& outdir);
@@ -2041,6 +2050,64 @@ static void DrawGotoPin(Graphics& g, MapDef* m, float mx, float my, double sc, d
     g.DrawLine(&sh, sx - R - 4.f, sy, sx + R + 4.f, sy); g.DrawLine(&sh, sx, sy - R - 4.f, sx, sy + R + 4.f);
     g.DrawLine(&p, sx - R - 3.f, sy, sx + R + 3.f, sy); g.DrawLine(&p, sx, sy - R - 3.f, sx, sy + R + 3.f);
     if (!mini) GotoLabel(g, L"Go To", sx + 12.f, sy - 8.f, 11.f, c); }
+struct MiniArrDrawn { int kind = 0; int rgb = 0; float ang = 0, ax = 0, ay = 0; double dist = 0; };
+static std::vector<MiniArrDrawn> g_miniArr;
+static void MiniSpreadAngles(std::vector<float>& ang, float sep) {
+    int n = (int)ang.size(); if (n < 2) return;
+    std::vector<int> ord(n); for (int i = 0; i < n; i++) ord[i] = i;
+    std::sort(ord.begin(), ord.end(), [&](int a, int b) { return ang[a] < ang[b]; });
+    for (int i = 1; i < n; i++) if (ang[ord[i]] < ang[ord[i - 1]] + sep) ang[ord[i]] = ang[ord[i - 1]] + sep;
+    float wrap = ang[ord[0]] + 6.2831853f - ang[ord[n - 1]];
+    if (wrap < sep) { float push = (sep - wrap) * 0.5f; ang[ord[0]] += push; ang[ord[n - 1]] -= push; }
+    for (float& a : ang) { while (a < 0) a += 6.2831853f; while (a >= 6.2831853f) a -= 6.2831853f; }
+}
+static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
+    g_miniArr.clear(); if (!m || !m->img) return;
+    double px = 0, pz = 0; bool have = ExtRef(m, px, pz);
+    if (!have) return;   // no live position: markers stay, arrows stay off
+    struct Item { float ang; Color col; double dist; int kind; };
+    std::vector<Item> items;
+    auto add = [&](double tx, double tz, Color col, int kind) {
+        double dist = hypot(tx - px, tz - pz); if (!std::isfinite(dist)) return;
+        double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, tx, tz, u1, v1);
+        float ang = (float)atan2(v1 - v0, u1 - u0);
+        items.push_back({ang, col, dist, kind});
+    };
+    for (auto* e : ExtSelAll(m)) {
+        double u, v; ToImg(*m, e->x, e->z, u, v);
+        float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
+        bool inside = sx >= 16.f && sy >= 16.f && sx < W - 16.f && sy < H - 16.f && MiniInside(W, H, sx, sy);
+        if (!inside) add(e->x, e->z, Color(255, 90, 255, 120), 1);
+    }
+    if (g_gotoOn && g_gotoMap == m->key) add(g_gotoX, g_gotoZ, Color(255, 80, 220, 255), 2);
+    if (g_miniQuests && LyOn(LY_QUESTS)) {
+        std::vector<QPinAim> aims; QuestPinAims(m->key, px, pz, aims);
+        for (auto& a : aims) add(a.x, a.z, Color(255, (BYTE)((a.rgb >> 16) & 255), (BYTE)((a.rgb >> 8) & 255), (BYTE)(a.rgb & 255)), 3);
+    }
+    std::vector<float> ang; for (auto& it : items) ang.push_back(it.ang);
+    MiniSpreadAngles(ang, 0.34f);
+    if (g_mcShow) LayoutMiniCtrls(W, H, m);
+    float cx = W / 2.f, cy = H / 2.f; std::vector<RectF> labs;
+    for (size_t i = 0; i < items.size(); i++) {
+        float sx = cx + cosf(ang[i]) * (float)std::max(W, H), sy = cy + sinf(ang[i]) * (float)std::max(W, H);
+        float ax, ay, ux, uy; if (!MiniNavArrowPos(W, H, sx, sy, 16.f, ax, ay, ux, uy)) continue;
+        for (int k = 0; k < 10 && MiniCtrlOverlap(ax, ay, 16.f); k++) { ax -= ux * 6.f; ay -= uy * 6.f; }
+        float qx = -uy, qy = ux; PointF tri[3] = {{ax + ux * 9.f, ay + uy * 9.f}, {ax - ux * 5.f + qx * 7.f, ay - uy * 5.f + qy * 7.f}, {ax - ux * 5.f - qx * 7.f, ay - uy * 5.f - qy * 7.f}};
+        SolidBrush fb(items[i].col); Pen o(Color(230, 0, 0, 0), 1.4f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
+        wchar_t b[32]; swprintf(b, 32, L"%.0f m", items[i].dist); float tw = TextW(b, 10.f, true);
+        float lx = std::clamp(ax - ux * 20.f - tw / 2.f, 4.f, std::max(4.f, (float)W - tw - 4.f));
+        float ly = std::clamp(ay - uy * 20.f - 7.f, 4.f, std::max(4.f, (float)H - 16.f));
+        for (int k = 0; k < 8; k++) {
+            RectF lr(lx, ly, tw, 13.f); bool hit = MiniCtrlOverlap(lx + tw / 2.f, ly + 6.f, std::max(tw, 13.f) / 2.f + 2.f);
+            for (auto& p : labs) if (p.IntersectsWith(lr)) hit = true;
+            if (!hit) break;
+            lx = std::clamp(lx - ux * 8.f, 4.f, std::max(4.f, (float)W - tw - 4.f));
+            ly = std::clamp(ly - uy * 8.f + (k % 2 ? 12.f : -12.f), 4.f, std::max(4.f, (float)H - 16.f));
+        }
+        GotoLabel(g, b, lx, ly, 10.f, items[i].col); labs.push_back(RectF(lx, ly, tw, 13.f));
+        g_miniArr.push_back({items[i].kind, (items[i].col.GetR() << 16) | (items[i].col.GetG() << 8) | items[i].col.GetB(), ang[i], ax, ay, items[i].dist});
+    }
+}
 static void DrawGotoMiniArrow(Graphics& g, MapDef* m, int W, int H) {
     double dist, du, dv; bool have = false; if (!GotoMeasure(m, dist, du, dv, have) || !have) return;
     double tu, tv; ToImg(*m, g_gotoX, g_gotoZ, tu, tv);
@@ -2083,7 +2150,7 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
         { double vw = W / sc, vh = H / sc, iw = m->img->GetWidth(), ih = m->img->GetHeight(); cu = vw >= iw ? iw / 2 : std::clamp(cu, vw / 2, iw - vw / 2); cv = vh >= ih ? ih / 2 : std::clamp(cv, vh / 2, ih - vh / 2); }
         Region rg(&path); g.SetClip(&rg);
         int saveZ = g_zoom; g_zoom = g_mZoom; g_mkScale = 0.6f; g_slimPins = true; g_extRound = g_mShape == 0 || g_mShape == 3; DrawMapView(g, m, pins, 0, 0, (float)W, (float)H, sc, cu - W / sc / 2, cv - H / sc / 2, W, H); g_zoom = saveZ; g_mkScale = 1.f; g_slimPins = false;
-        if (LyOn(LY_QUESTS)) { QuestDrawOverlay(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); QuestPinDraw(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); }
+        if (g_miniQuests && LyOn(LY_QUESTS)) { QuestDrawOverlay(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); QuestPinDraw(g, m, cu - W / sc / 2, cv - H / sc / 2, sc, 0, 0, (float)W, (float)H, false); }
         g_mvU0 = cu - W / sc / 2; g_mvV0 = cv - H / sc / 2; g_mvSc = sc;
         g.ResetClip();
         bool tipOn = g_mTip.on && g_hoverOn;   // v0.5.7: fixed-position description (bottom bar / corner) instead of a label that follows the marker
@@ -2096,7 +2163,7 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
         float tx = (W - tr.Width) / 2, ty = H - tr.Height - (g_mShape == 1 ? 6.f : g_mShape == 2 ? 8.f : H * 0.09f);
         if (tipOn && g_mTipMode != 2) DrawMiniTipFixed(g, g_mTip.text, W, H, ty + tr.Height);
         else { SolidBrush tb(Color(170, 0, 0, 0)); g.FillRectangle(&tb, tx - 4, ty, tr.Width + 8, tr.Height); SolidBrush tw(Color(255, 230, 230, 230)); g.DrawString(t.c_str(), -1, &f, PointF(tx, ty), &tw); }
-        g.ResetClip(); DrawGotoMiniArrow(g, m, W, H);
+        g.ResetClip(); DrawMiniEdgeArrows(g, m, W, H);
         g_mFlR = RectF(); g_mLbfR = RectF();
         if (!m->floors.empty()) {   // compact floor selector: [down] floor [up] + [Loot by floor] toggle
             int cf = CurFloor(m); std::wstring fl = GetTickCount64() < g_floorMsgUntil ? FloorName(m, cf) : FloorShort(m, cf);
@@ -3095,6 +3162,7 @@ static void OnButton(int id) {
     if (id == B_CKRESET) { ResetCustom(); Present(); return; }
     if (id >= B_CK0 && id < B_CK0 + NHK) { BeginHkCapture(id - B_CK0); return; }
     if (id == B_FEAT_MINI) { SetMini(!g_mini); g_menu = 10; WatchOutside(); Present(); return; }
+    if (id == B_MINIQUESTS) { g_miniQuests = !g_miniQuests; IniSet(L"mini", L"mini_quests", g_miniQuests ? L"1" : L"0"); g_menu = 10; Present(); if (g_mini) PresentMini(); return; }
     if (id == B_FEAT_IG) { IngameSet(!g_ig, L"Map Control"); g_menu = 10; WatchOutside(); Present(); return; }
     if (id == B_FEAT_SYNC) { SetSyncZoom(!g_syncZoom); Present(); return; }
     if (id == B_NLOCK) { SetKeysLocked(!g_keysLocked); if (g_menu == 10) { g_menu = 10; WatchOutside(); } return; }
@@ -3730,6 +3798,47 @@ static int UxSelfTest(const std::wstring& outdir) {
         GotoClear();
         C(!g_gotoOn && !g_gotoArm && g_gotoMap.empty(), L"Go To clear removes the target");
     }
+    { std::vector<float> ang = {1.0f, 1.0f}; MiniSpreadAngles(ang, 0.34f);
+      float d = fabsf(ang[0] - ang[1]); if (d > 3.14159f) d = 6.28318f - d;
+      C(d >= 0.33f, L"two targets on the same bearing are spread apart on the mini edge"); }
+    { bool was = g_miniQuests; std::wstring saved = IniGet(g_ini, L"mini", L"mini_quests", L"");
+      if (IniGet(g_ini, L"mini", L"mini_quests", L"").empty()) IniSet(L"mini", L"mini_quests", L"1");
+      C(IniD(L"mini", L"mini_quests", 1) != 0, L"mini_quests defaults on");
+      IniSet(L"mini", L"mini_quests", L"0"); C(IniD(L"mini", L"mini_quests", 1) == 0, L"mini_quests persists off");
+      IniSet(L"mini", L"mini_quests", L"1"); g_miniQuests = true;
+      if (!saved.empty()) IniSet(L"mini", L"mini_quests", saved); g_miniQuests = was; }
+    { std::wstring savedPins = IniGet(g_ini, L"quests", L"pinned", L"");
+      MapDef* cu = FindMap(L"customs");
+      QuestPinsResetLoaded(); IniSet(L"quests", L"pinned", L""); QuestPinsLoad();
+      bool pinned = cu && QuestPinTwoOn(L"customs");
+      C(pinned, L"two Customs quests with locations are available for mini quest arrows");
+      if (pinned) {
+        g_manual = L"customs"; g_pinsMap = L"customs"; g_pins.clear(); g_trk.clear(); g_trackOn = false;
+        Pin you{50, 0, 50, 0, 0, L"you"}; g_pins.push_back(you);
+        const Poi* ex = nullptr; double farD = -1; for (auto& p : cu->pois) if (p.kind == P_EXIT) { double d = hypot(p.x - you.x, p.z - you.z); if (d > farD) { farD = d; ex = &p; } }
+        g_extLoaded = true; g_extSel[L"customs"].clear(); if (ex) g_extSel[L"customs"].insert(ex->text);
+        GotoSet(cu, you.x + 80, you.z + 40);
+        g_miniQuests = true; g_mW = 280; g_mH = 280; g_mZoom = 12; g_mFollow = true; g_ly[LY_QUESTS].on = true;
+        Bitmap mini(280, 280, PixelFormat32bppPARGB); RenderMini(mini, 280, 280, cu, g_pins);
+        C(SavePng(mini, outdir + L"\\mini_quest_arrows.png"), L"mini quest arrow render saved");
+        int nExt = 0, nGo = 0, nQ = 0; bool colOk = true; std::vector<QPinAim> aims; QuestPinAims(L"customs", 50, 50, aims);
+        for (auto& ar : g_miniArr) { if (ar.kind == 1) nExt++; else if (ar.kind == 2) nGo++; else if (ar.kind == 3) { nQ++; bool hit = false; for (auto& v : aims) if (v.rgb == ar.rgb) hit = true; if (!hit) colOk = false; C(std::isfinite(ar.dist) && ar.dist > 0, L"quest arrow distance is a real metre value"); } }
+        C(nExt >= 1 && nGo == 1 && nQ >= 2, L"mini edge shows extract, Go To, and two pinned quest arrows");
+        if (f) for (auto& ar : g_miniArr) fwprintf(f, L"arrow kind=%d rgb=%06x ang=%.2f at %.0f,%.0f dist=%.0f\n", ar.kind, ar.rgb, ar.ang, ar.ax, ar.ay, ar.dist);
+        C(colOk && aims.size() >= 2 && aims[0].rgb != aims[1].rgb, L"pinned quest arrow colours match the quest pin colours");
+        bool spaced = true, clear = true;
+        for (size_t i = 0; i < g_miniArr.size(); i++) { if (MiniCtrlOverlap(g_miniArr[i].ax, g_miniArr[i].ay, 10.f)) clear = false;
+            for (size_t j = i + 1; j < g_miniArr.size(); j++) { float dx = g_miniArr[i].ax - g_miniArr[j].ax, dy = g_miniArr[i].ay - g_miniArr[j].ay; if (dx * dx + dy * dy < 14.f * 14.f) spaced = false; } }
+        C(spaced, L"mini edge arrows stay separated");
+        C(clear, L"mini edge arrows stay clear of the mini control buttons");
+        g_miniQuests = false; RenderMini(mini, 280, 280, cu, g_pins); int qOff = 0; for (auto& ar : g_miniArr) if (ar.kind == 3) qOff++;
+        C(qOff == 0, L"Quests on minimap off hides quest edge arrows");
+        g_miniQuests = true; g_pins.clear(); RenderMini(mini, 280, 280, cu, g_pins);
+        C(g_miniArr.empty(), L"no player position draws no mini edge arrows");
+        GotoClear(); g_extSel.erase(L"customs"); QuestPinClear();
+      }
+      QuestPinsResetLoaded(); IniSet(L"quests", L"pinned", savedPins); QuestPinsLoad();
+    }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     return fails ? 1 : 0; }
 static int DefaultsSelfTest(const std::wstring& outdir);   // 0.9.2, part_qsync.cpp
@@ -3761,6 +3870,7 @@ int WINAPI wWinMain(HINSTANCE hi, HINSTANCE, LPWSTR, int) {
     LoadLayerStyles(); LoadInfoCycle(); ShareLoadCfg(); QLinesSource();   // v0.6.0: adds [share] / [quests] lines_source keys if missing
     if (IniGet(g_ini, L"mini", L"sync_zoom", L"").empty()) IniSet(L"mini", L"sync_zoom", L"0"); g_syncZoom = IniD(L"mini", L"sync_zoom", 0) != 0;   // v0.5.8
     LoadQl(); LoadMiniCtrls();
+    if (IniGet(g_ini, L"mini", L"mini_quests", L"").empty()) IniSet(L"mini", L"mini_quests", L"1"); g_miniQuests = IniD(L"mini", L"mini_quests", 1) != 0;
     { std::wstring ms = Lower(IniGet(g_ini, L"overlay", L"menu_size", L"auto")); g_menuPct = 0; if (!ms.empty() && iswdigit(ms[0])) { int v = _wtoi(ms.c_str()); for (int q : {100, 125, 150, 175, 200, 250}) if (q == v) g_menuPct = v; } }
     MenuScaleUpdate(false);
     { std::wstring tm = Lower(IniGet(g_ini, L"mini", L"tip", L"")); if (tm.empty()) { tm = L"bar"; IniSet(L"mini", L"tip", tm); } g_mTipMode = tm == L"corner" ? 1 : tm == L"follow" ? 2 : 0; }   // v0.5.7

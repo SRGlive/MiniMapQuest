@@ -185,7 +185,7 @@ static bool QuestOnMap(const Quest& q, const std::wstring& mapKey) {
     return false;
 }
 static bool QuestLocReal(const QLoc& L) { return !(L.outline.empty() && fabs(L.x) < 1e-4 && fabs(L.z) < 1e-4); }
-struct QPinSpot { int num; Color col; std::wstring quest, obj; double x, y, z; bool hasY, zone; std::vector<std::pair<double, double>> outline; };
+struct QPinSpot { int num; Color col; std::wstring quest, obj; double x, y, z; bool hasY, zone, done = false; std::vector<std::pair<double, double>> outline; };
 struct QPinRow { int num; Color col; std::wstring name; bool markers; };
 static void QuestPinsSweep() {
     QuestPinsLoad(); QEnsureLoaded(); bool dirty = false;
@@ -197,8 +197,9 @@ static void QuestPinsFor(const std::wstring& mapKey, std::vector<QPinRow>& rows,
     for (auto& p : g_qPins) { Quest* q = QuestPinFind(p); if (!q || QStatusIdx(q->status) == 3) continue;
         const QLTask* T = QLTaskOf(p.cat, *q); std::vector<QPinSpot> add; bool on = QuestOnMap(*q, mapKey);
         if (T) for (auto& O : T->objs) { std::wstring obj = O.label.empty() ? O.type : O.label;
-            for (size_t i = 0; i < q->objs.size(); i++) if (!O.id.empty() && q->objs[i].taskObjId == O.id) { obj = q->objs[i].text; break; }
-            for (auto& L : O.locs) if (L.map == mapKey && QuestLocReal(L)) { on = true; QPinSpot s; s.quest = q->name; s.obj = obj.empty() ? L"Objective" : obj; s.x = L.x; s.y = L.y; s.z = L.z; s.hasY = L.hasY; s.zone = L.zone; s.outline = L.outline; add.push_back(s); } }
+            bool done = false;
+            for (size_t i = 0; i < q->objs.size(); i++) if (!O.id.empty() && q->objs[i].taskObjId == O.id) { obj = q->objs[i].text; done = q->objs[i].done; break; }
+            for (auto& L : O.locs) if (L.map == mapKey && QuestLocReal(L)) { on = true; QPinSpot s; s.quest = q->name; s.obj = obj.empty() ? L"Objective" : obj; s.x = L.x; s.y = L.y; s.z = L.z; s.hasY = L.hasY; s.zone = L.zone; s.done = done; s.outline = L.outline; add.push_back(s); } }
         if (!on) continue; n++; Color col = QPIN_COL[(n - 1) % 8];
         rows.push_back({n, col, q->name, !add.empty()});
         for (auto& s : add) { s.num = n; s.col = col; spots.push_back(s); } }
@@ -255,6 +256,18 @@ static std::vector<QPinView> QuestPinViews(const std::wstring& mapKey) {
         for (auto& s : spots) if (s.num == r.num) { mk++; if (o.tip.empty()) o.tip = std::to_wstring(s.num) + L"  " + s.quest + L" — " + s.obj; } o.markers = mk; v.push_back(o); }
     return v; }
 static int QuestPinCount() { QuestPinsLoad(); return (int)g_qPins.size(); }
+static void QuestPinAims(const std::wstring& mapKey, double px, double pz, std::vector<QPinAim>& out) {
+    out.clear(); std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(mapKey, rows, spots);
+    for (auto& r : rows) { const QPinSpot* best = nullptr; double bd = 1e18;
+        for (auto& s : spots) if (s.num == r.num && !s.done) { double d = hypot(s.x - px, s.z - pz); if (d < bd) { bd = d; best = &s; } }
+        if (!best) for (auto& s : spots) if (s.num == r.num) { double d = hypot(s.x - px, s.z - pz); if (d < bd) { bd = d; best = &s; } }
+        if (best) out.push_back({(r.col.GetR() << 16) | (r.col.GetG() << 8) | r.col.GetB(), best->x, best->z}); }
+}
+static bool QuestPinTwoOn(const std::wstring& mapKey) {
+    QEnsureLoaded(); int cat = 1; QLLoad(cat); auto& Q = g_qc[cat].q; int a = -1, b = -1;
+    for (int i = 0; i < (int)Q.size(); i++) { const QLTask* T = QLTaskOf(cat, Q[i]); if (!T || QLCount(T, mapKey) <= 0) continue; if (a < 0) a = i; else if (Q[i].id != Q[a].id) { b = i; break; } }
+    if (a < 0 || b < 0) return false; QuestPinSet(cat, a, true); QuestPinSet(cat, b, true); return QuestPinViews(mapKey).size() >= 2;
+}
 static void QuestPinsResetLoaded() { g_qPinsLoaded = false; g_qPins.clear(); }
 static bool QuestBannerHit(int x, int y) { return g_qv.on && LyOn(LY_QUESTS) && g_qv.banner.Width > 0 && g_qv.banner.Contains((REAL)x, (REAL)y); }
 // Short "where is it" text for the manager's details pane.
