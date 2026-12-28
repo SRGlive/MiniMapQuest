@@ -443,7 +443,7 @@ static void QLayout() {
     mv(QC_L4, x, y + QS(4), QS(34), QS(18)); x += QS(34); mv(QC_FMAP, x, y, std::max(QS(100), W - m - x), QS(300));
     y += eh + QS(6); mv(QC_BANNER, m, y + QS(2), std::max(QS(80), W - 2 * m - QS(132) - QS(136) - QS(240)), QS(22)); mv(QC_REFRESH, W - m - QS(124), y, QS(124), bh);
     mv(QC_PASTLOGS, W - m - QS(124) - QS(136), y, QS(130), bh); mv(QC_AUTOSYNC, W - m - QS(124) - QS(136) - QS(240), y + QS(4), QS(234), QS(20)); y += bh + QS(6);   // questsync (fix: the row advance had ended up inside the comment, so the list and the right-hand buttons covered this row)
-    int sbh = QS(22), by = H - sbh - QS(6) - bh, lw = (W - 3 * m) * 60 / 100, rx = m + lw + m, rw = W - m - rx, mh = by - QS(8) - y;
+    int sbh = QS(22), helph = QS(18), by = H - sbh - QS(6) - helph - QS(4) - bh, lw = (W - 3 * m) * 60 / 100, rx = m + lw + m, rw = W - m - rx, mh = by - QS(8) - y;
     mv(QC_LIST, m, y, lw, mh);
     mv(QC_SHOWMAP, rx, y, QS(96), bh); mv(QC_CLEARMAP, rx + QS(100), y, QS(78), bh); mv(QC_CLEARPIN, rx + QS(182), y, QS(96), bh); mv(QC_FOLLOW, rx + QS(284), y + QS(4), std::max(QS(40), rw - QS(284)), QS(20));
     int ry = y + bh + QS(6), rh = mh - bh - QS(6);
@@ -451,7 +451,8 @@ static void QLayout() {
     mv(QC_L6, rx, ry + QS(26) + oh, rw, QS(18)); mv(QC_NOTES, rx, ry + QS(46) + oh, rw, rh - oh - QS(46));
     const int ids[8] = {QC_ADD, QC_EDIT, QC_DEL, QC_DONE, QC_RESET, QC_CLEAR, QC_FOLDER, QC_LINES}; const int bw[8] = {90, 68, 68, 108, 108, 86, 86, 66}; x = m;
     for (int i = 0; i < 8; i++) { mv(ids[i], x, by, QS(bw[i]), bh); x += QS(bw[i]) + QS(i == 3 ? 16 : 5); }
-    mv(QC_ONTOP, x + QS(8), by + QS(4), QS(112), QS(20)); mv(QC_HELP, x + QS(124), by + QS(6), std::max(QS(40), W - m - x - QS(124)), QS(18));
+    mv(QC_ONTOP, x + QS(8), by + QS(4), QS(112), QS(20));
+    mv(QC_HELP, m, by + bh + QS(2), std::max(QS(40), W - 2 * m), helph);   // full width under the buttons so the helper text is not clipped
     mv(QC_SB, m, H - sbh - QS(2), W - 2 * m, sbh);
     HWND lv = GetDlgItem(g_qHwnd, QC_LIST); const int cw[6] = {230, 86, 110, 70, 74, 112}; for (int i = 0; i < 6; i++) ListView_SetColumnWidth(lv, i, QS(cw[i]));
     RECT orc; GetClientRect(GetDlgItem(g_qHwnd, QC_OBJS), &orc); ListView_SetColumnWidth(GetDlgItem(g_qHwnd, QC_OBJS), 0, std::max(10, (int)orc.right - QS(2))); }
@@ -478,7 +479,7 @@ static LRESULT CALLBACK QProc(HWND h, UINT msg, WPARAM w, LPARAM l) {
         QCtl(h, L"BUTTON", L"Add quest...", WS_TABSTOP, QC_ADD); QCtl(h, L"BUTTON", L"Edit...", WS_TABSTOP, QC_EDIT); QCtl(h, L"BUTTON", L"Delete", WS_TABSTOP, QC_DEL);
         QCtl(h, L"BUTTON", L"Mark complete", WS_TABSTOP, QC_DONE); QCtl(h, L"BUTTON", L"Reset progress...", WS_TABSTOP, QC_RESET); QCtl(h, L"BUTTON", L"Clear tab...", WS_TABSTOP, QC_CLEAR); QCtl(h, L"BUTTON", L"Data folder", WS_TABSTOP, QC_FOLDER); QCtl(h, L"BUTTON", L"Lines...", WS_TABSTOP, QC_LINES);
         HWND ot = QCtl(h, L"BUTTON", L"Always on top", WS_TABSTOP | BS_AUTOCHECKBOX, QC_ONTOP); if (IniD(L"quests", L"on_top", 0) != 0) SendMessageW(ot, BM_SETCHECK, BST_CHECKED, 0);
-        QCtl(h, L"STATIC", L"Checkbox = Mark on map (stays across raids) | click = preview | Esc clears preview | Ctrl+N add | Del | Ctrl+D complete", SS_ENDELLIPSIS, QC_HELP);
+        QCtl(h, L"STATIC", L"Checkbox = Mark on map (stays across raids) | click = preview | Esc clears preview | Ctrl+N add | Del | Ctrl+D complete", SS_LEFT | SS_ENDELLIPSIS, QC_HELP);
         QCtl(h, L"BUTTON", L"Show on map", WS_TABSTOP, QC_SHOWMAP); QCtl(h, L"BUTTON", L"Clear map", WS_TABSTOP, QC_CLEARMAP); QCtl(h, L"BUTTON", L"Clear pinned", WS_TABSTOP, QC_CLEARPIN);
         HWND fo = QCtl(h, L"BUTTON", L"Jump to the map when I click a quest", WS_TABSTOP | BS_AUTOCHECKBOX, QC_FOLLOW); if (IniD(L"quests", L"follow_map", 1) != 0) SendMessageW(fo, BM_SETCHECK, BST_CHECKED, 0);
         QCtl(h, L"STATIC", L"", SS_ENDELLIPSIS | SS_CENTERIMAGE | SS_SUNKEN, QC_BANNER);
