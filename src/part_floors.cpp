@@ -177,8 +177,12 @@ static int FloorSelfTest(const std::wstring& outdir) {
       for (int i = 0; i < 50 && !g_qHwnd; i++) { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } Sleep(10); }
       CHECK(g_qHwnd && IsWindow(g_qHwnd), L"Quests button opens quest manager (hwnd set)");
       HWND first = g_qHwnd; OnButton(B_QUESTS);
-      for (int i = 0; i < 20; i++) { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } Sleep(5); }
-      CHECK(g_qHwnd == first && IsWindow(g_qHwnd), L"Quests button again keeps the same manager window (bring to front)");
+      for (int i = 0; i < 50 && g_qHwnd; i++) { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } Sleep(10); }
+      CHECK(!g_qHwnd, L"Quests button again closes the open manager");
+      OnButton(B_QUESTS);
+      for (int i = 0; i < 50 && !g_qHwnd; i++) { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } Sleep(10); }
+      CHECK(g_qHwnd && IsWindow(g_qHwnd) && g_qHwnd != first, L"Quests button opens the manager again after the toggle close");
+      (void)first;
       if (g_qHwnd) { SendMessageW(g_qHwnd, WM_CLOSE, 0, 0);
         for (int i = 0; i < 50 && g_qHwnd; i++) { MSG msg; while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) { TranslateMessage(&msg); DispatchMessageW(&msg); } Sleep(10); } }
       CHECK(!g_qHwnd, L"quest manager closed after Quests-button test"); (void)was; }

@@ -117,6 +117,34 @@ static std::wstring QBackupDir() {
         return QDataDir() + L"\\backups"; }
 static bool QMkDirs(const std::wstring& d) { int r = SHCreateDirectoryExW(nullptr, d.c_str(), nullptr); return r == ERROR_SUCCESS || r == ERROR_ALREADY_EXISTS || r == ERROR_FILE_EXISTS || DirExists(d); }
 static std::wstring QFile(int c) { return QDataDir() + L"\\" + g_qc[c].file; }
+static std::wstring QPathShow(std::wstring f) {   // status bar: relative path only, never a drive letter or a user folder
+    for (auto& ch : f) if (ch == L'/') ch = L'\\';
+    std::wstring root = g_dir; for (auto& ch : root) if (ch == L'/') ch = L'\\';
+    while (!root.empty() && root.back() == L'\\') root.pop_back();
+    if (!root.empty() && f.size() > root.size() && _wcsnicmp(f.c_str(), root.c_str(), root.size()) == 0 && f[root.size()] == L'\\') f = f.substr(root.size() + 1);
+    std::wstring low = Lower(f); size_t d = low.find(L"data\\quests\\");
+    if (d != std::wstring::npos) f = f.substr(d);
+    else if ((f.size() >= 2 && f[1] == L':') || low.find(L"\\users\\") != std::wstring::npos) { size_t s = f.find_last_of(L'\\'); if (s != std::wstring::npos) f = f.substr(s + 1); }
+    return f; }
+static std::wstring QFileShow(int c) { return QPathShow(QFile(c)); }
+static std::wstring QStatusSafe(std::wstring s) {
+    auto hide = [&](std::wstring full) {
+        if (full.empty()) return; for (auto& ch : full) if (ch == L'/') ch = L'\\';
+        std::wstring show = QPathShow(full); size_t p = 0;
+        while ((p = s.find(full)) != std::wstring::npos) s.replace(p, full.size(), show);
+    };
+    hide(QDataDir()); hide(QBackupDir()); hide(g_dir);
+    for (int c = 0; c < 3; c++) hide(QFile(c));
+    std::wstring low = Lower(s);
+    if (low.find(L"\\users\\") != std::wstring::npos || s.find(L":\\") != std::wstring::npos) {
+        size_t p = low.find(L"data\\quests\\");
+        if (p != std::wstring::npos) {
+            size_t a = p; while (a > 0 && s[a - 1] != L' ') a--;
+            size_t b = p; while (b < s.size() && s[b] != L' ') b++;
+            s.replace(a, b - a, s.substr(p, b - p));
+        }
+    }
+    return s; }
 
 static JV QToJson(int c) {
     QCat& k = g_qc[c]; JV root = JV::Obj();
@@ -233,8 +261,8 @@ static void QUpdateDetail();
 static void QUpdateTabs() { HWND t = GetDlgItem(g_qHwnd, QC_TAB); for (int c = 0; c < 3; c++) { int n = 0; for (auto& q : g_qc[c].q) n += QStatusIdx(q.status) != 3 && QStatusIdx(q.status) != 4;
         std::wstring s = std::wstring(g_qc[c].label) + L"  (" + std::to_wstring(n) + L" open / " + std::to_wstring(g_qc[c].q.size()) + L")"; TCITEMW ti = {}; ti.mask = TCIF_TEXT; ti.pszText = (LPWSTR)s.c_str(); TabCtrl_SetItem(t, c, &ti); } }
 static void QStatusBar() { if (!g_qHwnd) return; QCat& k = g_qc[g_qTab]; int done = 0; for (auto& q : k.q) done += QStatusIdx(q.status) == 3;
-    std::wstring s = std::wstring(k.label) + L": " + std::to_wstring(k.q.size()) + L" quests, " + std::to_wstring(done) + L" done, showing " + std::to_wstring(ListView_GetItemCount(GetDlgItem(g_qHwnd, QC_LIST))) + L"   |   " + QFile(g_qTab) + (g_qLastSave.empty() ? L"" : L"   |   " + g_qLastSave);
-    if (!k.err.empty()) s = L"WARNING: " + k.err + L"   |   " + s; SetWindowTextW(GetDlgItem(g_qHwnd, QC_SB), s.c_str()); }
+    std::wstring s = std::wstring(k.label) + L": " + std::to_wstring(k.q.size()) + L" quests, " + std::to_wstring(done) + L" done, showing " + std::to_wstring(ListView_GetItemCount(GetDlgItem(g_qHwnd, QC_LIST))) + L"   |   " + QFileShow(g_qTab) + (g_qLastSave.empty() ? L"" : L"   |   " + g_qLastSave);
+    if (!k.err.empty()) s = L"WARNING: " + QStatusSafe(k.err) + L"   |   " + s; SetWindowTextW(GetDlgItem(g_qHwnd, QC_SB), QStatusSafe(s).c_str()); }
 static void QRefreshList(const std::vector<std::wstring>& keepIds = {}) {
     if (!g_qHwnd) return; HWND lv = GetDlgItem(g_qHwnd, QC_LIST); std::vector<std::wstring> keep = keepIds;
     if (keep.empty()) for (int i : QSelected()) keep.push_back(g_qc[g_qTab].q[i].id);
@@ -276,7 +304,7 @@ static void QUpdateDetail() {
 static void QUpdateMapButtons() { if (g_qHwnd) EnableWindow(GetDlgItem(g_qHwnd, QC_CLEARMAP), QuestViewActive()); }
 static bool g_qTestFollow = false;   // self test: the list follows the map only where the test wants it
 static bool QFollow() { if (g_qTest && !g_qTestFollow) return false; return g_qHwnd && SendMessageW(GetDlgItem(g_qHwnd, QC_FOLLOW), BM_GETCHECK, 0, 0) == BST_CHECKED; }
-static void QSbMsg(const std::wstring& s) { if (g_qHwnd && !s.empty()) SetWindowTextW(GetDlgItem(g_qHwnd, QC_SB), (L"Map: " + s).c_str()); }
+static void QSbMsg(const std::wstring& s) { if (g_qHwnd && !s.empty()) SetWindowTextW(GetDlgItem(g_qHwnd, QC_SB), QStatusSafe(L"Map: " + s).c_str()); }
 static void QShowSelOnMap(const std::wstring& mapPref = L"") { auto sel = QSelected(); if (sel.size() != 1) return; QSbMsg(QuestViewShow(g_qTab, sel[0], mapPref)); }
 static bool g_qSelJust = false;   // v0.5.1: selection just changed (that click is a pick, not a re-pick)
 static void QToggleSelOnMap() { auto sel = QSelected(); if (sel.size() != 1) return; bool on = QuestViewToggle(g_qTab, sel[0]); QSbMsg(on ? L"\"" + g_qc[g_qTab].q[sel[0]].name + L"\" shown on the map (pick it again to clear)" : L"Quest highlight cleared (route saved first if it changed)"); }
@@ -560,6 +588,8 @@ static void QuestOpen(int tab) {
     if (IniD(L"quests", L"on_top", 0) != 0) SetWindowPos(h, HWND_TOPMOST, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE);
     int t = tab >= 0 ? tab : std::clamp((int)IniD(L"quests", L"tab", 0), 0, 2); ShowWindow(h, SW_SHOW); QSwitchTab(t); SetForegroundWindow(h); SetFocus(GetDlgItem(h, QC_LIST));
     Log(L"quests: manager opened (tab %ls, data %ls, backups %ls, dpi %d)", g_qc[t].label, QDataDir().c_str(), QBackupDir().c_str(), g_qDpi); }
+static void QuestClose() { if (g_qHwnd) SendMessageW(g_qHwnd, WM_CLOSE, 0, 0); }
+static void QuestToggle() { if (g_qHwnd) QuestClose(); else QuestOpen(-1); }
 
 // ---------------------------------------------------------------- self test: --quest-selftest <outdir>
 // Drives the real manager + edit windows (fills fields, presses the buttons), checks the JSON on disk, reopens the manager
@@ -595,6 +625,11 @@ static int QuestSelfTest(const std::wstring& outdir) {
     Log(L"---- quest selftest start (data %ls, backups %ls)", QDataDir().c_str(), QBackupDir().c_str());
     QEnsureLoaded(); size_t pre[3]; for (int c = 0; c < 3; c++) { pre[c] = g_qc[c].q.size(); CHECK(g_qc[c].err.empty(), std::wstring(L"load ") + g_qc[c].label + L" (" + std::to_wstring(pre[c]) + L" existing quests)"); }
     QuestOpen(0); QPump(400); CHECK(g_qHwnd && IsWindow(g_qHwnd), L"quest manager window created");
+    if (g_qHwnd) { wchar_t sb[512] = {0}; GetWindowTextW(GetDlgItem(g_qHwnd, QC_SB), sb, 512); std::wstring st = sb, low = Lower(st);
+      bool leak = low.find(L"\\users\\") != std::wstring::npos || (st.size() >= 2 && iswalpha(st[0]) && st[1] == L':') || st.find(L":\\") != std::wstring::npos;
+      CHECK(!leak && low.find(L"quests_") != std::wstring::npos, L"quest status bar shows a relative quest file, no drive letter or user folder: " + st); }
+    { std::wstring shown = QPathShow(L"C:\\Users\\<you>\\MiniMapQuest\\data\\quests\\quests_pvp_season.json");
+      CHECK(shown == L"data\\quests\\quests_pvp_season.json", L"status path trim keeps data\\quests\\quests_pvp_season.json"); }
     if (g_qHwnd) {
     { HWND tab = GetDlgItem(g_qHwnd, QC_TAB); CHECK(TabCtrl_GetItemCount(tab) == 3, L"exactly 3 tabs");
       for (int c = 0; c < 3; c++) { wchar_t b[128] = {0}; TCITEMW ti = {}; ti.mask = TCIF_TEXT; ti.pszText = b; ti.cchTextMax = 128; TabCtrl_GetItem(tab, c, &ti);
