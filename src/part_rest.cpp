@@ -557,7 +557,7 @@ static bool g_qlOn = false, g_qlRoute = true, g_qlActive = false;   // [mini] qu
 static bool g_gotoOn = false, g_gotoArm = false; static std::wstring g_gotoMap; static double g_gotoX = 0, g_gotoZ = 0;
 static bool g_miniQuests = true;   // [mini] mini_quests: pinned quest markers and edge arrows on the mini HUD
 static bool g_miniHeadingUp = false;   // [mini] mini_heading_up: 0 North-Up, 1 Compass / Heading-Up
-static float g_miniRot = 0; static int g_miniPass = 0, g_miniRW = 0, g_miniRH = 0; static RectF g_mNorthR;
+static float g_miniRot = 0, g_miniNorthAng = -1.5707963f; static int g_miniPass = 0, g_miniRW = 0, g_miniRH = 0; static RectF g_mNorthR;
 static void MiniMapXY(float& x, float& y) {
     if (g_miniPass != 2 || fabsf(g_miniRot) < 1e-5f || g_miniRW < 2) return;
     float cx = g_miniRW / 2.f, cy = g_miniRH / 2.f, dx = x - cx, dy = y - cy, c = cosf(g_miniRot), s = sinf(g_miniRot);
@@ -1011,7 +1011,7 @@ static std::vector<Btn> MenuItems0(int W, int H, MapDef* m, RectF& panel) {
     if (g_menu == 8) {   // v0.5.8 extract picker: faction filter, only-selected toggle, None, matching exits / transits
         ExtLoad(); auto ex = ExtList(m); float pw = 300;   // widened to the longest extract name (label starts 42 px into the row, 10 px right margin)
         for (auto& e : ex) pw = std::max(pw, TextW(e->text + L"  ·  " + ExtReqOf(m, *e), 12.f, false) + 42.f + 16.f + 18.f); pw = std::max(pw, TextW(L"Extract (ring + distance on every view)", 12.f, true) + 28.f); pw = std::max(pw, 360.f); pw = std::min(pw, (float)W - 8.f);
-        float ph = 30 + (ex.size() + 7) * rh + 10, px = std::clamp(anchor.X, 4.f, std::max(4.f, (float)W - pw - 4)), py = barTop - ph - 18; if (py < 4.f) py = 4.f; if (py + ph > (float)H - 4.f) ph = std::max(80.f, (float)H - 8.f - py); panel = RectF(px, py, pw, ph);
+        float ph = 30 + (ex.size() + 7) * rh + 10, px = std::clamp(anchor.X, 4.f, std::max(4.f, (float)W - pw - 4)), py = barTop - ph - 18; panel = RectF(px, py, pw, ph);
         for (int i = 0; i < 4; i++) v.push_back({B_EXTF0 + i, RectF(px + 6, py + 30 + i * rh, pw - 12, rh - 1), EXFLAB[i], L"Show all extracts and transits, or only PMC, Scav, or Transit markers. Saved in [poi] extract_filter.", Color(255, 90, 255, 120), g_extFilter == i, -5});
         v.push_back({B_EXTONLY, RectF(px + 6, py + 30 + 4 * rh, pw - 12, rh - 1), L"Only show selected extracts", L"When checked and at least one extract is selected, hide the others.", Color(255, 90, 255, 120), g_extOnly, -5});
         v.push_back({B_EXT0, RectF(px + 6, py + 30 + 5 * rh, pw - 12, rh - 1), L"Clear selected", L"Uncheck every selected extract on this map. The menu stays open.", Color(255, 220, 220, 225), false, -6});
@@ -1124,7 +1124,7 @@ static void DrawMenu(Graphics& g, int W, int H, MapDef* m) {
     RectF p; auto items = MenuItems(W, H, m, p); if (items.empty()) return; GraphicsState mst = g.Save(); g.SetClip(p); struct MenuRestore { Graphics& g; GraphicsState s; ~MenuRestore() { g.Restore(s); } } mres{g, mst};
     const float sy = (float)g_menuScroll;
     SolidBrush bg(Color(248, 22, 24, 28)); g.FillRectangle(&bg, p); Pen bp(g_menu == 9 ? MpAccent() : Color(255, 120, 120, 128), 1.f); g.DrawRectangle(&bp, p);
-    FontFamily ff(L"Segoe UI"); Font fb(&ff, 12.f, FontStyleBold, UnitPixel), fr(&ff, 12.f, FontStyleRegular, UnitPixel);
+    FontFamily ff(L"Segoe UI"); const FontFamily* face = ff.GetLastStatus() == Ok ? &ff : FontFamily::GenericSansSerif(); Font fb(face, 12.f, FontStyleBold, UnitPixel), fr(face, 12.f, FontStyleRegular, UnitPixel);
     SolidBrush hb(Color(255, 235, 235, 235));
     if (g_menu == 7) { g.DrawString(L"Layers (on / size / colour)", -1, &fb, PointF(p.X + 8, p.Y + 7), &hb);
         for (auto& b : items) { bool hov = b.id == g_hover; int li = (b.id - B_LY0) / 4;
@@ -2172,7 +2172,14 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
         auto place = [&](float bx, float by, int row) {
             if (left) { lx = std::max(2.f, MiniEdgeX(W, H, by, true) - 1.f); ly = by - ph / 2.f; }
             else if (right) { lx = std::min((float)W - pw - 2.f, MiniEdgeX(W, H, by, false) - pw + 1.f); ly = by - ph / 2.f; }
-            else if (top) { lx = bx - pw / 2.f; ly = 2.f + row * (ph + 2.f); if (g_mFlR.Width > 1.f && ly + ph > g_mFlR.Y && ly < g_mFlR.GetBottom()) ly = g_mFlR.GetBottom() + 2.f + row * (ph + 2.f); }
+            else if (top) {
+                float base = 2.f;
+                if (g_mShape == 0 || g_mShape == 3) { for (float y = 3.f; y < H * 0.35f; y += 1.f) { if (MiniInside(W, H, W * 0.5f - pw * 0.5f, y) && MiniInside(W, H, W * 0.5f + pw * 0.5f, y + ph)) { base = y; break; } } }
+                ly = base + row * (ph + 2.f);
+                if (g_mFlR.Width > 1.f && ly < g_mFlR.GetBottom() + 2.f && ly + ph > g_mFlR.Y - 1.f) ly = g_mFlR.GetBottom() + 3.f + row * (ph + 2.f);
+                if (g_mLbfR.Width > 1.f && ly < g_mLbfR.GetBottom() + 2.f && ly + ph > g_mLbfR.Y - 1.f) ly = std::max(ly, g_mLbfR.GetBottom() + 3.f + row * (ph + 2.f));
+                lx = bx - pw / 2.f;
+            }
             else { lx = bx - pw / 2.f; ly = (float)H - ph - 2.f - row * (ph + 2.f); }
             if (top || !(left || right)) { lx = std::clamp(lx, corner, std::max(corner, (float)W - corner - pw)); ly = std::clamp(ly, 2.f, std::max(2.f, (float)H - ph - 2.f)); }
             else { lx = std::clamp(lx, 2.f, std::max(2.f, (float)W - pw - 2.f)); ly = std::clamp(ly, corner, std::max(corner, (float)H - corner - ph)); }
@@ -2190,11 +2197,27 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
             }
         }
         if (!found) place(ax, ay, 1);
-        for (int k = 0; k < 40; k++) {
-            bool in = MiniInside(W, H, lx + 1.f, ly + 1.f) && MiniInside(W, H, lx + pw - 1.f, ly + 1.f) && MiniInside(W, H, lx + 1.f, ly + ph - 1.f) && MiniInside(W, H, lx + pw - 1.f, ly + ph - 1.f);
-            if (in) break;
-            lx += ((float)W * 0.5f - (lx + pw * 0.5f)) * 0.08f; ly += ((float)H * 0.5f - (ly + ph * 0.5f)) * 0.08f;
+        auto pillInside = [&]() {
+            return MiniInside(W, H, lx + 1.f, ly + 1.f) && MiniInside(W, H, lx + pw - 1.f, ly + 1.f) && MiniInside(W, H, lx + 1.f, ly + ph - 1.f) && MiniInside(W, H, lx + pw - 1.f, ly + ph - 1.f);
+        };
+        for (int k = 0; k < 48 && !pillInside(); k++) {
+            lx += ((float)W * 0.5f - (lx + pw * 0.5f)) * 0.10f; ly += ((float)H * 0.5f - (ly + ph * 0.5f)) * 0.10f;
         }
+        if (pillHits(RectF(lx, ly, pw, ph)) || !pillInside()) {
+            bool rescued = false;
+            for (int row = 0; row < 4 && !rescued; row++) for (int step = 0; step <= 40 && !rescued; step++) for (int dir : {0, -1, 1}) {
+                float bx = ax + dir * step * 4.f, by = ay;
+                if (left || right) { bx = ax; by = ay + dir * step * 4.f; }
+                place(bx, by, row);
+                for (int k = 0; k < 24 && !pillInside(); k++) { lx += ((float)W * 0.5f - (lx + pw * 0.5f)) * 0.10f; ly += ((float)H * 0.5f - (ly + ph * 0.5f)) * 0.10f; }
+                if (pillInside() && !pillHits(RectF(lx, ly, pw, ph))) rescued = true;
+            }
+        }
+        RectF now(lx, ly, pw, ph);
+        if (g_mFlR.Width > 1.f && g_mFlR.IntersectsWith(now)) ly = g_mFlR.GetBottom() + 3.f;
+        now = RectF(lx, ly, pw, ph);
+        if (g_mLbfR.Width > 1.f && g_mLbfR.IntersectsWith(now)) ly = std::max(ly, g_mLbfR.GetBottom() + 3.f);
+        for (int k = 0; k < 24 && !pillInside(); k++) { lx += ((float)W * 0.5f - (lx + pw * 0.5f)) * 0.10f; ly += ((float)H * 0.5f - (ly + ph * 0.5f)) * 0.10f; }
         RectF pill(lx, ly, pw, ph); pills.push_back(pill); placed[i].pill = pill;
         SolidBrush fill(Color(220, 10, 12, 16)); g.FillRectangle(&fill, pill);
         Pen edge(items[i].col, 1.f); g.DrawRectangle(&edge, pill);
@@ -2325,7 +2348,11 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
           Font fN(nff, 12.f, FontStyleBold, UnitPixel); SolidBrush tb(g_miniHeadingUp ? Color(255, 255, 214, 96) : Color(255, 236, 238, 242));
           StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
           RectF nr(bx, by - 0.5f, bs, bs); g.DrawString(L"N", -1, &fN, nr, &sf, &tb);
-          if (g_miniHeadingUp) { float na = -1.5707963f + g_miniRot; float px = cx + cosf(na) * (bs * 0.5f + 3.2f), py = cy + sinf(na) * (bs * 0.5f + 3.2f);
+          if (g_miniHeadingUp) {
+            g_miniNorthAng = -1.5707963f + g_miniRot;
+            if (!pins.empty()) { double u, v, u2, v2; ToImg(*m, pins.back().x, pins.back().z, u, v); ToImg(*m, pins.back().x, pins.back().z + 10.0, u2, v2);
+              if (std::isfinite(u) && std::isfinite(v) && std::isfinite(u2) && std::isfinite(v2) && hypot(u2 - u, v2 - v) > 1e-6) g_miniNorthAng = (float)atan2(v2 - v, u2 - u) + g_miniRot; }
+            float px = cx + cosf(g_miniNorthAng) * (bs * 0.5f + 3.2f), py = cy + sinf(g_miniNorthAng) * (bs * 0.5f + 3.2f);
             SolidBrush pip(Color(255, 255, 70, 70)); g.FillEllipse(&pip, px - 2.6f, py - 2.6f, 5.2f, 5.2f); } }
         if (GetTickCount64() < g_mZoomUntil) { std::wstring zt = std::to_wstring(g_mZoom) + L"x"; FontFamily ff(L"Segoe UI"); Font f(&ff, 13.f, FontStyleBold, UnitPixel); RectF tr; g.MeasureString(zt.c_str(), -1, &f, PointF(0, 0), &tr);
             float tx = (W - tr.Width) / 2, ty = H * 0.12f + (m->floors.empty() ? 0.f : 12.f); SolidBrush zb(Color(170, 0, 0, 0)); g.FillRectangle(&zb, tx - 5, ty, tr.Width + 10, tr.Height); SolidBrush zw(Color(255, 255, 230, 120)); g.DrawString(zt.c_str(), -1, &f, PointF(tx, ty), &zw); }
@@ -4056,7 +4083,39 @@ static int UxSelfTest(const std::wstring& outdir) {
         }
         g_mShape = 0; g_miniHeadingUp = true; g_pins.assign(1, you); Bitmap circ(280, 280, PixelFormat32bppPARGB); RenderMini(circ, 280, 280, cu, g_pins);
         C(SavePng(circ, outdir + L"\\mini_compass_circle.png"), L"circle compass preview saved");
+        bool circOk = (int)g_miniArr.size() >= 4; 
+        for (auto& ar : g_miniArr) { RectF pr(ar.px, ar.py, ar.pw, ar.ph);
+            if (g_mFlR.Width > 1.f && g_mFlR.IntersectsWith(pr)) circOk = false;
+            if (g_mLbfR.Width > 1.f && g_mLbfR.IntersectsWith(pr)) circOk = false;
+            if (!MiniInside(280, 280, ar.px + 1.f, ar.py + 1.f) || !MiniInside(280, 280, ar.px + ar.pw - 1.f, ar.py + ar.ph - 1.f)) circOk = false; }
+        C(circOk, L"circle compass keeps all four pills visible, inside the rim, and clear of the floor bar");
         g_mShape = 2;
+        {   // raid turn playback: 0, 90, 180, -90, back to 0, on Customs (rot 180) and Factory (rot 90)
+            const float heads[] = {0.f, 90.f, 180.f, -90.f, 0.f};
+            Bitmap strip(1120, 280, PixelFormat32bppPARGB); Graphics sg(&strip); sg.Clear(Color(255, 8, 10, 12));
+            bool turnOk = true, pipOk = true; int shot = 0;
+            for (const wchar_t* mk : {L"customs", L"factory", L"woods", L"the-lab"}) {
+                MapDef* mm = FindMap(mk); if (!mm || !mm->img) { turnOk = false; continue; }
+                g_manual = mk; g_pinsMap = mk; g_mFollow = true; g_miniHeadingUp = true; g_mShape = 2;
+                for (float hd : heads) {
+                    double rad = hd * 3.14159265358979 / 180.0; Pin p{40, 0, 30, sin(rad), cos(rad), L"you"}; // fx east, fz north
+                    g_pins.assign(1, p); Bitmap one(280, 280, PixelFormat32bppPARGB); RenderMini(one, 280, 280, mm, g_pins);
+                    double u, v, u2, v2; ToImg(*mm, p.x, p.z, u, v); ToImg(*mm, p.x + p.fx * 10, p.z + p.fz * 10, u2, v2);
+                    float th = (float)atan2(v2 - v, u2 - u); float up = th + g_miniRot; while (up > 3.14159265f) up -= 6.2831853f; while (up < -3.14159265f) up += 6.2831853f;
+                    if (fabsf(up + 1.5707963f) > 0.05f) turnOk = false;
+                    double nu, nv, nu2, nv2; ToImg(*mm, p.x, p.z, nu, nv); ToImg(*mm, p.x, p.z + 10, nu2, nv2);
+                    float north = (float)atan2(nv2 - nv, nu2 - nu) + g_miniRot; float dang = north - g_miniNorthAng; while (dang > 3.14159265f) dang -= 6.2831853f; while (dang < -3.14159265f) dang += 6.2831853f;
+                    if (fabsf(dang) > 0.08f) pipOk = false;
+                    if (shot < 4 && mk == std::wstring(L"customs")) { sg.DrawImage(&one, shot * 280, 0, 280, 280); shot++; }
+                }
+                if (!mm->floors.empty()) { g_floorSel[mm->key] = 0; RenderMini(head, 280, 280, mm, g_pins); g_floorSel.erase(mm->key); }
+            }
+            C(turnOk, L"raid playback turns keep the player facing straight up on every checked map");
+            C(pipOk, L"true-north pip follows projected north through each raid heading");
+            C(SavePng(strip, outdir + L"\\raid_playback_turns.png"), L"raid playback turn strip saved");
+            g_manual = L"customs"; g_pinsMap = L"customs";
+        }
+        g_mShape = 2; g_miniHeadingUp = true; g_pins.assign(1, you); RenderMini(head, 280, 280, cu, g_pins);
         int blank = 0, seen = 0; for (int y = 18; y <= 262; y += 28) for (int x = 18; x <= 262; x += 28) if (MiniInside(280, 280, (float)x, (float)y)) {
             Color px; head.GetPixel(x, y, &px); seen++; if (px.GetR() < 20 && px.GetG() < 22 && px.GetB() < 24) blank++; }
         C(seen > 8 && blank < seen / 3, L"heading-up preview keeps map coverage inside the minimap, including toward the corners");
