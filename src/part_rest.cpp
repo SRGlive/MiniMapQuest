@@ -1880,12 +1880,21 @@ static float MiniCornerR(int W, int H) {
     if (g_mShape == 0 || g_mShape == 3) return std::min((float)W, (float)H) * 0.18f;
     return 6.f;
 }
+static bool MiniBadgeInside(int W, int H, float cx, float cy, float bs) {
+    float r = bs * 0.5f + 4.f;
+    return MiniInside(W, H, cx - r, cy) && MiniInside(W, H, cx + r, cy) && MiniInside(W, H, cx, cy - r) && MiniInside(W, H, cx, cy + r)
+        && MiniInside(W, H, cx - r * 0.72f, cy - r * 0.72f) && MiniInside(W, H, cx + r * 0.72f, cy - r * 0.72f)
+        && MiniInside(W, H, cx - r * 0.72f, cy + r * 0.72f) && MiniInside(W, H, cx + r * 0.72f, cy + r * 0.72f);
+}
 static void LayoutMiniNorth(int W, int H) {
-    float bs = 18.f, r = MiniCornerR(W, H), cx, cy;
-    if (g_mShape == 2) {
-        float arcX = (float)W - 1.f - r, arcY = 1.f + r, dist = std::max(8.f, r - bs * 0.5f - 8.f);
-        cx = arcX - dist * 0.70710678f; cy = arcY + dist * 0.70710678f;
-    } else { cx = (float)W - 16.f - bs * 0.5f; cy = 16.f + bs * 0.5f; }
+    float bs = std::clamp(std::min(W, H) * 0.064f, 16.f, 20.f);
+    float margin = std::clamp(std::min(W, H) * 0.075f, 18.f, 22.f);
+    float cx = (float)W - margin - bs * 0.5f, cy = margin + bs * 0.5f;
+    if (g_mShape == 0 || g_mShape == 3) {   // circle / hexagon: sit on the inner NE arc, not the clipped corner
+        float rad = std::min(W, H) * 0.5f - bs * 0.5f - 8.f;
+        cx = W / 2.f + rad * 0.70710678f; cy = H / 2.f - rad * 0.70710678f;
+    }
+    for (int k = 0; k < 28 && !MiniBadgeInside(W, H, cx, cy, bs); k++) { cx -= 1.1f; cy += 1.1f; }
     g_mNorthR = RectF(cx - bs * 0.5f, cy - bs * 0.5f, bs, bs);
 }
 static bool MiniInside(int W, int H, float x, float y) {
@@ -2147,7 +2156,10 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
         for (auto& p : pills) if (p.IntersectsWith(pad)) return true;
         return false;
     };
-    for (size_t i = 0; i < items.size(); i++) {
+    std::vector<int> order(items.size()); for (size_t i = 0; i < items.size(); i++) order[i] = (int)i;
+    std::stable_sort(order.begin(), order.end(), [&](int a, int b) { auto pri = [](int k) { return k == 1 ? 0 : k == 2 ? 1 : k == 4 ? 2 : 3; }; return pri(items[a].kind) < pri(items[b].kind); });
+    for (int ii : order) {
+        size_t i = (size_t)ii;
         wchar_t b[32];
         if (items[i].kind == 3 && items[i].num > 0) swprintf(b, 32, L"%d · %.0fm", items[i].num, items[i].dist);
         else swprintf(b, 32, L"%.0fm", items[i].dist);
@@ -2156,26 +2168,32 @@ static void DrawMiniEdgeArrows(Graphics& g, MapDef* m, int W, int H) {
         float tw = std::max(18.f, tr.Width), pw = tw + 8.f, ph = 15.f;
         float ax = placed[i].ax, ay = placed[i].ay, ux = placed[i].ux, uy = placed[i].uy;
         float lx = 0, ly = 0; bool left = ux < -0.45f, right = ux > 0.45f, top = uy < -0.45f;
-        auto place = [&](float bx, float by) {
+        float corner = MiniCornerR(W, H) + 4.f;
+        auto place = [&](float bx, float by, int row) {
             if (left) { lx = std::max(2.f, MiniEdgeX(W, H, by, true) - 1.f); ly = by - ph / 2.f; }
             else if (right) { lx = std::min((float)W - pw - 2.f, MiniEdgeX(W, H, by, false) - pw + 1.f); ly = by - ph / 2.f; }
-            else if (top) { lx = bx - pw / 2.f; ly = 2.f; }
-            else { lx = bx - pw / 2.f; ly = (float)H - ph - 2.f; }
-            float corner = MiniCornerR(W, H) + 4.f;
+            else if (top) { lx = bx - pw / 2.f; ly = 2.f + row * (ph + 2.f); if (g_mFlR.Width > 1.f && ly + ph > g_mFlR.Y && ly < g_mFlR.GetBottom()) ly = g_mFlR.GetBottom() + 2.f + row * (ph + 2.f); }
+            else { lx = bx - pw / 2.f; ly = (float)H - ph - 2.f - row * (ph + 2.f); }
             if (top || !(left || right)) { lx = std::clamp(lx, corner, std::max(corner, (float)W - corner - pw)); ly = std::clamp(ly, 2.f, std::max(2.f, (float)H - ph - 2.f)); }
             else { lx = std::clamp(lx, 2.f, std::max(2.f, (float)W - pw - 2.f)); ly = std::clamp(ly, corner, std::max(corner, (float)H - corner - ph)); }
         };
-        place(ax, ay);
-        if (pillHits(RectF(lx, ly, pw, ph))) {
-            bool found = false;
-            for (int step = 1; step <= 28 && !found; step++) for (int dir : {-1, 1}) {
+        bool found = false;
+        for (int row = 0; row < 3 && !found; row++) {
+            place(ax, ay, row);
+            if (!pillHits(RectF(lx, ly, pw, ph))) { found = true; break; }
+            for (int step = 1; step <= 36 && !found; step++) for (int dir : {-1, 1}) {
                 float bx = ax, by = ay;
                 if (left || right) by = ay + dir * step * 4.f; else bx = ax + dir * step * 4.f;
-                if ((left || right) ? (by < 10.f || by > H - 10.f) : (bx < 10.f || bx > W - 10.f)) continue;
-                place(bx, by);
+                if ((left || right) ? (by < corner || by > H - corner) : (bx < corner || bx > W - corner)) continue;
+                place(bx, by, row);
                 if (!pillHits(RectF(lx, ly, pw, ph))) { found = true; break; }
             }
-            if (!found) place(ax, ay);
+        }
+        if (!found) place(ax, ay, 1);
+        for (int k = 0; k < 40; k++) {
+            bool in = MiniInside(W, H, lx + 1.f, ly + 1.f) && MiniInside(W, H, lx + pw - 1.f, ly + 1.f) && MiniInside(W, H, lx + 1.f, ly + ph - 1.f) && MiniInside(W, H, lx + pw - 1.f, ly + ph - 1.f);
+            if (in) break;
+            lx += ((float)W * 0.5f - (lx + pw * 0.5f)) * 0.08f; ly += ((float)H * 0.5f - (ly + ph * 0.5f)) * 0.08f;
         }
         RectF pill(lx, ly, pw, ph); pills.push_back(pill); placed[i].pill = pill;
         SolidBrush fill(Color(220, 10, 12, 16)); g.FillRectangle(&fill, pill);
@@ -2227,9 +2245,13 @@ static void RenderMini(Bitmap& bmp, int W, int H, MapDef* m, const std::vector<P
         g_mZoom = ClampZoom(g_mZoom, m); double sc = FitScale(m, W, H) * g_mZoom;
         { double vw = W / sc, vh = H / sc, iw = m->img->GetWidth(), ih = m->img->GetHeight(); cu = vw >= iw ? iw / 2 : std::clamp(cu, vw / 2, iw - vw / 2); cv = vh >= ih ? ih / 2 : std::clamp(cv, vh / 2, ih - vh / 2); }
         g_miniRW = W; g_miniRH = H; g_miniRot = 0; g_miniPass = 0;
-        if (g_miniHeadingUp && !pins.empty() && (fabs(pins.back().fx) > 1e-9 || fabs(pins.back().fz) > 1e-9)) {
+        if (g_miniHeadingUp && !pins.empty() && std::isfinite(pins.back().fx) && std::isfinite(pins.back().fz) && hypot(pins.back().fx, pins.back().fz) > 1e-6) {
             double u, v, u2, v2; ToImg(*m, pins.back().x, pins.back().z, u, v); ToImg(*m, pins.back().x + pins.back().fx * 10, pins.back().z + pins.back().fz * 10, u2, v2);
-            float th = (float)atan2(v2 - v, u2 - u); g_miniRot = (float)(-1.57079632679 - th);
+            if (std::isfinite(u) && std::isfinite(v) && std::isfinite(u2) && std::isfinite(v2) && hypot(u2 - u, v2 - v) > 1e-6) {
+                float th = (float)atan2(v2 - v, u2 - u); g_miniRot = (float)(-1.57079632679 - th);
+                while (g_miniRot > 3.14159265f) g_miniRot -= 6.2831853f; while (g_miniRot < -3.14159265f) g_miniRot += 6.2831853f;
+                if (!std::isfinite(g_miniRot)) g_miniRot = 0;
+            }
         }
         Region rg(&path); g.SetClip(&rg);
         int saveZ = g_zoom; g_zoom = g_mZoom; g_mkScale = 0.6f; g_slimPins = true; g_extRound = g_mShape == 0 || g_mShape == 3;
@@ -4000,6 +4022,41 @@ static int UxSelfTest(const std::wstring& outdir) {
         g_miniHeadingUp = true; Bitmap head(280, 280, PixelFormat32bppPARGB); RenderMini(head, 280, 280, cu, g_pins);
         C(SavePng(head, outdir + L"\\mini_compass_heading_up.png"), L"heading-up compass preview saved");
         C(fabsf(g_miniRot) > 0.05f, L"heading-up mode rotates away from North-Up for a non-north facing");
+        int nExt = 0, nPill = (int)g_miniArr.size(); bool extPill = false, pillsOk = true;
+        for (auto& ar : g_miniArr) { if (ar.kind == 1) { nExt++; extPill = ar.pw > 8.f && ar.ph > 8.f; } }
+        for (size_t i = 0; i < g_miniArr.size(); i++) for (size_t j = i + 1; j < g_miniArr.size(); j++) {
+            RectF a(g_miniArr[i].px, g_miniArr[i].py, g_miniArr[i].pw, g_miniArr[i].ph), b(g_miniArr[j].px, g_miniArr[j].py, g_miniArr[j].pw, g_miniArr[j].ph);
+            if (a.IntersectsWith(b)) pillsOk = false; }
+        C(nPill >= 4 && nExt >= 1 && extPill, L"heading-up keeps the extract pill visible with the other edge pills");
+        C(pillsOk, L"heading-up edge pills do not overlap after wrapping");
+        C(g_mNorthR.Width > 8.f && g_mNorthR.GetRight() > 280.f - 42.f && g_mNorthR.Y < 36.f && MiniInside(280, 280, g_mNorthR.X + 2.f, g_mNorthR.Y + 2.f) && MiniInside(280, 280, g_mNorthR.GetRight() - 2.f, g_mNorthR.GetBottom() - 2.f), L"N badge stays tucked inside the upper-right corner");
+        Pin bad = you; bad.fx = NAN; bad.fz = 1; g_pins.assign(1, bad); RenderMini(head, 280, 280, cu, g_pins);
+        C(fabsf(g_miniRot) < 1e-4f, L"NaN heading falls back to North-Up");
+        bad.fx = 0; bad.fz = 0; g_pins.assign(1, bad); RenderMini(head, 280, 280, cu, g_pins);
+        C(fabsf(g_miniRot) < 1e-4f, L"zero-length heading falls back to North-Up");
+        double qz[4] = {0, 0, 0, 0}; double fx = 9, fz = 9; Forward(qz, fx, fz);
+        C(fx == 0 && fz == 0, L"zero quaternion does not invent a heading");
+        g_pins.assign(1, you); g_miniHeadingUp = true; RenderMini(head, 280, 280, cu, g_pins);
+        float rotWas = g_miniRot; g_mFollow = false; g_mCu = cu->img ? cu->img->GetWidth() / 2.0 : 100; g_mCv = cu->img ? cu->img->GetHeight() / 2.0 : 100; g_mPanMap = L"customs"; g_mvSc = 1;
+        double cv0 = g_mCv; MiniNudge(1, 0.15); double cvRot = g_mCv;
+        g_miniHeadingUp = false; g_miniRot = 0; g_mCv = cv0; MiniNudge(1, 0.15); double cvNorth = g_mCv;
+        C(fabs(cvRot - cvNorth) > 0.01 || fabs(rotWas) < 0.05, L"compass pan rotates the screen-up nudge into map space");
+        g_mFollow = true; MiniSnapToggle(); C(!g_mFollow, L"recenter control still detaches follow while compass mode can be on");
+        g_mFollow = true;
+        Bitmap small(160, 160, PixelFormat32bppPARGB); g_mW = 160; g_mH = 160; g_miniHeadingUp = true; g_pins.assign(1, you); RenderMini(small, 160, 160, cu, g_pins);
+        C((int)g_miniArr.size() >= 4 && g_mNorthR.GetRight() <= 158.f && g_mNorthR.Y >= 2.f, L"small minimap keeps every edge pill and the N badge on screen");
+        g_mW = 280; g_mH = 280;
+        for (int shape : {0, 1, 2, 3}) {
+            g_mShape = shape; g_miniHeadingUp = true; g_pins.assign(1, you); RenderMini(head, 280, 280, cu, g_pins);
+            bool badgeIn = MiniBadgeInside(280, 280, g_mNorthR.X + g_mNorthR.Width / 2.f, g_mNorthR.Y + g_mNorthR.Height / 2.f, g_mNorthR.Width);
+            bool pillsIn = !g_miniArr.empty(); int extN = 0;
+            for (auto& ar : g_miniArr) { if (ar.kind == 1) extN++;
+                if (!MiniInside(280, 280, ar.px + 1.f, ar.py + 1.f) || !MiniInside(280, 280, ar.px + ar.pw - 1.f, ar.py + ar.ph - 1.f)) pillsIn = false; }
+            C(badgeIn && pillsIn && extN >= 1, L"compass chrome stays inside the minimap shape " + std::to_wstring(shape));
+        }
+        g_mShape = 0; g_miniHeadingUp = true; g_pins.assign(1, you); Bitmap circ(280, 280, PixelFormat32bppPARGB); RenderMini(circ, 280, 280, cu, g_pins);
+        C(SavePng(circ, outdir + L"\\mini_compass_circle.png"), L"circle compass preview saved");
+        g_mShape = 2;
         int blank = 0, seen = 0; for (int y = 18; y <= 262; y += 28) for (int x = 18; x <= 262; x += 28) if (MiniInside(280, 280, (float)x, (float)y)) {
             Color px; head.GetPixel(x, y, &px); seen++; if (px.GetR() < 20 && px.GetG() < 22 && px.GetB() < 24) blank++; }
         C(seen > 8 && blank < seen / 3, L"heading-up preview keeps map coverage inside the minimap, including toward the corners");

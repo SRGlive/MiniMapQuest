@@ -293,7 +293,10 @@ static double ShotHour(const std::wstring& name) {   // last field before " (n).
     double h = -1; if (swscanf(name.substr(s + 1, e - s - 1).c_str(), L"%lf", &h) != 1 || h < 0 || h >= 24.5) return -1; return h;
 }
 static void Forward(const double q[4], double& fx, double& fz) {   // Unity quaternion (x,y,z,w) applied to (0,0,1)
+    fx = 0; fz = 0; if (!q) return;
+    for (int i = 0; i < 4; i++) if (!std::isfinite(q[i])) return;
+    double ql = sqrt(q[0] * q[0] + q[1] * q[1] + q[2] * q[2] + q[3] * q[3]); if (!std::isfinite(ql) || ql < 1e-6) return;
     fx = 2 * (q[0] * q[2] + q[3] * q[1]); fz = 1 - 2 * (q[0] * q[0] + q[1] * q[1]);
-    double l = sqrt(fx * fx + fz * fz); if (l > 1e-6) { fx /= l; fz /= l; } else { fx = 0; fz = 1; }
+    double l = sqrt(fx * fx + fz * fz); if (std::isfinite(l) && l > 1e-6) { fx /= l; fz /= l; } else { fx = 0; fz = 0; }
 }
 
