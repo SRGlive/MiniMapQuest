@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.9.5
+- Compass minimap: North-Up or Compass. Compass rotates the minimap so the facing direction is up, and labels and controls stay upright. New screenshots update the heading in both Tracks and Pins modes.
+- Off-screen targets show an outer-edge glow and a distance pill. Extracts pinned by clicking the map use the same pills.
+- Click extracts to track up to three, or select them in the Extracts menu. Go To marks any spot and shows direction and distance.
+- Mark on map pins several quests. Pins stay across raids and restarts, and can be shown on the minimap.
+- SOS quick-find for food, water, and health. Find or Ctrl+F searches loot categories, item names, and BTR stops.
+- Season 2 padlocks are small gold icons, toggled from POI or Layers. The POI counter matches the POI menu, and the Padlocks row does not show an info-card hint.
+- Planned routes stay saved after raids and restarts, and sync with the squad when connected.
+- Quests opens and closes the Quest Manager. Esc closes open bottom-bar menus, including POI and Layers, before clearing Quick Locate.
+- Full Screen restores the previous window size. If the mini HUD was open, it returns after leaving Full Screen. Numpad Lock turns off numpad and laptop map keys.
+- Raid auto-save, save folder, and storage limits for screenshots and saved raids.
+- Mouse-wheel zoom stays on the point under the cursor, and the zoomed map can be dragged. Toolbar buttons stay put when the zoom label changes. Quest Manager help text is no longer cut off.
+- Window moves between monitors, including mixed display scaling, stay on the destination monitor. Popup menus hit-test the drawn rows.
+
 ## Unreleased
 - Multi-monitor window placement: Win+Shift+Arrow keeps the map on the destination monitor. Full screen re-fits to that monitor instead of snapping back. Windowed moves and snaps keep the new position and size.
 - Popup menus on ultrawide and mixed-DPI monitors: menu layout now uses the same physical toolbar positions as hit-testing, so clicks land on the drawn rows. The process also declares Per-Monitor V2 DPI awareness in the manifest.
