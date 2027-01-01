@@ -287,11 +287,11 @@ static int EdgeIndicatorSelfTest(const std::wstring& outdir) {
         auto p = target(deg, meters); MpPing pg{}; pg.map = key; pg.x = p.first; pg.z = p.second; pg.col = col;
         g_mp.pings.push_back(pg);
     };
-    // Find may refresh during rendering; append one isolated test container and select it.
+    // Use SOS for the shared gold edge indicator; Find loot itself is disabled.
     auto find = [&](float deg, double meters) {
         m->pts = oldPts;
         auto p = target(deg, meters); LPoint lp{}; lp.layer = L_PROV; lp.x = p.first; lp.z = p.second; lp.text = L"Ration Supply Crate";
-        m->pts.push_back(lp); g_findOn = true; g_findBtr = false; g_findMap = key; g_findHits.assign(1, (int)m->pts.size() - 1);
+        m->pts.assign(1, lp); g_findOn = false; g_sos = FC_FOOD;
     };
     auto render = [&](const wchar_t* name = nullptr) {
         Bitmap bmp(g_mW, g_mH, PixelFormat32bppPARGB);
@@ -397,7 +397,7 @@ static int EdgeIndicatorSelfTest(const std::wstring& outdir) {
         if (!ok) shapes = false;
     }
     C(!quests.empty(), L"a real pinned quest objective is available for the edge test");
-    C(shapes, L"extracts, Go To, quests, pings and Find use one exact-bearing marker with an attached pill in every shape and rotation");
+    C(shapes, L"extracts, Go To, quests, pings and SOS use one exact-bearing marker with an attached pill in every shape and rotation");
 
     clear(); g_mShape = 2; g_miniHeadingUp = false;
     m->pts.clear(); find(120.f, 300); m->pts.assign(1, m->pts.back()); g_findOn = false; g_sos = FC_FOOD; render();
@@ -432,7 +432,7 @@ static int EdgeIndicatorSelfTest(const std::wstring& outdir) {
     g_qPins = quests;
     render(L"edge_mixed.png");
 #ifndef MMQ_LEGACY_EDGE
-    C(g_miniArr.size() == 4, L"mixed extract, quest, ping and Find render contains four merged indicators");
+    C(g_miniArr.size() == 4, L"mixed extract, quest, ping and SOS render contains four merged indicators");
     g_mcShow = true; render(L"edge_mixed_controls.png");
     bool rim = !g_miniArr.empty();
     for (auto& a : g_miniArr) {

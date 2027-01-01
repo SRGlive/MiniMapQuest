@@ -1,6 +1,7 @@
 # Changelog
 
 ## 0.9.7
+- Find Loot is coming soon; the button is there, but the search is disabled in this version.
 - Num Lock indicator: The Numpad Lock button at the top turns red when the keyboard's Num Lock is off. Hover over it for a reminder to turn Num Lock on. The button returns to normal when Num Lock is on.
 - Bigger, separate minimap markers: Quest highlights and Extracts now start at 150% on a fresh install, and quest markers are no longer shrunk on the minimap. Open Lyr (Layers) and uncheck Match main map to set minimap-only sizes for each layer, or use Minimap scale to change all minimap markers at once. You can also adjust indicator size, glow strength, and edge glow width, or turn the edge glow off.
 - Rectangle minimap: Right-click the mini HUD and choose Shape > Rectangle, or use Map Control. Drag any edge or corner to change its width and height independently, swap width and height, or place it as a wide strip along the bottom of the screen. Its size is saved.

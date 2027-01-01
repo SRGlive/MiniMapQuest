@@ -148,64 +148,27 @@ static int FindTier(int cat, const LPoint& p) {   // 0 primary, 1 secondary, -1 
     else if (cat == FC_CLEAN) { if (any(CLN_P, 1)) return 0; if (any(CLN_S, 6)) return 1; }
     return -1;
 }
+// v0.9.7: Find loot search is disabled. SOS uses separate state and remains available.
 static void FindRefresh() {
-    g_findHits.clear(); g_findStatus.clear(); g_findCat = -1;
-    MapDef* m = FindMap(CurMap()); if (!m || !g_findOn) return;
-    std::wstring q = FindNorm(g_findQ); if (q.empty()) { g_findStatus = L"Pick a category or type what you need"; g_findMap = m->key; return; }
-    int cat = FindAliasCat(q); g_findCat = cat; g_findBtr = cat == FC_BTR || cat == FC_PADLOCK;
-    double px, pz; QlPlayer(m, px, pz);
-    if (g_findBtr) {
-        int want = cat == FC_PADLOCK ? P_PADLOCK : P_BTR;
-        struct Hit { int i; double d; }; std::vector<Hit> hits;
-        for (int i = 0; i < (int)m->pois.size(); i++) if (m->pois[i].kind == want) hits.push_back({i, hypot(m->pois[i].x - px, m->pois[i].z - pz)});
-        std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) { return a.d < b.d; });
-        for (auto& h : hits) g_findHits.push_back(h.i); g_findMap = m->key;
-        if (hits.empty()) { g_findStatus = (want == P_PADLOCK ? L"No padlocks on " : L"No BTR stops on ") + m->title; return; }
-        auto& p = m->pois[hits[0].i]; std::wstring nm = p.text.empty() ? (want == P_PADLOCK ? L"Padlock" : L"BTR stop") : p.text;
-        double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, p.x, p.z, u1, v1);
-        wchar_t b[220]; swprintf(b, 220, L"Nearest %ls: %ls (~%.0fm %ls)", want == P_PADLOCK ? L"padlock" : L"BTR", nm.c_str(), hits[0].d, CompassDir(u1 - u0, v1 - v0).c_str());
-        g_findStatus = b; return;
-    }
-    bool floors = !m->floors.empty(); int cf = floors ? CurFloor(m) : -1;
-    struct Hit { int i, tier, floorMiss; double d; };
-    std::vector<Hit> hits;
-    for (int i = 0; i < (int)m->pts.size(); i++) {
-        auto& p = m->pts[i]; int tier = -1;
-        if (cat >= 0) tier = FindTier(cat, p);
-        else if (FindHas(Lower(p.text), q.c_str()) || FindHas(Lower(LTITLE[std::clamp(p.layer, 0, L_COUNT - 1)]), q.c_str())) tier = 0;
-        if (tier < 0) continue;
-        hits.push_back({i, tier, (floors && p.fl != cf) ? 1 : 0, hypot(p.x - px, p.z - pz)});
-    }
-    if (cat >= 0) {
-        bool anyP = false; for (auto& h : hits) if (h.tier == 0) { anyP = true; break; }
-        if (anyP) hits.erase(std::remove_if(hits.begin(), hits.end(), [](const Hit& h) { return h.tier != 0; }), hits.end());
-    }
-    std::sort(hits.begin(), hits.end(), [](const Hit& a, const Hit& b) {
-        if (a.floorMiss != b.floorMiss) return a.floorMiss < b.floorMiss;
-        if (a.tier != b.tier) return a.tier < b.tier;
-        return a.d < b.d;
-    });
-    for (auto& h : hits) g_findHits.push_back(h.i);
-    g_findMap = m->key;
-    if (hits.empty()) { g_findStatus = L"No matching containers on " + m->title; return; }
-    auto& p = m->pts[hits[0].i]; std::wstring nm = p.text.empty() ? LTITLE[std::clamp(p.layer, 0, L_COUNT - 1)] : p.text;
-    double u0, v0, u1, v1; ToImg(*m, px, pz, u0, v0); ToImg(*m, p.x, p.z, u1, v1);
-    wchar_t b[220]; swprintf(b, 220, L"Nearest %ls: %ls (~%.0fm %ls)", cat >= 0 ? FCNAME[cat] : q.c_str(), nm.c_str(), hits[0].d, CompassDir(u1 - u0, v1 - v0).c_str());
-    g_findStatus = b;
+    g_findHits.clear(); g_findStatus.clear(); g_findCat = -1; g_findBtr = false; g_findMap.clear();
 }
 static void FindOpen(bool on) {
     g_findOn = on; g_findType = on; if (!on) { g_findQ.clear(); g_findHits.clear(); g_findStatus.clear(); g_findCat = -1; g_findBtr = false; }
     else FindRefresh();
     Present(); if (g_mini) PresentMini();
 }
-static void FindClear() { g_findQ.clear(); g_findHits.clear(); g_findCat = -1; g_findBtr = false; g_findStatus = L"Pick a category or type what you need"; g_findType = true; Present(); if (g_mini) PresentMini(); }
+static void FindClear() { g_findQ.clear(); FindRefresh(); g_findType = true; Present(); if (g_mini) PresentMini(); }
 static void FindSetQuery(const std::wstring& q) { g_findQ = q; FindRefresh(); Present(); if (g_mini) PresentMini(); }
-static bool FindKey(WPARAM w) {
-    if (w == 'F' && (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000)) { FindOpen(!g_findOn); return true; }
+static bool FindKeyInput(WPARAM w, bool ctrlF) {
+    if (w == 'F' && ctrlF) { FindOpen(!g_findOn); return true; }
     if (!g_findOn) return false;
+    if (w == VK_RETURN && g_findType) { FindRefresh(); return true; }
     if (w == VK_ESCAPE) { FindOpen(false); return true; }
     if (g_findType && w == VK_BACK) { if (!g_findQ.empty()) g_findQ.pop_back(); FindRefresh(); Present(); if (g_mini) PresentMini(); return true; }
     return false;
+}
+static bool FindKey(WPARAM w) {
+    return FindKeyInput(w, (GetKeyState(VK_CONTROL) & 0x8000) && !(GetKeyState(VK_MENU) & 0x8000));
 }
 static bool FindChar(wchar_t c) {
     if (!g_findOn || !g_findType) return false;
@@ -217,7 +180,6 @@ static bool FindClick(int x, int y) {
     if (!g_findOn || g_collapsed) return false;
     if (g_findClearR.Contains((REAL)x, (REAL)y)) { FindClear(); return true; }
     if (g_findEditR.Contains((REAL)x, (REAL)y)) { g_findType = true; Present(); return true; }
-    for (int i = 0; i < FC_COUNT; i++) if (g_findChipR[i].Contains((REAL)x, (REAL)y)) { FindSetQuery(FCNAME[i]); g_findType = true; return true; }
     if (g_findPanel.Contains((REAL)x, (REAL)y)) { g_findType = true; return true; }
     g_findType = false; return false;
 }
@@ -277,7 +239,6 @@ static void FindDrawHits(Graphics& g, MapDef* m, float mx, float my, double sc, 
 }
 static void FindDrawMarks(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0, bool mini) {
     if (!m) return; SosRefresh();
-    if (g_findOn && !g_findHits.empty() && g_findMap == m->key) FindDrawHits(g, m, mx, my, sc, u0, v0, mini, g_findHits, g_findBtr);
     if (g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty()) SosDrawMarks(g, m, mx, my, sc, u0, v0, mini);
 }
 static void FindDrawPanel(Graphics& g, int W, int H) {
@@ -304,24 +265,17 @@ static void FindDrawPanel(Graphics& g, int W, int H) {
     SolidBrush et(g_findQ.empty() ? Color(255, 140, 144, 150) : Color(255, 240, 240, 242)); g.DrawString(shown.c_str(), -1, &body, RectF(g_findEditR.X + 6, g_findEditR.Y + 3, g_findEditR.Width - 10, 20), nullptr, &et);
     SolidBrush cb(Color(255, 48, 36, 16)); g.FillRectangle(&cb, g_findClearR); Pen cp(Color(255, 255, 176, 70), 1.f); g.DrawRectangle(&cp, g_findClearR);
     StringFormat cs; cs.SetAlignment(StringAlignmentCenter); cs.SetLineAlignment(StringAlignmentCenter); SolidBrush ct(Color(255, 255, 220, 140)); g.DrawString(L"Clear", -1, &chip, g_findClearR, &cs, &ct);
-    float cx = px + 10, cy = py + 60, cw = 96.f, ch = 20.f, gap = 4.f;
-    for (int i = 0; i < FC_COUNT; i++) {
-        if (cx + cw > px + pw - 8) { cx = px + 10; cy += ch + gap; }
-        g_findChipR[i] = RectF(cx, cy, cw, ch);
-        bool lit = g_findCat == i;
-        SolidBrush fb(lit ? Color(255, 90, 64, 16) : Color(255, 32, 34, 40)); g.FillRectangle(&fb, g_findChipR[i]);
-        Pen fp(lit ? Color(255, 255, 196, 70) : Color(255, 120, 124, 132), 1.f); g.DrawRectangle(&fp, g_findChipR[i]);
-        SolidBrush tb(lit ? Color(255, 255, 226, 140) : Color(255, 220, 222, 226)); g.DrawString(FCNAME[i], -1, &chip, g_findChipR[i], &cs, &tb);
-        cx += cw + gap;
-    }
-    SolidBrush st(Color(255, 255, 220, 140)); g.DrawString(g_findStatus.c_str(), -1, &body, RectF(px + 10, py + ph - 24, pw - 20, 18), nullptr, &st);
+    Pen divider(Color(255, 65, 67, 73), 1.f); g.DrawLine(&divider, px + 10.f, py + 61.f, px + pw - 10.f, py + 61.f);
+    Font soon(&ff, 22.f, FontStyleBold, UnitPixel);
+    g.DrawString(L"Coming soon", -1, &soon, RectF(px + 10, py + 75, pw - 20, 34), &cs, &tx);
+    g.DrawString(L"Find loot search is disabled in this version.", -1, &body, RectF(px + 10, py + 114, pw - 20, 30), &cs, &mute);
     (void)H;
 }
 static bool FindEdgeTarget(MapDef* m, double& wx, double& wz) {
     if (!m) return false; SosRefresh();
     bool sos = g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty();
-    if (!sos && (!g_findOn || g_findHits.empty() || g_findMap != m->key)) return false;
-    int i = sos ? g_sosHits[0] : g_findHits[0]; bool btr = sos ? g_sosBtr : g_findBtr;
+    if (!sos) return false;
+    int i = g_sosHits[0]; bool btr = g_sosBtr;
     if (btr) { if (i < 0 || i >= (int)m->pois.size()) return false; wx = m->pois[i].x; wz = m->pois[i].z; }
     else { if (i < 0 || i >= (int)m->pts.size()) return false; wx = m->pts[i].x; wz = m->pts[i].z; }
     return true;
@@ -408,6 +362,92 @@ static int FindSelfTest(const std::wstring& outdir) {
             SetFloor(flm, -1, L"self test");
         }
         g_lootByFloor = oldL; SosClear(); g_manual = old; } }
+    {   // Find loot is coming soon: every entry point opens the same panel and no search runs
+        bool oldOn = g_findOn, oldType = g_findType, oldCol = g_collapsed, oldHelp = g_helpOn, oldMini = g_mini;
+        int oldMenu = g_menu, oldSos = g_sos, oldHover = g_hover;
+        std::wstring oldManual = g_manual, oldQ = g_findQ;
+        MapDef* c = FindMap(L"customs"); if (!c && !g_maps.empty()) c = &g_maps[0];
+        if (c) g_manual = c->key;
+        g_collapsed = false; g_helpOn = false; g_menu = 0; g_hover = 0; g_sos = -1;
+        auto beforePins = g_pins.size(); auto beforePings = g_mp.pings.size();
+        auto empty = [&]() { return g_findHits.empty() && g_findCat == -1 && g_findStatus.empty() && !g_findBtr; };
+        FindOpen(false);
+        OnButton(B_FIND);
+        C(g_findOn && g_findType && empty(), L"Find button opens the coming-soon panel without results");
+        Bitmap full(1100, 650, PixelFormat32bppARGB);
+        Render(full, 1100, 650, c, {});
+        bool noChips = true;
+        for (int i = 0; i < FC_COUNT; i++) if (g_findChipR[i].Width != 0 || g_findChipR[i].Height != 0) noChips = false;
+        C(noChips && g_findEditR.Width > 0 && g_findClearR.Width > 0, L"Find panel keeps the search box and removes all category buttons");
+        C(SavePng(full, outdir + L"\\findloot_coming_soon_full.png"), L"Find loot coming-soon preview saved");
+        {
+            FILE* rect = _wfopen((outdir + L"\\findloot_panel.txt").c_str(), L"w");
+            if (rect) { fprintf(rect, "%.2f %.2f %.2f %.2f\n", g_findPanel.X, g_findPanel.Y, g_findPanel.Width, g_findPanel.Height); fclose(rect); }
+        }
+        auto bottom = [&](Bitmap& bmp, std::vector<ARGB>& out) {
+            out.clear();
+            for (int y = (int)ceil(g_findPanel.Y + 56); y < (int)floor(g_findPanel.GetBottom() - 1); y++)
+                for (int x = (int)ceil(g_findPanel.X + 2); x < (int)floor(g_findPanel.GetRight() - 2); x++) {
+                    Color col; bmp.GetPixel(x, y, &col); out.push_back(col.GetValue());
+                }
+        };
+        std::vector<ARGB> initial, after; bottom(full, initial);
+        for (wchar_t ch : std::wstring(L"food")) FindChar(ch);
+        bool enter = FindKeyInput(VK_RETURN, false);
+        FindChar(L'\r');
+        C(g_findQ == L"food" && enter && empty(), L"typing and Enter in Find do not run a search");
+        bool queries = true;
+        for (const wchar_t* q : {L"food", L"water", L"meds", L"gpu", L"BTR", L"padlock", L"safe", L"", L"%%%"}) {
+            FindSetQuery(q); FindRefresh(); queries = queries && empty();
+        }
+        C(queries, L"Find queries and former category names produce no results");
+        bool clicks = true;
+        for (int yy = 60; yy < 170; yy += 12) for (int xx = 12; xx < (int)g_findPanel.Width - 10; xx += 40) {
+            clicks = FindClick((int)g_findPanel.X + xx, (int)g_findPanel.Y + yy) && clicks && empty();
+        }
+        C(clicks && g_findQ == L"%%%", L"clicking below the Find search box does not select categories or run actions");
+
+        bool markers = true;
+        if (c) {
+            Bitmap a(1100, 650, PixelFormat32bppARGB), b(1100, 650, PixelFormat32bppARGB);
+            { Graphics ga(&a); ga.Clear(Color(0, 0, 0, 0)); }
+            FindOpen(false);
+            { Graphics ga(&a); FindDrawMarks(ga, c, 0, 30, 1.0, 0, 0, false); }
+            FindOpen(true);
+            g_findMap = c->key; g_findHits.assign(1, 0);   // simulate a leftover result
+            { Graphics gb(&b); gb.Clear(Color(0, 0, 0, 0)); FindDrawMarks(gb, c, 0, 30, 1.0, 0, 0, false); }
+            double wx = 0, wz = 0;
+            markers = !FindEdgeTarget(c, wx, wz);
+            Bitmap mb(300, 300, PixelFormat32bppARGB);
+            { Graphics gm(&mb); gm.Clear(Color(0, 0, 0, 0)); FindDrawMarks(gm, c, 0, 0, 1.0, 0, 0, true); }
+            for (int y = 0; y < 300 && markers; y += 3) for (int x = 0; x < 300; x += 3) {
+                Color ca, cb, cm; a.GetPixel(x, y, &ca); b.GetPixel(x, y, &cb); mb.GetPixel(x, y, &cm);
+                if (ca.GetValue() != cb.GetValue() || cm.GetA() != 0) { markers = false; break; }
+            }
+            FindRefresh();
+        }
+        C(markers, L"Find creates no map markers or edge indicators, even with leftover results");
+
+        FindClick((int)(g_findClearR.X + 5), (int)(g_findClearR.Y + 5));
+        C(g_findQ.empty() && empty(), L"Clear resets the Find search box without enabling search");
+        OnButton(B_FIND);
+        C(!g_findOn && empty(), L"Find button closes the panel");
+        FindKeyInput('F', true);
+        Bitmap shortcut(1100, 650, PixelFormat32bppARGB); Render(shortcut, 1100, 650, c, {}); bottom(shortcut, after);
+        C(g_findOn && empty() && initial == after, L"Ctrl+F opens the same coming-soon Find panel");
+        FindKeyInput(VK_ESCAPE, false);
+        C(!g_findOn && empty(), L"Esc closes the coming-soon Find panel");
+        C(g_pins.size() == beforePins && g_mp.pings.size() == beforePings && g_sos == -1, L"disabled Find creates no pins or pings and does not activate SOS");
+        if (c) {
+            SosSet(FC_FOOD); FindOpen(true); FindRefresh();
+            double wx = 0, wz = 0;
+            C(g_sos == FC_FOOD && (g_sosHits.empty() || FindEdgeTarget(c, wx, wz)), L"SOS remains available while Find is disabled");
+            FindOpen(false); SosClear();
+        }
+        g_manual = oldManual; g_collapsed = oldCol; g_helpOn = oldHelp; g_mini = oldMini; g_menu = oldMenu; g_sos = oldSos; g_hover = oldHover;
+        g_findOn = oldOn; g_findType = oldType; g_findQ = oldQ; FindRefresh();
+        if (oldSos >= 0) SosRefresh();
+    }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     fails += EdgeIndicatorSelfTest(outdir);
     fails += StorageSelfTest(outdir);
