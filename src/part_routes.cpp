@@ -269,7 +269,7 @@ static void RouteChevron(Graphics& g, PointF a, PointF b, Color col, float k) {
 static void RouteDrawOne(Graphics& g, MapDef* m, const MapRoute& r, float mx, float my, double sc, double u0, double v0, bool slim) {
     if (r.pts.size() < 2 && !RouteIsZenith(r)) return;
     std::vector<PointF> sp; RouteScreenPts(m, r.pts, mx, my, sc, u0, v0, sp); if (sp.empty()) return;
-    Color col = RouteColor(r); float k = (slim ? 0.75f : 1.f) * LySz(LY_ROUTES);
+    Color col = NotExtractGreen(RouteColor(r)); float k = (slim ? 0.75f : 1.f) * LySz(LY_ROUTES);
     if (sp.size() >= 2) {
         Pen g1(Color(40, col.GetR(), col.GetG(), col.GetB()), 11.f * k); g1.SetLineJoin(LineJoinRound); g1.SetStartCap(LineCapRound); g1.SetEndCap(LineCapRound);
         Pen g2(Color(80, col.GetR(), col.GetG(), col.GetB()), 6.5f * k); g2.SetLineJoin(LineJoinRound); g2.SetStartCap(LineCapRound); g2.SetEndCap(LineCapRound);
@@ -320,78 +320,231 @@ static void RouteDrawPreview(Graphics& g, MapDef* m) {
     g.Restore(st);
 }
 
-// ---- mini-map off-screen edge / corner glow
-// 8 sectors of 45 degrees around the vector from the mini-map centre to the target:
-// N/E/S/W light the matching edge; NE/SE/SW/NW light the matching corner.
-static int EdgeGlowSector(float ux, float uy) {
-    double a = atan2((double)ux, (double)-uy) * 180.0 / 3.14159265358979; if (a < 0) a += 360.0;
-    return (int)((a + 22.5) / 45.0) % 8;   // 0 N, 1 NE, 2 E, 3 SE, 4 S, 5 SW, 6 W, 7 NW
-}
-static void EdgeGlowSectorDir(int sec, float& sx, float& sy) {
-    static const float UX[8] = {0.f, 0.70710678f, 1.f, 0.70710678f, 0.f, -0.70710678f, -1.f, -0.70710678f};
-    static const float UY[8] = {-1.f, -0.70710678f, 0.f, 0.70710678f, 1.f, 0.70710678f, 0.f, -0.70710678f};
-    sx = UX[sec & 7]; sy = UY[sec & 7];
+// ---- one merged rim indicator per off-screen target, at its exact bearing
+static float EdgeGlowRim(float W, float H, float ux, float uy) {
+    float lo = 0.f, hi = hypotf(W, H);
+    for (int i = 0; i < 22; i++) {
+        float t = (lo + hi) * 0.5f;
+        if (MiniInside((int)W, (int)H, W / 2.f + ux * t, H / 2.f + uy * t)) lo = t; else hi = t;
+    }
+    return lo;
 }
 static bool EdgeGlowPlace(int shape, float W, float H, float tx, float ty, float& ex, float& ey, float& ux, float& uy) {
+    if (!std::isfinite(tx) || !std::isfinite(ty) || W < 4.f || H < 4.f) return false;
     int old = g_mShape; g_mShape = shape;
-    float cx = W / 2.f, cy = H / 2.f; ux = tx - cx; uy = ty - cy; float l = sqrtf(ux * ux + uy * uy);
-    if (l < 1e-3f) { g_mShape = old; return false; }
+    float cx = W / 2.f, cy = H / 2.f; ux = tx - cx; uy = ty - cy; float l = hypotf(ux, uy);
+    if (l < 1e-3f || MiniInside((int)W, (int)H, tx, ty)) { g_mShape = old; return false; }
     ux /= l; uy /= l;
-    if (MiniInside((int)W, (int)H, tx, ty) && tx >= 8.f && ty >= 8.f && tx < W - 8.f && ty < H - 8.f) { g_mShape = old; return false; }
-    float sx, sy; EdgeGlowSectorDir(EdgeGlowSector(ux, uy), sx, sy);
-    float maxT = std::max(W, H);
-    float lastX = cx, lastY = cy;
-    for (float t = 1.f; t < maxT; t += 0.75f) {
-        float x = cx + sx * t, y = cy + sy * t;
-        if (!MiniInside((int)W, (int)H, x, y)) break;
-        lastX = x; lastY = y;
-    }
-    ex = lastX; ey = lastY;
+    float t = EdgeGlowRim(W, H, ux, uy);
+    ex = cx + ux * t; ey = cy + uy * t;
     g_mShape = old; return true;
 }
-static void EdgeGlowDrawOne(Graphics& g, int W, int H, float tx, float ty, Color col) {
-    float ex, ey, ux, uy; if (!EdgeGlowPlace(g_mShape, (float)W, (float)H, tx, ty, ex, ey, ux, uy)) return;
-    float rad = std::clamp(std::min(W, H) * 0.085f, 8.f, 16.f);
-    SolidBrush glow(Color(70, col.GetR(), col.GetG(), col.GetB())); g.FillEllipse(&glow, ex - rad, ey - rad, rad * 2.f, rad * 2.f);
-    SolidBrush mid(Color(130, col.GetR(), col.GetG(), col.GetB())); g.FillEllipse(&mid, ex - rad * 0.55f, ey - rad * 0.55f, rad * 1.1f, rad * 1.1f);
-    float s = 6.2f; PointF tri[3] = {{ex + ux * s, ey + uy * s}, {ex - ux * s * 0.55f - uy * s * 0.7f, ey - uy * s * 0.55f + ux * s * 0.7f}, {ex - ux * s * 0.55f + uy * s * 0.7f, ey - uy * s * 0.55f - ux * s * 0.7f}};
-    SolidBrush core(Color(240, col.GetR(), col.GetG(), col.GetB())); g.FillPolygon(&core, tri, 3);
-}
-static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H);   // part_find.cpp
-static void DrawExtNavMini(Graphics& g, MapDef* m, int W, int H) {
-    if (!m) return; Color green(255, 40, 230, 90);
-    for (auto* e : ExtNavAll(m)) {
-        double u, v; ToImg(*m, e->x, e->z, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
-        EdgeGlowDrawOne(g, W, H, sx, sy, green);
-        bool inside = sx >= 8.f && sy >= 8.f && sx < W - 8.f && sy < H - 8.f && MiniInside(W, H, sx, sy);
-        if (inside) continue;
-        float ux = 0, uy = 0, ax = 0, ay = 0;
-        if (!MiniNavArrowPos(W, H, sx, sy, 28.f, ax, ay, ux, uy)) continue;   // inset past the gold Find/SOS arrow and the mini-map border
-        float px = -uy, py = ux;
-        PointF tri[3] = {{ax + ux * 8.f, ay + uy * 8.f}, {ax - ux * 5.f + px * 6.5f, ay - uy * 5.f + py * 6.5f}, {ax - ux * 5.f - px * 6.5f, ay - uy * 5.f - py * 6.5f}};
-        SolidBrush fb(green); Pen o(Color(230, 0, 40, 10), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
-    }
-}
+static bool FindEdgeTarget(MapDef* m, double& wx, double& wz);   // part_find.cpp
+
 static void MiniEdgeGlowDraw(Graphics& g, MapDef* m, int W, int H) {
-    if (!m) return;
-    auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)((u - g_mvU0) * g_mvSc); sy = (float)((v - g_mvV0) * g_mvSc); };
-    int n = 0;
-    FindSearchGlow(g, m, W, H);
-    DrawExtNavMini(g, m, W, H);
-    for (auto& pg : g_mp.pings) {
-        if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y);
-        EdgeGlowDrawOne(g, W, H, x, y, MPCOL[pg.col & 7]); if (++n >= 12) return;
-    }
-    if (!LyOn(LY_ROUTES)) return;
-    auto glowRoute = [&](const MapRoute& r) {
-        Color col = RouteColor(r);
-        for (size_t i = 0; i < r.pts.size(); i++) {
-            bool obj = (i + 1 == r.pts.size()) || !r.pts[i].label.empty() || RouteIsZenith(r);
-            if (!obj) continue; float x, y; S(r.pts[i].x, r.pts[i].z, x, y); EdgeGlowDrawOne(g, W, H, x, y, col); if (++n >= 12) return;
+    g_miniArr.clear();
+    if (!m || !m->img) return;
+    double fx = 0, fz = 0; bool haveFind = FindEdgeTarget(m, fx, fz);
+    double px = 0, pz = 0; if (!ExtRef(m, px, pz) || W < 40 || H < 40) return;
+    struct Item { double x, z, dist; Color col; int kind, num; float ang; std::wstring label; float pw, ph; };
+    std::vector<Item> items;
+    auto add = [&](double x, double z, Color col, int kind, int num = 0) {
+        if (!std::isfinite(x) || !std::isfinite(z)) return;
+        for (auto& it : items) if (hypot(it.x - x, it.z - z) < 0.5) {
+            if (kind == 3 && num > 0 && it.num == 0) it.num = num;
+            return;
         }
+        double u, v; ToImg(*m, x, z, u, v);
+        float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
+        int saved = g_miniPass; g_miniPass = 2; MiniMapXY(sx, sy); g_miniPass = saved;
+        float ex, ey, ux, uy;
+        if (!EdgeGlowPlace(g_mShape, (float)W, (float)H, sx, sy, ex, ey, ux, uy)) return;
+        double dist = hypot(x - px, z - pz); if (!std::isfinite(dist)) return;
+        items.push_back({x, z, dist, col, kind, num, atan2f(uy, ux), L"", 0.f, 0.f});
     };
-    for (auto& r : RouteLocal(m->key)) { glowRoute(r); if (n >= 12) return; }
-    auto it = g_rtRemote.find(m->key); if (it != g_rtRemote.end()) for (auto& r : it->second) { glowRoute(r); if (n >= 12) return; }
+    Color green(255, 90, 255, 120);
+    for (auto* e : ExtNavAll(m)) if (e) add(e->x, e->z, green, 1);
+    for (auto* e : ExtSelAll(m)) if (e) add(e->x, e->z, green, 1);
+    if (haveFind) add(fx, fz, Color(255, 255, 196, 40), 5);
+    if (g_gotoOn && g_gotoMap == m->key) add(g_gotoX, g_gotoZ, Color(255, 80, 220, 255), 2);
+    for (auto& pg : g_mp.pings) if (pg.map == m->key) add(pg.x, pg.z, NotExtractGreen(MPCOL[pg.col & 7]), 4);
+    if (g_miniQuests && LyOn(LY_QUESTS)) {
+        std::vector<QPinAim> aims; QuestPinAims(m->key, px, pz, aims);
+        for (auto& a : aims) add(a.x, a.z, Color(255, (BYTE)((a.rgb >> 16) & 255), (BYTE)((a.rgb >> 8) & 255), (BYTE)(a.rgb & 255)), 3, a.num);
+    }
+    if (LyOn(LY_ROUTES)) {
+        auto addRoute = [&](const MapRoute& r) {
+            Color col = NotExtractGreen(RouteColor(r));
+            for (size_t i = 0; i < r.pts.size(); i++) {
+                bool obj = (i + 1 == r.pts.size()) || !r.pts[i].label.empty() || RouteIsZenith(r);
+                if (obj) add(r.pts[i].x, r.pts[i].z, col, 6);
+            }
+        };
+        for (auto& r : RouteLocal(m->key)) addRoute(r);
+        auto it = g_rtRemote.find(m->key); if (it != g_rtRemote.end()) for (auto& r : it->second) addRoute(r);
+    }
+    if (items.empty()) return;
+
+    if (g_mcShow) LayoutMiniCtrls(W, H, m);
+    float dim = (float)std::min(W, H), mapK = std::clamp(dim / 260.f, 0.72f, 1.2f);
+    float s = std::min(7.0f * g_indSize * mapK, dim * 0.085f);
+    float glowR = std::min(std::clamp(dim * 0.065f, 10.f, 22.f) * g_indSize * g_edgeGlowW, dim * 0.24f);
+    float core = g_edgeGlowOn ? s + 2.5f : s + 1.0f;
+    float fontK = std::clamp(0.75f + 0.25f * g_indSize, 0.85f, 1.4f) * (dim < 200.f ? 0.9f : 1.f);
+    FontFamily segoe(L"Segoe UI"); const FontFamily* ff = segoe.GetLastStatus() == Ok ? &segoe : FontFamily::GenericSansSerif();
+    Font font(ff, 10.f * fontK, FontStyleBold, UnitPixel);
+    StringFormat sf; sf.SetAlignment(StringAlignmentCenter); sf.SetLineAlignment(StringAlignmentCenter);
+    sf.SetFormatFlags(StringFormatFlagsNoWrap);
+
+    std::vector<RectF> chrome;
+    if (g_mcShow) for (int i = 0; i < MC_N; i++) if (g_mCtrl[i].Width > 1.f) chrome.push_back(g_mCtrl[i]);
+    for (const RectF* r : {&g_mNorthR, &g_mFlR, &g_mLbfR, &g_mBottomBarR}) if (r->Width > 1.f) chrome.push_back(*r);
+
+    auto rectIn = [&](const RectF& r) {
+        return MiniInside(W, H, r.X, r.Y) && MiniInside(W, H, r.X + r.Width, r.Y)
+            && MiniInside(W, H, r.X, r.Y + r.Height) && MiniInside(W, H, r.X + r.Width, r.Y + r.Height);
+    };
+    auto hit = [](RectF a, RectF b) { a.Inflate(1.f, 1.f); return a.IntersectsWith(b) != FALSE; };
+    auto arrow = [&](float ax, float ay, float ang, PointF* tr) {
+        float ux = cosf(ang), uy = sinf(ang);
+        tr[0] = PointF(ax + ux * s, ay + uy * s);
+        tr[1] = PointF(ax - ux * s * 0.65f - uy * s * 0.72f, ay - uy * s * 0.65f + ux * s * 0.72f);
+        tr[2] = PointF(ax - ux * s * 0.65f + uy * s * 0.72f, ay - uy * s * 0.65f - ux * s * 0.72f);
+    };
+    struct Placed { MiniArrDrawn d; Color col; };
+    std::vector<Placed> placed;
+    size_t cap = dim < 200.f ? 4 : dim < 420.f ? 7 : 10;
+
+    for (auto& it : items) {
+        if (placed.size() >= cap) break;
+        wchar_t b[40];
+        if (it.num > 0) swprintf(b, 40, L"%d \u00b7 %.0fm", it.num, it.dist);
+        else swprintf(b, 40, L"%.0fm", it.dist);
+        it.label = b;
+        RectF tr; g.MeasureString(b, -1, &font, PointF(0, 0), &tr);
+        float pw = std::max(22.f, ceilf(tr.Width) + 6.f), ph = std::max(14.f, ceilf(14.f * fontK));
+        bool done = false;
+        // Prefer the exact bearing and move only the attached pill. Nudge the whole marker only for collisions.
+        const bool rect = g_mShape == 4;
+        for (int phase = 0; phase < (rect ? 4 : 2) && !done; phase++) {
+            int pass = rect ? (phase % 2) : phase;
+            int firstStep = rect && phase >= 2 ? 1 : 0;
+            int lastStep = rect && phase < 2 ? 0 : (pass == 0 ? 15 : 45);
+            for (int step = firstStep; step <= lastStep && !done; step++) {
+                for (int side = 0; side < (step == 0 ? 1 : 2) && !done; side++) {
+                    float off = (side == 0 ? 1.f : -1.f) * step * 4.f * 3.14159265f / 180.f;
+                    float a = it.ang + off, ux = cosf(a), uy = sinf(a);
+                    float rim = EdgeGlowRim((float)W, (float)H, ux, uy);
+                    float t = rim;
+                    PointF tri[3];
+                    // Keep the entire arrow inside the rim along the same ray.
+                    auto fits = [&](float q) {
+                        arrow(W / 2.f + ux * q, H / 2.f + uy * q, it.ang, tri);
+                        for (int k = 0; k < 3; k++) if (!MiniInside(W, H, tri[k].X, tri[k].Y)) return false;
+                        return true;
+                    };
+                    float lo = 0.f, hi = rim;
+                    for (int k = 0; k < 16; k++) { float mid = (lo + hi) * 0.5f; if (fits(mid)) lo = mid; else hi = mid; }
+                    t = std::max(0.f, lo - 1.5f);
+                    float ax = W / 2.f + ux * t, ay = H / 2.f + uy * t;
+                    RectF mark(ax - s * 0.85f, ay - s * 0.85f, s * 1.7f, s * 1.7f);
+                    bool markerHit = false;
+                    // Keep the marker on its exact bearing. Chrome only moves the attached pill.
+                    for (auto& p : placed) {
+                        RectF other(p.d.ax - s * 0.85f, p.d.ay - s * 0.85f, s * 1.7f, s * 1.7f);
+                        RectF op(p.d.px, p.d.py, p.d.pw, p.d.ph);
+                        if (hit(mark, other) || hit(mark, op)) markerHit = true;
+                    }
+                    if (markerHit) continue;
+
+                    std::vector<std::array<float,3>> dirs = {
+                        {-ux, -uy, 0.f}, {-uy, ux, 0.f}, {uy, -ux, 0.f},
+                        {0.f, 1.f, 0.f}, {-1.f, 0.f, 0.f}, {1.f, 0.f, 0.f}, {0.f, -1.f, 0.f}
+                    };
+                    if (rect) for (int k = 0; k < 16; k++) {
+                        float q = k * 3.14159265f / 8.f;
+                        dirs.push_back({cosf(q), sinf(q), 0.f});
+                    }
+                    if (rect && dim >= 200.f && step == 0 && pass == 0) {
+                        // Move only the pill farther inward when the rim marker sits on a control.
+                        for (float extra : {8.f, 16.f, 24.f, 32.f, 42.f, 54.f})
+                            for (int k = 0; k < 16; k++) {
+                                float q = k * 3.14159265f / 8.f;
+                                dirs.push_back({cosf(q), sinf(q), extra});
+                            }
+                    }
+                    for (auto& dr : dirs) {
+                        float dx = dr[0], dy = dr[1];
+                        // Find the nearest position where the pill sits just beside the arrow.
+                        float pillLo = 0.f, pillHi = core + 1.f + pw + ph;
+                        for (int k = 0; k < 16; k++) {
+                            float mid = (pillLo + pillHi) * 0.5f;
+                            float gx = std::max(fabsf(dx * mid) - pw * 0.5f, 0.f);
+                            float gy = std::max(fabsf(dy * mid) - ph * 0.5f, 0.f);
+                            if (hypotf(gx, gy) < core + 1.f) pillLo = mid; else pillHi = mid;
+                        }
+                        float d = pillHi + dr[2];
+                        float cx = ax + dx * d, cy = ay + dy * d;
+                        RectF pill(cx - pw / 2.f, cy - ph / 2.f, pw, ph);
+                        if (!rectIn(pill)) continue;
+                        float depth = std::max(fabsf(cx - W / 2.f) / (W / 2.f), fabsf(cy - H / 2.f) / (H / 2.f));
+                        if (depth < (dim < 200.f ? 0.22f : 0.34f)) continue;
+                        bool bad = false;
+                        if (pass == 0) for (auto& c : chrome) if (hit(pill, c)) { bad = true; break; }
+                        for (auto& p : placed) {
+                            RectF other(p.d.ax - s * 0.85f, p.d.ay - s * 0.85f, s * 1.7f, s * 1.7f);
+                            RectF op(p.d.px, p.d.py, p.d.pw, p.d.ph);
+                            if (hit(pill, other) || hit(pill, op)) bad = true;
+                        }
+                        if (bad) continue;
+                        MiniArrDrawn rec;
+                        rec.kind = it.kind; rec.rgb = (it.col.GetR() << 16) | (it.col.GetG() << 8) | it.col.GetB();
+                        rec.ang = a; rec.ax = ax; rec.ay = ay;
+                        rec.px = pill.X; rec.py = pill.Y; rec.pw = pw; rec.ph = ph; rec.dist = it.dist;
+                        rec.bearing = it.ang; rec.rimX = W / 2.f + ux * rim; rec.rimY = H / 2.f + uy * rim;
+                        rec.arrow = s; rec.glow = g_edgeGlowOn ? glowR : 0.f; rec.label = it.label;
+                        placed.push_back({rec, it.col});
+                        done = true; break;
+                    }
+                }
+            }
+        }
+    }
+
+    GraphicsState state = g.Save();
+    GraphicsPath clip; MiniPath(clip, (float)W, (float)H); g.SetClip(&clip);
+    g.SetSmoothingMode(SmoothingModeAntiAlias);
+    if (g_edgeGlowOn) for (auto& p : placed) {
+        BYTE r = p.col.GetR(), gr = p.col.GetG(), b = p.col.GetB();
+        for (int k = 8; k >= 1; k--) {
+            float rr = glowR * k / 8.f;
+            BYTE alpha = (BYTE)std::clamp(19.f * g_indGlow, 1.f, 100.f);
+            SolidBrush glow(Color(alpha, r, gr, b));
+            g.FillEllipse(&glow, p.d.ax - rr, p.d.ay - rr, rr * 2.f, rr * 2.f);
+        }
+    }
+    for (auto& p : placed) {
+        PointF tri[3]; arrow(p.d.ax, p.d.ay, p.d.bearing, tri);
+        SolidBrush fill(Color(255, p.col.GetR(), p.col.GetG(), p.col.GetB()));
+        Pen outline(Color(235, 8, 12, 10), 1.4f); outline.SetLineJoin(LineJoinRound);
+        g.FillPolygon(&fill, tri, 3); g.DrawPolygon(&outline, tri, 3);
+    }
+    for (auto& p : placed) {
+        RectF pill(p.d.px, p.d.py, p.d.pw, p.d.ph);
+        GraphicsPath path;
+        float rr = std::min(6.f, pill.Height * 0.5f), dd = rr * 2.f;
+        path.AddArc(pill.X, pill.Y, dd, dd, 180.f, 90.f);
+        path.AddArc(pill.X + pill.Width - dd, pill.Y, dd, dd, 270.f, 90.f);
+        path.AddArc(pill.X + pill.Width - dd, pill.Y + pill.Height - dd, dd, dd, 0.f, 90.f);
+        path.AddArc(pill.X, pill.Y + pill.Height - dd, dd, dd, 90.f, 90.f);
+        path.CloseFigure();
+        SolidBrush bg(Color(235, 10, 12, 16)); g.FillPath(&bg, &path);
+        Pen pen(Color(220, p.col.GetR(), p.col.GetG(), p.col.GetB()), 1.f); g.DrawPath(&pen, &path);
+        SolidBrush tb(Color(255, p.col.GetR(), p.col.GetG(), p.col.GetB()));
+        g.DrawString(p.d.label.c_str(), -1, &font, pill, &sf, &tb);
+        g_miniArr.push_back(p.d);
+    }
+    g.Restore(state);
 }
 
 // ---- drawing mode
@@ -569,17 +722,20 @@ static int RouteSelfTest(const std::wstring& outdir) {
         C(EdgeGlowPlace(sh, W, H, 300, -100, ex, ey, ux, uy) && ux > 0.5f && uy < -0.5f && ex > W - 12.f && ey < 12.f, L"edge glow: target past the top-right hits the corner");
         C(EdgeGlowPlace(sh, W, H, -100, 300, ex, ey, ux, uy) && ux < -0.5f && uy > 0.5f && ex < 12.f && ey > H - 12.f, L"edge glow: target past the bottom-left hits the corner");
         C(EdgeGlowPlace(0, W, H, 300, 100, ex, ey, ux, uy) && ux > 0.85f, L"edge glow: circle mini-map still points right for a right-hand target");
-        C(EdgeGlowSector(0.f, -1.f) == 0 && EdgeGlowSector(0.7071f, -0.7071f) == 1 && EdgeGlowSector(1.f, 0.f) == 2 && EdgeGlowSector(0.7071f, 0.7071f) == 3
-            && EdgeGlowSector(0.f, 1.f) == 4 && EdgeGlowSector(-0.7071f, 0.7071f) == 5 && EdgeGlowSector(-1.f, 0.f) == 6 && EdgeGlowSector(-0.7071f, -0.7071f) == 7,
-            L"edge glow: 8 sectors map to N NE E SE S SW W NW");
-        C(EdgeGlowPlace(sh, W, H, 100, -80, ex, ey, ux, uy) && ey < 8.f && fabsf(ex - W / 2.f) < 10.f, L"edge glow: north sector sits on the top edge");
-        C(EdgeGlowPlace(sh, W, H, 340, 100, ex, ey, ux, uy) && ex > W - 8.f && fabsf(ey - H / 2.f) < 10.f, L"edge glow: east sector sits on the right edge");
-        C(EdgeGlowPlace(sh, W, H, 100, 280, ex, ey, ux, uy) && ey > H - 8.f && fabsf(ex - W / 2.f) < 10.f, L"edge glow: south sector sits on the bottom edge");
-        C(EdgeGlowPlace(sh, W, H, -80, 100, ex, ey, ux, uy) && ex < 8.f && fabsf(ey - H / 2.f) < 10.f, L"edge glow: west sector sits on the left edge");
-        C(EdgeGlowPlace(sh, W, H, 300, -100, ex, ey, ux, uy) && ex > W - 12.f && ey < 12.f, L"edge glow: north-east sector sits on the top-right corner");
-        C(EdgeGlowPlace(sh, W, H, 300, 300, ex, ey, ux, uy) && ex > W - 12.f && ey > H - 12.f, L"edge glow: south-east sector sits on the bottom-right corner");
-        C(EdgeGlowPlace(sh, W, H, -100, 300, ex, ey, ux, uy) && ex < 12.f && ey > H - 12.f, L"edge glow: south-west sector sits on the bottom-left corner");
-        C(EdgeGlowPlace(sh, W, H, -100, -100, ex, ey, ux, uy) && ex < 12.f && ey < 12.f, L"edge glow: north-west sector sits on the top-left corner");
+        // Non-cardinal bearings must remain continuous for every minimap shape.
+        bool exact = true;
+        for (int shape = 0; shape < 4; shape++) for (int deg : {-103, -67, -21, 17, 32, 74, 113, 151, 196}) {
+            float a = deg * 3.14159265f / 180.f;
+            float tx = 100.f + cosf(a) * 400.f, ty = 100.f + sinf(a) * 400.f;
+            if (!EdgeGlowPlace(shape, W, H, tx, ty, ex, ey, ux, uy)) { exact = false; continue; }
+            if (fabsf(ux - cosf(a)) > 0.001f || fabsf(uy - sinf(a)) > 0.001f) exact = false;
+            if (fabsf((ex - 100.f) * uy - (ey - 100.f) * ux) > 0.05f) exact = false;
+        }
+        C(exact, L"edge glow: every shape places arbitrary bearings on the rim without sector snapping");
+        C(EdgeGlowPlace(sh, W, H, 100, -80, ex, ey, ux, uy) && ey < 8.f && fabsf(ex - W / 2.f) < 1.f, L"edge glow: north bearing sits on the top edge");
+        C(EdgeGlowPlace(sh, W, H, 340, 100, ex, ey, ux, uy) && ex > W - 8.f && fabsf(ey - H / 2.f) < 1.f, L"edge glow: east bearing sits on the right edge");
+        C(EdgeGlowPlace(sh, W, H, 100, 280, ex, ey, ux, uy) && ey > H - 8.f && fabsf(ex - W / 2.f) < 1.f, L"edge glow: south bearing sits on the bottom edge");
+        C(EdgeGlowPlace(sh, W, H, -80, 100, ex, ey, ux, uy) && ex < 8.f && fabsf(ey - H / 2.f) < 1.f, L"edge glow: west bearing sits on the left edge");
     }
 
     // QC render when the customs map image is present

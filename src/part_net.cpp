@@ -429,7 +429,7 @@ static void MpDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double
         std::wstring lab = NameFloorLabel(p.name, m, fl, L"player"); if (otherFloor && fl >= 0 && fl < (int)m->floors.size()) lab += (fl > cf ? L" \u2191" : L" \u2193") + std::wstring(L" ") + m->floors[fl].name;
         if (age >= 60) lab += L"  " + std::to_wstring(age / 60) + L"m";
         if (!slim) { double ox, oz; if (ExtRef(m, ox, oz)) { double u0_, v0_, u1_, v1_; ToImg(*m, ox, oz, u0_, v0_); ToImg(*m, p.x, p.z, u1_, v1_); wchar_t db[40]; swprintf(db, 40, L"  %.0f m %ls", hypot(p.x - ox, p.z - oz), CompassDir(u1_ - u0_, v1_ - v0_).c_str()); lab += db; } } Text(g, lab, x + r + 3, y - 8 * k, (slim ? 9.f : 11.5f) * std::max(0.85f, LySz(LY_SHARE)), c, true); }
-    for (auto& pg : g_mp.pings) { if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y); Color base = MPCOL[pg.col & 7]; float ph = (float)((now / 120) % 10) / 10.f, rr = (10.f + 8.f * ph) * k;
+    for (auto& pg : g_mp.pings) { if (pg.map != m->key) continue; float x, y; S(pg.x, pg.z, x, y); Color base = NotExtractGreen(MPCOL[pg.col & 7]); float ph = (float)((now / 120) % 10) / 10.f, rr = (10.f + 8.f * ph) * k;
         Pen p1(Color((BYTE)(255 * (1 - ph)), base.GetR(), base.GetG(), base.GetB()), 2.5f * k); g.DrawEllipse(&p1, x - rr, y - rr, 2 * rr, 2 * rr);
         PointF d[4] = {{x, y - 7 * k}, {x + 7 * k, y}, {x, y + 7 * k}, {x - 7 * k, y}}; SolidBrush b(base); Pen ol(Color(255, 0, 0, 0), 2.f); g.DrawPolygon(&ol, d, 4); g.FillPolygon(&b, d, 4);
         { std::wstring who = pg.from == g_mp.myId ? LocalPlayerName() : pg.name; if (TrimWs(who).empty()) who = L"player";

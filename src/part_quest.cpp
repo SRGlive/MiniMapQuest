@@ -179,6 +179,7 @@ static void QFromJson(int c, const JV& root) {
         q.extra = JV::Obj(); for (auto& p : o.o) { bool kn = false; for (auto* s : qk) if (p.first == s) kn = true; if (!kn) q.extra.o.push_back(p); }
         k.q.push_back(q); } }
 static void TempS2Apply(int c); static void TempS2RememberRemoved(int c, const std::vector<std::wstring>& ids);   // TEMPORARY Season 2 quests (0.9.2), end of this file
+static std::wstring QDisplayName(int c, const Quest& q);   // v0.9.6 (part_mapsync.cpp)
 static void QuestSyncApply(int c);   // 2026-12-28 tarkov.dev quest additions (part_mapsync.cpp)
 static bool QLoad(int c) {
     QCat& k = g_qc[c]; k.q.clear(); k.extra = JV::Obj(); k.err.clear(); k.loaded = true; std::wstring f = QFile(c); std::string raw;
@@ -273,7 +274,7 @@ static void QRefreshList(const std::vector<std::wstring>& keepIds = {}) {
             default: r = x.updated.compare(y.updated); }
         return g_qSortAsc ? r < 0 : r > 0; });
     SendMessageW(lv, WM_SETREDRAW, FALSE, 0); g_qFill = true; ListView_DeleteAllItems(lv); int focus = -1;
-    for (int n = 0; n < (int)idx.size(); n++) { const Quest& q = Q[idx[n]]; LVITEMW it = {}; it.mask = LVIF_TEXT | LVIF_PARAM; it.iItem = n; it.pszText = (LPWSTR)q.name.c_str(); it.lParam = idx[n]; int r = ListView_InsertItem(lv, &it);
+    for (int n = 0; n < (int)idx.size(); n++) { const Quest& q = Q[idx[n]]; LVITEMW it = {}; it.mask = LVIF_TEXT | LVIF_PARAM; it.iItem = n; std::wstring disp = QDisplayName(g_qTab, q); it.pszText = (LPWSTR)disp.c_str(); it.lParam = idx[n]; int r = ListView_InsertItem(lv, &it);
         std::wstring ob = q.objs.empty() ? L"-" : std::to_wstring(QDoneObjs(q)) + L" / " + std::to_wstring(q.objs.size()), up = q.updated.substr(0, std::min<size_t>(16, q.updated.size())); for (auto& ch : up) if (ch == L'T') ch = L' ';
         ListView_SetItemText(lv, r, 1, (LPWSTR)q.trader.c_str()); ListView_SetItemText(lv, r, 2, (LPWSTR)q.map.c_str()); ListView_SetItemText(lv, r, 3, (LPWSTR)QSTATUSL[QStatusIdx(q.status)]);
         ListView_SetItemText(lv, r, 4, (LPWSTR)ob.c_str()); ListView_SetItemText(lv, r, 5, (LPWSTR)up.c_str());
@@ -287,7 +288,7 @@ static void QUpdateDetail() {
     g_qFill = true; ListView_DeleteAllItems(ov);
     if (q) for (int i = 0; i < (int)q->objs.size(); i++) { LVITEMW it = {}; it.mask = LVIF_TEXT | LVIF_PARAM; it.iItem = i; it.pszText = (LPWSTR)q->objs[i].text.c_str(); it.lParam = i; int r = ListView_InsertItem(ov, &it); ListView_SetCheckState(ov, r, q->objs[i].done); }
     g_qFill = false; EnableWindow(ov, q != nullptr);
-    std::wstring d; if (q) { d = q->name + L"\r\n" + (q->trader.empty() ? L"-" : q->trader) + L"  |  " + (q->map.empty() ? L"-" : q->map) + L"  |  " + QSTATUSL[QStatusIdx(q->status)];
+    std::wstring d; if (q) { d = QDisplayName(g_qTab, *q) + L"\r\n" + (q->trader.empty() ? L"-" : q->trader) + L"  |  " + (q->map.empty() ? L"-" : q->map) + L"  |  " + QSTATUSL[QStatusIdx(q->status)];
         if (!q->completed.empty()) { std::wstring cd = q->completed.substr(0, 16); for (auto& ch : cd) if (ch == L'T') ch = L' '; d += L"  (completed " + cd + L")"; }
         d += L"\r\n" + QuestMapSummary(g_qTab, sel[0]);
         d += QuestRefreshMetaLine(*q);
@@ -796,7 +797,8 @@ static void TempS2RememberRemoved(int c, const std::vector<std::wstring>& ids) {
 // drop temporary quests when an official / other quest with the same normalized name is in the tab. Returns how many were dropped.
 static int TempS2Dedup(int c) {
     auto& Q = g_qc[c].q; std::set<std::wstring> official;
-    for (auto& q : Q) if (!TempS2IsTemp(q)) official.insert(TempS2NormName(q.name));
+    { std::map<std::wstring,int> cnt; for (auto& q : Q) if (!TempS2IsTemp(q)) cnt[TempS2NormName(q.name)]++;
+      for (auto& kv : cnt) if (kv.second == 1) official.insert(kv.first); }   // v0.9.6: duplicate official names are ambiguous, so they never match a temporary quest
     int dropped = 0; std::set<std::wstring> seenTemp;
     for (size_t i = 0; i < Q.size();) { bool drop = false;
         if (TempS2IsTemp(Q[i])) { std::wstring n = TempS2NormName(Q[i].name); if (official.count(n) || !seenTemp.insert(Q[i].id).second) drop = true; }
@@ -807,7 +809,7 @@ static void TempS2Apply(int c) {
     TempS2Dedup(c);
     for (auto& t : TempS2List()) { if (!TempS2InTab(t, c) || TempS2Removed(c, t.id)) continue;
         bool have = false; for (auto& q : Q) if (q.id == t.id) have = true; if (have) continue;
-        std::wstring n = TempS2NormName(t.name); bool dup = false; for (auto& q : Q) if (!TempS2IsTemp(q) && TempS2NormName(q.name) == n) dup = true;
+        std::wstring n = TempS2NormName(t.name); int same = 0; for (auto& q : Q) if (!TempS2IsTemp(q) && TempS2NormName(q.name) == n) same++; bool dup = same == 1;   // v0.9.6
         if (dup) continue;
         Quest q; q.id = t.id; q.taskId = t.id;   // taskId = temp id: only used to find the built-in approximate spots; Update quests treats it as a hand-entered quest
         q.source = L"temp_s2"; q.name = t.name; q.trader = t.trader; q.map = t.map; q.status = L"available"; q.notes = t.notes; q.created = L"2026-12-26T00:00:00-05:00"; q.extra = JV::Obj();

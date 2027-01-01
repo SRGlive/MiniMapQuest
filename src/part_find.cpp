@@ -1,7 +1,7 @@
 // ---------------------------------------------------------------- Find loot: urgent item search + nearest-container highlight
 // Bottom-bar Find (or Ctrl+F while MMQ is focused) opens a compact panel. Category chips and typed aliases
 // rank matching containers on the current map. The nearest match gets a bright ring; other nearby matches get a
-// softer ring. If that nearest match is off the mini-map, an amber 8-direction edge/corner glow points to it.
+// softer ring. If that nearest match is off the mini-map, an amber merged edge indicator points to it.
 
 enum { FC_FOOD, FC_WATER, FC_MEDS, FC_HBLED, FC_LBLED, FC_PK, FC_SURG, FC_TECH, FC_TOOLS, FC_FUEL, FC_VAL, FC_CLEAN, FC_BTR, FC_PADLOCK, FC_COUNT };
 static const wchar_t* FCNAME[FC_COUNT] = {L"Food", L"Water", L"Meds", L"Heavy Bleed", L"Light Bleed", L"Painkillers", L"Surgery", L"Tech", L"Tools", L"Fuel", L"Valuables", L"Cleaning", L"BTR", L"Padlock"};
@@ -317,23 +317,14 @@ static void FindDrawPanel(Graphics& g, int W, int H) {
     SolidBrush st(Color(255, 255, 220, 140)); g.DrawString(g_findStatus.c_str(), -1, &body, RectF(px + 10, py + ph - 24, pw - 20, 18), nullptr, &st);
     (void)H;
 }
-static void FindSearchGlow(Graphics& g, MapDef* m, int W, int H) {
-    if (!m) return; SosRefresh();
+static bool FindEdgeTarget(MapDef* m, double& wx, double& wz) {
+    if (!m) return false; SosRefresh();
     bool sos = g_sos >= 0 && g_sosMap == m->key && !g_sosHits.empty();
-    if (!sos && (!g_findOn || g_findHits.empty() || g_findMap != m->key)) return;
-    int i = sos ? g_sosHits[0] : g_findHits[0]; bool btr = sos ? g_sosBtr : g_findBtr; double wx = 0, wz = 0;
-    if (btr) { if (i < 0 || i >= (int)m->pois.size()) return; wx = m->pois[i].x; wz = m->pois[i].z; }
-    else { if (i < 0 || i >= (int)m->pts.size()) return; wx = m->pts[i].x; wz = m->pts[i].z; }
-    double u, v; ToImg(*m, wx, wz, u, v); float sx = (float)((u - g_mvU0) * g_mvSc), sy = (float)((v - g_mvV0) * g_mvSc);
-    Color gold(255, 255, 196, 40);
-    EdgeGlowDrawOne(g, W, H, sx, sy, gold);   // amber edge / corner glow
-    bool inside = sx >= 8.f && sy >= 8.f && sx < W - 8.f && sy < H - 8.f && MiniInside(W, H, sx, sy);
-    if (inside) return;   // player is on the target: the map ring is enough
-    float ux = 0, uy = 0, ax = 0, ay = 0;
-    if (!MiniNavArrowPos(W, H, sx, sy, 18.f, ax, ay, ux, uy)) return;
-    float px = -uy, py = ux;   // same triangle as the Extract off-screen arrow, pointed straight at the target
-    PointF tri[3] = {{ax + ux * 8.f, ay + uy * 8.f}, {ax - ux * 5.f + px * 6.5f, ay - uy * 5.f + py * 6.5f}, {ax - ux * 5.f - px * 6.5f, ay - uy * 5.f - py * 6.5f}};
-    SolidBrush fb(gold); Pen o(Color(230, 40, 28, 0), 1.5f); g.FillPolygon(&fb, tri, 3); g.DrawPolygon(&o, tri, 3);
+    if (!sos && (!g_findOn || g_findHits.empty() || g_findMap != m->key)) return false;
+    int i = sos ? g_sosHits[0] : g_findHits[0]; bool btr = sos ? g_sosBtr : g_findBtr;
+    if (btr) { if (i < 0 || i >= (int)m->pois.size()) return false; wx = m->pois[i].x; wz = m->pois[i].z; }
+    else { if (i < 0 || i >= (int)m->pts.size()) return false; wx = m->pts[i].x; wz = m->pts[i].z; }
+    return true;
 }
 static int FindSelfTest(const std::wstring& outdir) {
     QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\find_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
@@ -401,7 +392,8 @@ static int FindSelfTest(const std::wstring& outdir) {
         SosClear(); g_manual = old; } }
     C(FindTier(FC_TECH, pc) == 0 && FindTier(FC_VAL, safe) == 0, L"Tech matches PC Block; Valuables matches Safe");
     C(FindHas(Lower(L"Ration Supply Crate"), L"ration") && FindHas(Lower(L"Dead Scav"), L"dead scav"), L"container-name substring matching");
-    C(EdgeGlowSector(0.f, -1.f) == 0 && EdgeGlowSector(1.f, 0.f) == 2 && EdgeGlowSector(-0.7071f, -0.7071f) == 7, L"8-direction sectors: N, E, NW");
+    { float ex = 0, ey = 0, ux = 0, uy = 0; bool ok = EdgeGlowPlace(0, 200, 200, 180, -120, ex, ey, ux, uy);
+      C(ok && fabsf(atan2f(ey - 100, ex - 100) - atan2f(-220, 80)) < 0.002f, L"Find/SOS edge indicator follows the exact bearing"); }
     C(!SosRingDashed(SOS_HIGH) && !SosRingDashed(SOS_MED) && SosRingDashed(SOS_LOW), L"SOS rings: High and Medium solid, Low dashed");
     C(SosChanceTier(FC_FOOD, ground) == SOS_MED && !SosRingDashed(SosChanceTier(FC_FOOD, ground)), L"Ground Cache in Food mode is Medium and draws a solid ring");
     C(SosRingDashed(SOS_LOW), L"a Low-tier SOS winner uses a dashed ring");
@@ -417,6 +409,7 @@ static int FindSelfTest(const std::wstring& outdir) {
         }
         g_lootByFloor = oldL; SosClear(); g_manual = old; } }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
+    fails += EdgeIndicatorSelfTest(outdir);
     fails += StorageSelfTest(outdir);
     return fails ? 1 : 0;
 }

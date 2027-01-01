@@ -408,7 +408,7 @@ static void LootEditReset() {
 // The first edit in a 10-minute window backs the track up to pin_backups (same as Clear track).
 static std::vector<std::vector<TPt>> g_trkUndo; static int g_trkMove = -1; static ULONGLONG g_trkBkT = 0; static bool g_teNoAsk = false;
 static void TrkEditBegin(const wchar_t* what) { g_trkEditT = GetTickCount64();
-    ULONGLONG now = GetTickCount64(); if (!g_trkBkT || now - g_trkBkT > 600000) { BackupPins(g_pinsMap, {}, true, g_raid, L"Track edit"); g_trkBkT = now ? now : 1; }
+    ULONGLONG now = GetTickCount64(); if (g_autoSaveRaid && (!g_trkBkT || now - g_trkBkT > 600000)) { BackupPins(g_pinsMap, {}, true, g_raid, L"Track edit"); g_trkBkT = now ? now : 1; }
     g_trkUndo.push_back(g_trk); if (g_trkUndo.size() > 30) g_trkUndo.erase(g_trkUndo.begin()); Log(L"track edit: %ls (%d points before)", what, (int)g_trk.size()); }
 static void TrkEditDone(const std::wstring& msg) { SaveTrack(); Notice(msg); Present(); }
 static int TrkSegStart(int i) { while (i > 0 && g_trk[i - 1].seg == g_trk[i].seg) i--; return i; }
@@ -606,6 +606,7 @@ static bool MapEditTrayCmd(int id) {
         DeleteFileW(ZonesFile(m->key).c_str()); m->zones.clear();   // v0.9.1 custom zones (backed up above)
         // reload stock by re-reading layers/poi from maps\ (notes cleared)
         m->ownLoot = false; m->ownPoi = false; m->notes.clear(); m->pts.clear(); m->pois.clear(); m->ptsY = false;
+        m->extMode097 = -1; m->extHidden097.clear(); m->extAdded097.clear();
         std::wstring md = g_dir + L"\\maps"; std::string s;
         if (ReadAll(LootLayersFile(md, m->key), s)) {
             for (size_t p = 0; p < s.size();) { size_t e = s.find('\n', p); if (e == std::string::npos) e = s.size();
@@ -636,6 +637,18 @@ static bool MapEditTrayCmd(int id) {
         if (m->ptsY) for (auto& p : m->pts) p.fl = FloorAt(*m, p.x, p.y, p.z);
         ApplyLootTypes(*m);   // v0.7.7: keep the loose-loot type tags after a reset
         AssignDoorFloors(*m); m->basePts = m->pts;
+        // Restore the built-in extract changes as well as the stock text file.
+        ApplySeasonExtracts(*m);
+        m->pois.erase(std::remove_if(m->pois.begin(), m->pois.end(), [&](const Poi& p) {
+            return m->key == L"lighthouse" && p.kind == P_EXIT && p.text == L"UN Road to Reserve V-Ex (PMC)";
+        }), m->pois.end());
+        if (m->key == L"lighthouse" && !ExtHas097(m->pois, P_EXIT, -364.40, -121.40, L"Path to Shoreline (PMC)")) {
+            Poi p{}; p.kind = P_EXIT; p.x = -364.40; p.z = -121.40; p.text = L"Path to Shoreline (PMC)"; m->pois.push_back(p);
+        }
+        if (m->key == L"ground-zero" && !ExtHas097(m->pois, P_EXIT, -527.87, 288.23, L"UN Roadblock South (PMC)")) {
+            Poi p{}; p.kind = P_EXIT; p.x = -527.87; p.z = 288.23; p.text = L"UN Roadblock South (PMC)"; m->pois.push_back(p);
+        }
+        ApplyExtModeMap097(*m, ExtMode097());
         Notice(L"map data reset to stock for " + m->title); Present(); return true;
     }
     if (id == ID_MAP_SAVE) {
@@ -734,6 +747,8 @@ static int TrackSelfTest(const std::wstring& out) {
         const std::string pts = "1 10.000 0.000 0.000 0.00000 1.00000 t -1.00\n1 20.000 0.000 0.000 0.00000 1.00000 t -1.00\n1 30.000 0.000 0.000 0.00000 1.00000 t -1.00\n";
         auto setup = [&](const std::string& hdr) { DeleteFileW(PinsFile(L"customs").c_str()); wr(TrackFile(L"customs"), hdr + pts); g_pinsMap = L"woods"; g_trk.clear(); };   // force a fresh load from disk
         g_clearOnRaid = true; g_manual = L"auto"; g_logMap = L"customs";
+        bool svBackup = g_autoSaveRaid; g_autoSaveRaid = true;
+        int svLimit = g_backupLimitGb; bool svLimitAuto = g_backupLimitAuto; g_backupLimitGb = 50; g_backupLimitAuto = false;
         // a) same raid -> kept
         g_raid = L"raidB"; setup("raid=raidB\n"); LoadPins(L"customs");
         C(g_trk.size() == 3 && g_trkRaid == L"raidB", L"track-only, same raid: track kept (" + std::to_wstring(g_trk.size()) + L" points, raid '" + g_trkRaid + L"')");
@@ -749,5 +764,6 @@ static int TrackSelfTest(const std::wstring& out) {
         C(cleared && g_trk.size() == 2 && g_trkRaid == L"raidD", L"track-only, older raid header: cleared + backed up; new points kept on reload in the same raid (" + std::to_wstring(g_trk.size()) + L" points)");
         // older reader safety: header line is not parsed as a point
         DeleteFileW(TrackFile(L"customs").c_str()); DeleteFileW(PinsFile(L"customs").c_str());
+        g_autoSaveRaid = svBackup; g_backupLimitGb = svLimit; g_backupLimitAuto = svLimitAuto;
         g_raid = svRaid; g_manual = svManual; g_logMap = svLog; g_pinsMap = svPinsMap; g_clearOnRaid = svClear; g_trk.clear(); g_pins.clear(); }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); } g_teNoAsk = false; return fails ? 1 : 0; }

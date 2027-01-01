@@ -45,6 +45,7 @@ static void ApplySeasonExtracts(MapDef& m) {   // v0.9.3
     int added = 0;
     for (auto& s : SEASON_PTS) {
         if (m.key != s.map || SeasonPtPresent(m, s)) continue;
+        if (ExtRemoved097(m.key, s.kind, s.x, s.z, s.text, m.extMode097)) continue;
         Poi p; p.kind = s.kind; p.tier = 0; p.x = s.x; p.z = s.z; p.text = s.text; m.pois.push_back(p); added++;
     }
     if (added) Log(L"map %ls: %d new tarkov.dev extract/transit point(s) added (0.9.3 built-in)", m.key.c_str(), added);
@@ -55,6 +56,8 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
     auto C = [&](bool ok, const std::wstring& w) { checks++; if (!ok) fails++; if (f) fwprintf(f, L"%ls  %ls\n", ok ? L"PASS" : L"FAIL", w.c_str()); Log(L"extracts selftest %ls %ls", ok ? L"PASS" : L"FAIL", w.c_str()); };
     struct Exp { const wchar_t* key; int exits; int transits; };   // exits / transits in the stock poi.txt (0.9.3 map-data pack)
     static const Exp EXP[] = {{L"customs", 29, 4}, {L"woods", 23, 6}, {L"lighthouse", 13, 4}, {L"shoreline", 20, 4}, {L"interchange", 12, 2}, {L"streets-of-tarkov", 20, 3}, {L"ground-zero", 11, 1}, {L"factory", 10, 3}};
+    // The original checks below cover the 0.9.6 base data; the 0.9.7 checks further down cover every game mode.
+    for (auto& m : g_maps) ApplyExtModeMap097(m, -1);
     for (auto& s : SEASON_PTS) {
         MapDef* m = FindMap(s.map); if (!m) { C(false, std::wstring(L"map missing: ") + s.map); continue; }
         int n = 0; for (auto& p : m->pois) if (p.kind == s.kind && SeasonNormName(p.text) == SeasonNormName(s.text) && std::hypot(p.x - s.x, p.z - s.z) <= 15.0) n++;
@@ -71,6 +74,7 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
         wchar_t b[200]; swprintf(b, 200, L"%ls: %d exits, %d transits (stock poi.txt expects %d / %d; own poi: %ls)", e.key, ex, tr, e.exits, e.transits, m->ownPoi ? L"yes" : L"no");
         C(m->ownPoi ? ex >= e.exits - 1 && tr >= e.transits : ex == e.exits && tr == e.transits, b);
     }
+    SyncExtModes097(true);
     // merging twice never duplicates
     { MapDef* w = FindMap(L"woods"); if (w) { size_t n0 = w->pois.size(); ApplySeasonExtracts(*w); C(w->pois.size() == n0, L"woods: applying the built-in points again adds nothing"); } }
     { MapDef* c = FindMap(L"customs"); if (c) {
@@ -104,12 +108,78 @@ static int ExtractsSelfTest(const std::wstring& outdir) {
         g_extFilter = oldF; g_extLoaded = oldL; g_extSel.erase(c->key); g_extNav.erase(c->key);
       } }
     { MapDef* w = FindMap(L"woods"); const Poi* zb = nullptr, *flare = nullptr, *vex = nullptr, *plain = nullptr;
-      if (w) for (auto& p : w->pois) if (p.kind == P_EXIT) { if (p.text.find(L"ZB-014") != std::wstring::npos) zb = &p; if (p.text.find(L"Flare") != std::wstring::npos) flare = &p; if (p.text == L"Bridge V-Ex (PMC)") vex = &p; if (p.text.find(L"Outskirts") != std::wstring::npos) plain = &p; }
+      if (w) for (auto& p : w->pois) if (p.kind == P_EXIT) { if (p.text.find(L"ZB-014") != std::wstring::npos) zb = &p; if (p.text.find(L"Flare") != std::wstring::npos) flare = &p; if ((p.text == L"Bridge V-Ex (PMC)" || p.text == L"UN Bridge V-Ex (PMC)")) vex = &p; if (p.text.find(L"Outskirts") != std::wstring::npos) plain = &p; }
       C(zb && ExtReqOf(w, *zb) == L"No item needed", L"ZB-014 hover requirement stays No item needed when the extract data has no item");
       C(flare && ExtReqOf(w, *flare) == L"Green flare/smoke", L"Flare extract requirement is Green flare/smoke");
       C(vex && ExtReqOf(w, *vex) == L"Cash (V-Ex)", L"V-Ex extract requirement is Cash (V-Ex)");
       C(plain && ExtReqOf(w, *plain) == L"No item needed", L"plain extract requirement is No item needed");
       if (w) { ExtLoad(); g_extSel[w->key].insert(L"Outskirts (PMC)"); ExtSaveMap(w->key); g_extSel.erase(w->key); ExtSaveMap(w->key); C(!ExtIsSel(w, L"Outskirts (PMC)"), L"clearing extract selection removes the saved Woods selection"); } }
+    {
+        C(ParseExtMode097("2026-12-31 11:26:06.741|1.4.0|Info|application|Session mode: Pve\n") == 0, L"0.9.7 log mode: PvE");
+        C(ParseExtMode097("2026-12-31 11:26:06.741|1.4.0|Info|application|Session mode: Regular\n") == 1, L"0.9.7 log mode: PvP");
+        C(ParseExtMode097("2026-12-31 11:26:06.741|1.4.0|Info|application|Session mode: Regular\n2026-12-31 11:27:06.741|1.4.0|Info|application|Session mode: PvpSeason\n") == 2, L"0.9.7 log mode: latest PvP Seasonal wins");
+        C(ParseExtMode097("TRACE Session mode: Pve\n") == -1, L"0.9.7 log mode: unrelated text ignored");
+        C(PCOL[P_EXIT].GetR() == 90 && PCOL[P_EXIT].GetG() == 235 && PCOL[P_EXIT].GetB() == 110, L"0.9.7 extracts remain green");
+        std::vector<std::vector<Poi>> base, active;
+        for (auto& m : g_maps) { active.push_back(m.pois); base.push_back(ExtBaseline097(m)); }
+        auto same = [&](const std::vector<Poi>& a, const std::vector<Poi>& b) {
+            if (a.size() != b.size()) return false;
+            for (size_t i = 0; i < a.size(); i++) if (!ExtSame097(a[i], b[i])) return false;
+            return true;
+        };
+        for (int mode : {1, 0, 2, 1, 2, 0}) {
+            std::wstring label = std::wstring(L"0.9.7 ") + ExtModeName097(mode) + L" ";
+            for (size_t mi = 0; mi < g_maps.size(); mi++) {
+                MapDef& m = g_maps[mi];
+                ApplyExtModeMap097(m, mode);
+                bool removals = true, retained = true, unchanged = true;
+                for (auto& d : EXT_DEL097) if (m.key == d.map) {
+                    std::wstring name = d.text;
+                    bool had = ExtHas097(base[mi], P_EXIT, d.x, d.z, name);
+                    bool has = ExtHas097(m.pois, P_EXIT, d.x, d.z, name);
+                    if (d.mask & (1 << mode)) {
+                        if (has) removals = false;
+                        // The two Woods labels are aliases; one of them must exist in the base map.
+                        if (!had && m.key == L"woods" && (name == L"UN Roadblock North (PMC)" || name == L"Northern UN Roadblock (PMC)"))
+                            had = ExtHas097(base[mi], P_EXIT, d.x, d.z, L"UN Roadblock North (PMC)") || ExtHas097(base[mi], P_EXIT, d.x, d.z, L"Northern UN Roadblock (PMC)");
+                        if (!had && !m.ownPoi) removals = false;
+                    } else if (had != has && m.key != L"lighthouse") removals = false;
+                }
+                for (auto& d : EXT_KEEP097) if (m.key == d.map && (d.mask & (1 << mode))) {
+                    bool has = ExtHas097(m.pois, P_EXIT, d.x, d.z, d.text);
+                    if (m.key == L"streets-of-tarkov" && std::wstring(d.text) == L"Sewer River")
+                        has = has || ExtHas097(m.pois, P_EXIT, d.x, d.z, L"Sewer River (Shared)");
+                    if (!has) { retained = false; C(false, label + m.key + L": missing retained extract " + d.text); }
+                }
+                std::vector<Poi> before, after;
+                for (auto& q : base[mi]) if (q.kind != P_EXIT) before.push_back(q);
+                for (auto& q : m.pois) if (q.kind != P_EXIT) after.push_back(q);
+                unchanged = same(before, after) && same(base[mi], ExtBaseline097(m));
+                auto once = m.pois;
+                ApplyExtModeMap097(m, mode);
+                int b = 0, a = 0;
+                for (auto& q : base[mi]) if (q.kind == P_EXIT) b++;
+                for (auto& q : m.pois) if (q.kind == P_EXIT) a++;
+                C(removals && retained && unchanged && same(once, m.pois),
+                  label + m.key + L": " + std::to_wstring(b) + L" -> " + std::to_wstring(a) + L" extracts; removals, retained extracts, other markers and repeat application");
+            }
+            MapDef* lh = FindMap(L"lighthouse");
+            if (lh) {
+                std::wstring want = mode == 2 ? L"UN Road to Reserve V-Ex (PMC)" : L"Road to Reserve V-Ex (PMC)";
+                std::wstring other = mode == 2 ? L"Road to Reserve V-Ex (PMC)" : L"UN Road to Reserve V-Ex (PMC)";
+                int n = 0, bad = 0; bool cash = true;
+                for (auto& q : lh->pois) if (q.kind == P_EXIT) {
+                    if (q.text == want) { n++; cash = ExtReqOf(lh, q) == L"Cash (V-Ex)"; }
+                    if (q.text == other) bad++;
+                }
+                C(n == 1 && bad == 0 && cash, label + L"Lighthouse has exactly one " + want + L", requiring cash");
+            }
+        }
+        SyncExtModes097(true);
+        bool restored = g_maps.size() == active.size();
+        for (size_t i = 0; restored && i < g_maps.size(); i++) restored = same(g_maps[i].pois, active[i]);
+        C(restored, L"0.9.7 switching through all modes restores the original view");
+    }
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     return fails ? 1 : 0;
 }

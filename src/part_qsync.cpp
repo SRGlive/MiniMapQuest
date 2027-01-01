@@ -528,6 +528,242 @@ static int QuestSyncPreviewCli(const std::wstring& logs, const std::wstring& dat
 // Live inference: evidence = every quest event in all session folders (read only), so quests started earlier still count.
 static void QsInferLive(const std::wstring& logs, std::vector<Quest>* tabs[3], QsStats& st, bool dirty[3]) { QsPast allP; QsScanAll(logs, allP); QsInfer(allP.evs, tabs, st, dirty, true); }
 
+static void RaidBackupSelfTest(const std::wstring& outdir, const std::function<void(bool, const std::wstring&)>& C) {
+    std::wstring oldDir = g_dir, oldIni = g_ini, oldShots = g_shotDir, oldMap = g_pinsMap;
+    std::wstring oldRaid = g_raid, oldManual = g_manual, oldLogMap = g_logMap, oldTrackRaid = g_trkRaid, oldNotice = g_notice;
+    auto oldPins = g_pins; auto oldTrk = g_trk; auto oldUndo = g_trkUndo; auto oldRc = g_rc;
+    bool oldOn = g_autoSaveRaid, oldAuto = g_backupLimitAuto, oldClear = g_clearOnRaid, oldClearShots = g_clearShots, oldClearTrack = g_clearTrack;
+    bool oldNoWrite = g_noPinWrites, oldFresh = g_iniFresh, oldNewSeg = g_trkNewSeg;
+    int oldLimit = g_backupLimitGb, oldMenu = g_menu; ULONGLONG oldEdit = g_trkBkT;
+    std::wstring d = outdir + L"\\raid_backups_" + std::to_wstring(GetTickCount64());
+    QMkDirs(d); g_dir = d; g_ini = d + L"\\MiniMapQuest.ini"; g_shotDir = d + L"\\Screenshots"; QMkDirs(g_shotDir);
+    const ULONGLONG G = BACKUP_GB;
+    g_backupFakeDisk = true; g_backupFakeDiskOk = true; g_backupFakeTotal = 200 * G; g_backupFakeFree = 100 * G;
+    g_backupTestNoRender = true; g_noPinWrites = false; g_rc = RcCfg{};
+    std::wstring root = d + L"\\pin_backups";
+    std::wstring shotName = L"2026-10-02[10-41]_10.00, 0.00, 20.00_0, 0, 0, 1_9.90 (0).png";
+    auto wr = [&](const std::wstring& p, const std::string& body) { FILE* f = _wfopen(p.c_str(), L"wb"); if (f) { fwrite(body.data(), 1, body.size(), f); fclose(f); } };
+    auto rd = [&](const std::wstring& p) { std::string b; ReadAll(p, b); return b; };
+    auto exists = [&](const std::wstring& p) { return GetFileAttributesW(p.c_str()) != INVALID_FILE_ATTRIBUTES; };
+    auto utf16 = [&](const std::string& ascii) {
+        WritePrivateProfileStringW(nullptr, nullptr, nullptr, g_ini.c_str()); DeleteFileW(g_ini.c_str());
+        std::string b("\xFF\xFE", 2); for (char c : ascii) { b.push_back(c); b.push_back('\0'); } wr(g_ini, b);
+    };
+    auto load = [&]() { WriteDefaultIni(); g_autoSaveRaid = IniD(L"pins", L"auto_save_raid", 0) != 0; BackupLimitLoad(); };
+    auto fill = [&]() {
+        g_pinsMap = L"customs"; g_raid = L"old";
+        g_pins = {Pin{10, 0, 20, 0, 1, L"t", 12}};
+        g_trk = {TPt{10, 0, 20, 0, 1, 1, L"t"}};
+        SavePins(); SaveTrack();
+    };
+    auto count = [&]() { int n = 0; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) { do { if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.') n++; } while (FindNextFileW(h, &fd)); FindClose(h); } return n; };
+    auto fakeRaid = [&](const std::wstring& name, int age, size_t bytes) {
+        std::wstring p = root + L"\\" + name; QMkDirs(p);
+        wr(p + L"\\info.txt", "map=Customs\ndate=2026-01-01\nraid_id=old\nreason=Clear pins\nbacked_up=00:00:00\n");
+        wr(p + L"\\data.bin", std::string(bytes, 'x'));
+        HANDLE h = CreateFileW(p.c_str(), FILE_WRITE_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            ULONGLONG t = 132000000000000000ull + (ULONGLONG)age * 1000000000ull;
+            FILETIME ft{(DWORD)t, (DWORD)(t >> 32)}; SetFileTime(h, &ft, nullptr, &ft); CloseHandle(h);
+        }
+        return p;
+    };
+    wr(g_shotDir + L"\\" + shotName, "screenshot");
+    g_clearOnRaid = true; g_clearShots = false; g_clearTrack = false; g_manual = L"auto"; g_logMap = L"customs";
+
+    load();
+    C(!g_autoSaveRaid && IniGet(g_ini, L"pins", L"auto_save_raid", L"") == L"0", L"raid backups: fresh install defaults OFF");
+    C(g_backupLimitGb == 50 && g_backupLimitAuto, L"raid backups: fresh install limit is 50 GB with auto-delete");
+    utf16("[overlay]\r\nopacity=0.9\r\n"); g_autoSaveRaid = true; load();
+    C(!g_autoSaveRaid, L"raid backups: existing ini without the key defaults OFF");
+
+    fill(); ClearPins();
+    C(g_pins.empty() && g_trk.size() == 1 && rd(PinsFile(L"customs")).find("10.000") == std::string::npos && !exists(root),
+      L"raid backups OFF: Clear pins clears pins and keeps the track as configured, without creating pin_backups");
+    fill(); g_clearTrack = true; ClearPins(); g_clearTrack = false;
+    C(g_pins.empty() && g_trk.empty() && !exists(root), L"raid backups OFF: Clear pins with track clears both and writes no backup");
+    fill(); g_raid = L"new"; g_pinsMap = L"woods"; g_trk.clear(); LoadPins(L"customs");
+    C(g_pins.empty() && g_trk.empty() && !exists(root), L"raid backups OFF: new raid clears old pins and track without a backup");
+    fill(); OnButton(B_TCLRBTN);
+    C(g_trk.empty() && !exists(root), L"raid backups OFF: Clear track clears the track without a backup");
+    fill(); g_trkBkT = 0; TrkEditBegin(L"test");
+    C(!exists(root), L"raid backups OFF: editing a track writes no backup");
+    std::wstring direct = BackupPins(L"customs", g_pins, true, g_raid, L"Clear screenshots");
+    C(direct.empty() && !exists(root), L"raid backups OFF: central backup writer refuses every reason");
+    OnButton(B_OPENSAVE);
+    C(!exists(root), L"raid backups OFF: opening a missing save folder does not create it");
+    C(!BackupRenderAllowed(root + L"\\missing"), L"raid backups OFF: background route image is not written");
+
+    std::wstring kept = fakeRaid(L"Customs_2026-01-01_0000_day", 1, 4096);
+    std::string keptInfo = rd(kept + L"\\info.txt");
+    g_backupFakeFree = 2 * G;
+    fill(); ClearPins(); BackupLimitEnforce(L"");
+    C(count() == 1 && exists(kept) && rd(kept + L"\\info.txt") == keptInfo, L"raid backups OFF: existing backups are kept even when disk space is low");
+
+    // Raid Recap messages when there is no backup.
+    std::wstring addon = RcAddonDir(); QMkDirs(addon);
+    std::wstring rcScript = RcScript(); wr(rcScript, "test");
+    C(RcStatusText().find(L"raid backups are off") != std::wstring::npos, L"Raid Recap status says raid backups are off");
+    g_rc.enabled = true; size_t procs = g_rcProcs.size();
+    RecapOnBackup(kept, L"customs", L"c", L"Clear pins"); RecapCatchUp();
+    C(g_rcProcs.size() == procs, L"Raid Recap: automatic recap does not start while raid backups are off");
+    g_rc.enabled = false;
+    MoveFileW(root.c_str(), (d + L"\\saved_root").c_str());
+    g_notice.clear(); RecapTrayCmd(ID_RC_NOW);
+    C(g_notice.find(L"Raid backups are off") != std::wstring::npos && !exists(root), L"Raid Recap: no backups and backups off gives an explanatory notice");
+    MoveFileW((d + L"\\saved_root").c_str(), root.c_str());
+    DeleteFileW(rcScript.c_str());
+
+    g_backupFakeFree = 100 * G;
+    IniSet(L"pins", L"backup_limit_gb", L"0"); IniSet(L"pins", L"backup_limit_autodelete", L"0"); BackupLimitLoad();
+    g_menu = 10; OnButton(B_AUTOSAVE);
+    C(g_autoSaveRaid && g_backupLimitGb == 50 && g_backupLimitAuto &&
+      IniGet(g_ini, L"pins", L"auto_save_raid", L"") == L"1" && IniGet(g_ini, L"pins", L"backup_limit_gb", L"") == L"50" &&
+      IniGet(g_ini, L"pins", L"backup_limit_autodelete", L"") == L"1", L"raid backups: switching on sets and saves 50 GB auto-delete");
+
+    bool menus = true;
+    for (int menu : {4, 10}) {
+        g_menu = menu; RectF panel; auto items = MenuItems0(1600, 1200, FindMap(L"customs"), panel); int found = 0;
+        for (auto& b : items) if (b.id == B_AUTOSAVE) {
+            found++;
+            if (b.label != RAID_BACKUP_LABEL || !b.lit || b.layer != -5 || TextW(b.label, 12.f, false) > b.r.Width - 22 ||
+                b.r.Y + b.r.Height > panel.Y + panel.Height) menus = false;
+        }
+        if (found != 1) menus = false;
+    }
+    C(menus, L"raid backups: Map Control and Markers show the labeled checkbox, checked and wide enough");
+
+    fill(); ClearPins();
+    std::wstring made;
+    {
+        WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) { do { std::wstring p = root + L"\\" + fd.cFileName;
+            if ((fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) && fd.cFileName[0] != L'.' && p != kept) made = p;
+        } while (FindNextFileW(h, &fd)); FindClose(h); }
+    }
+    C(g_pins.empty() && count() == 2 && !made.empty() && exists(made + L"\\customs.txt") && exists(made + L"\\info.txt") &&
+      exists(made + L"\\screenshots\\" + shotName), L"raid backups ON: Clear pins saves pins and copies the matching screenshot");
+    if (!made.empty()) BackupRemoveTree(made);
+    fill(); std::wstring clearTrackBackup = BackupPins(L"customs", g_pins, true, g_raid, L"Track edit");
+    C(!clearTrackBackup.empty() && exists(clearTrackBackup + L"\\customs.track.txt"), L"raid backups ON: track snapshot is saved when requested");
+    if (!clearTrackBackup.empty()) BackupRemoveTree(clearTrackBackup);
+
+    BackupLimitLoad();
+    C(g_backupLimitGb == 50 && g_backupLimitAuto, L"raid backups: 50 GB limit reloads from the ini");
+    for (int lim : {5, 10, 20, 50}) {
+        IniSet(L"pins", L"backup_limit_gb", std::to_wstring(lim)); BackupLimitLoad();
+        C(g_backupLimitGb == lim, L"raid backups: " + std::to_wstring(lim) + L" GB limit is accepted");
+    }
+
+    // Effective limit with simulated free space.
+    g_backupFakeTotal = 200 * G; g_backupFakeFree = 30 * G;
+    g_backupLimitGb = 50; g_backupLimitAuto = true;
+    std::wstring label = BackupLimitText();
+    C(label.find(L"50 GB (auto-delete)") != std::wstring::npos && label.find(L"effective 20 GB (disk space)") != std::wstring::npos,
+      L"raid backups: 30 GB free shows an effective 20 GB limit: " + label);
+    g_backupFakeFree = 100 * G; label = BackupLimitText();
+    C(label == L"Size limit: 50 GB (auto-delete)", L"raid backups: plenty of free space shows the configured limit: " + label);
+    g_backupLimitGb = 0; g_backupFakeFree = 30 * G;
+    C(BackupLimitText().find(L"effective 20 GB (disk space)") != std::wstring::npos, L"raid backups: free-disk reserve also limits backups when the size limit is Off");
+    C(BackupDiskFloor(100 * G) == 10 * G && BackupDiskFloor(200 * G) == 10 * G && BackupDiskFloor(2000 * G) == 100 * G,
+      L"raid backups: free-disk reserve is the larger of 10 GB and 5% of the drive");
+    C(count() == 1, L"raid backups: reading the effective limit deletes nothing");
+
+    std::wstring second = fakeRaid(L"Customs_2026-01-02_0000_day", 2, 1024 * 1024);
+    std::wstring third = fakeRaid(L"Customs_2026-01-03_0000_day", 3, 1024 * 1024);
+    std::wstring fourth = fakeRaid(L"Customs_2026-01-04_0000_day", 4, 1024 * 1024);
+    std::wstring unrelated = root + L"\\unrelated"; QMkDirs(unrelated); wr(unrelated + L"\\notes.txt", "keep");
+
+    // Warn-only size limits do not disable the mandatory free-disk reserve.
+    g_backupLimitGb = 50; g_backupLimitAuto = false;
+    g_backupFakeFree = 10 * G - 512 * 1024;
+    BackupLimitEnforce(L"");
+    C(!exists(kept) && !exists(second) && exists(third) && exists(fourth) && g_backupFakeFree >= 10 * G,
+      L"raid backups: limit check deletes the oldest backups only until the free-disk reserve is restored");
+
+    g_backupFakeTotal = 2000 * G; g_backupFakeFree = 100 * G - 512 * 1024;
+    BackupLimitEnforce(fourth);
+    C(!exists(third) && exists(fourth), L"raid backups: 5% reserve on a large drive deletes the oldest backup and keeps the protected one");
+
+    g_backupFakeTotal = 200 * G; g_backupLimitGb = 0; g_backupLimitAuto = false;
+    {
+        HANDLE h = CreateFileW((fourth + L"\\large.bin").c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (h != INVALID_HANDLE_VALUE) {
+            DWORD ret = 0;
+            if (DeviceIoControl(h, 0x000900C4, nullptr, 0, nullptr, 0, &ret, nullptr)) {
+                LARGE_INTEGER li; li.QuadPart = 64ll << 20;
+                if (SetFilePointerEx(h, li, nullptr, FILE_BEGIN)) SetEndOfFile(h);
+            }
+            CloseHandle(h);
+        }
+    }
+    g_backupFakeFree = 10 * G + 1024;
+    fill(); std::wstring pre = BackupPins(L"customs", g_pins, true, g_raid, L"Clear pins");
+    C(!pre.empty() && !exists(fourth) && g_pins.size() == 1, L"raid backups: before writing, estimated backup size frees space by deleting old backups");
+    if (!pre.empty()) BackupRemoveTree(pre);
+
+    std::wstring small = fakeRaid(L"Customs_2026-01-05_0000_day", 5, 4096);
+    g_backupFakeFree = 9 * G;
+    fill(); ClearPins();
+    C(g_pins.empty() && !exists(small) && count() == 1 && exists(unrelated + L"\\notes.txt") &&
+      g_notice.find(L"Raid backup skipped: low disk space") != std::wstring::npos,
+      L"raid backups: insufficient space skips the backup, still clears pins, keeps unrelated folders and shows a visual notice");
+    fill(); g_raid = L"new"; g_pinsMap = L"woods"; g_trk.clear(); LoadPins(L"customs");
+    C(g_pins.empty() && g_trk.empty() && count() == 1, L"raid backups: low disk space during a new raid skips backup and clears normally");
+    g_backupFakeDiskOk = false; fill();
+    C(BackupPins(L"customs", g_pins, true, g_raid, L"Clear pins").empty() && count() == 1, L"raid backups: unknown disk space skips the backup safely");
+    g_backupFakeDiskOk = true;
+
+    // Sparse files test the 50 GB cap without allocating 50 GB.
+    g_backupFakeTotal = 2000 * G; g_backupFakeFree = 1000 * G;
+    auto sparse = [&](const std::wstring& p, ULONGLONG size) {
+        HANDLE h = CreateFileW(p.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, 0, nullptr);
+        if (h == INVALID_HANDLE_VALUE) return false;
+        DWORD ret = 0; bool ok = DeviceIoControl(h, 0x000900C4 /* FSCTL_SET_SPARSE */, nullptr, 0, nullptr, 0, &ret, nullptr) != 0;
+        if (ok) { LARGE_INTEGER li; li.QuadPart = (LONGLONG)size; ok = SetFilePointerEx(h, li, nullptr, FILE_BEGIN) && SetEndOfFile(h); }
+        CloseHandle(h); if (!ok) DeleteFileW(p.c_str()); return ok;
+    };
+    std::wstring a = fakeRaid(L"Customs_2026-02-01_0000_day", 1, 1);
+    std::wstring b = fakeRaid(L"Customs_2026-02-02_0000_day", 2, 1);
+    std::wstring c = fakeRaid(L"Customs_2026-02-03_0000_day", 3, 1);
+    bool sp = sparse(a + L"\\large.bin", 21 * G) && sparse(b + L"\\large.bin", 21 * G) && sparse(c + L"\\large.bin", 21 * G);
+    if (sp) {
+        g_backupLimitGb = 50; g_backupLimitAuto = false; BackupLimitEnforce(c);
+        C(exists(a) && exists(b) && exists(c), L"raid backups: warn-only size limit keeps backups when disk space is sufficient");
+        g_backupLimitAuto = true; BackupLimitEnforce(c);
+        C(!exists(a) && exists(b) && exists(c), L"raid backups: 50 GB auto-delete removes only the oldest backup needed");
+        fill(); std::wstring next = BackupPins(L"customs", g_pins, true, g_raid, L"Clear pins");
+        C(!next.empty() && BackupDirSize(root) <= 50 * G, L"raid backups: a new backup stays within the 50 GB limit");
+    } else {
+        C(false, L"raid backups: could not create sparse test files for the 50 GB limit");
+    }
+
+    g_menu = 10; OnButton(B_AUTOSAVE);
+    C(!g_autoSaveRaid && IniGet(g_ini, L"pins", L"auto_save_raid", L"") == L"0" && exists(unrelated), L"raid backups: switching off saves OFF and keeps remaining folders");
+
+    utf16("[overlay]\r\nopacity=0.8\r\n[pins]\r\nauto_save_raid=1\r\nbackup_limit_gb=0\r\nbackup_limit_autodelete=0\r\n");
+    wr(g_ini + L".pending-raid-backups-off", "1");
+    BackupApplyPending();
+    std::string ini = rd(g_ini);
+    C(!g_autoSaveRaid && IniGet(g_ini, L"pins", L"auto_save_raid", L"") == L"0" &&
+      IniGet(g_ini, L"pins", L"backup_limit_gb", L"") == L"50" && IniGet(g_ini, L"pins", L"backup_limit_autodelete", L"") == L"1" &&
+      IniGet(g_ini, L"overlay", L"opacity", L"") == L"0.8" && ini.size() >= 2 && (unsigned char)ini[0] == 0xFF && (unsigned char)ini[1] == 0xFE &&
+      !exists(g_ini + L".pending-raid-backups-off"), L"raid backups: queued change applies once and preserves UTF-16 and other settings");
+    IniSet(L"pins", L"auto_save_raid", L"1"); g_autoSaveRaid = true; BackupApplyPending();
+    C(g_autoSaveRaid, L"raid backups: consumed queued change does not override a later choice");
+
+    WritePrivateProfileStringW(nullptr, nullptr, nullptr, g_ini.c_str());
+    BackupRemoveTree(d);
+    g_backupFakeDisk = false; g_backupFakeDiskOk = true; g_backupLowWarned = false; g_backupLowNotice = false; g_backupTestNoRender = false;
+    g_dir = oldDir; g_ini = oldIni; g_shotDir = oldShots; g_pinsMap = oldMap;
+    g_raid = oldRaid; g_manual = oldManual; g_logMap = oldLogMap; g_trkRaid = oldTrackRaid; g_notice = oldNotice;
+    g_pins = oldPins; g_trk = oldTrk; g_trkUndo = oldUndo; g_rc = oldRc;
+    g_autoSaveRaid = oldOn; g_backupLimitAuto = oldAuto; g_clearOnRaid = oldClear; g_clearShots = oldClearShots; g_clearTrack = oldClearTrack;
+    g_noPinWrites = oldNoWrite; g_iniFresh = oldFresh; g_trkNewSeg = oldNewSeg;
+    g_backupLimitGb = oldLimit; g_menu = oldMenu; g_trkBkT = oldEdit;
+}
+
 // ---- 0.9.2 --defaults-selftest <outdir>: fresh startup (no ini) has Loot by floor, Extracts and Locked doors ON; explicit ini values are kept; temporary Season 2 quests
 static int DefaultsSelfTest(const std::wstring& outdir) {
     QMkDirs(outdir); FILE* f = _wfopen((outdir + L"\\defaults_selftest.txt").c_str(), L"w, ccs=UTF-8"); int fails = 0, checks = 0;
@@ -607,5 +843,7 @@ static int DefaultsSelfTest(const std::wstring& outdir) {
         reload(); C(!find(0, L"temp_s2_guiding_hand_the_mark") && count(0, L"Jaeger") == 5 && count(1, L"Jaeger") == 6, L"deleted temporary quest stays deleted after reload (other tabs unchanged)"); }
     }
     g_ini = oldIni; g_dir = oldDir; g_qDataOverride = oldQ; for (int c = 0; c < 3; c++) { g_qc[c].loaded = false; g_qc[c].q.clear(); }
+    RaidBackupSelfTest(outdir, C);
+    g_ini = oldIni; g_dir = oldDir;
     if (f) { fwprintf(f, L"%d checks, %d failed\n", checks, fails); fclose(f); }
     return fails ? 1 : 0; }

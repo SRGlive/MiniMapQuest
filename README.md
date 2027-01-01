@@ -38,6 +38,12 @@ game process is opened). It does **not** read or write game memory, inject code,
 
 More: [docs/GUIDE.md](docs/GUIDE.md).
 
+## Controls
+
+Map Control on the bottom bar switches between Numpad, Laptop and Custom keys. Press **?** for the full list of hotkeys.
+
+> **Important:** Keep your keyboard's Num Lock ON. With Num Lock off, Windows sends the number pad as arrow, Home, and End keys and the Num 0–9 map controls won't respond (Num * + - / still work). The Numpad Lock button at the top of Mini Map Quest turns red when your keyboard's Num Lock is off, and returns to normal when you turn it on.
+
 ## Uninstall
 
 MMQ has no installer and installs nothing: it writes no registry keys, adds no startup entry, service or scheduled task, and

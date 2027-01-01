@@ -1,3 +1,4 @@
+static void StripArenaSuffix096(std::wstring& s);   // v0.9.6 (part_mapsync.cpp)
 // ================================================================ Update quests from tarkov.dev (manual only)
 // The button (and the tray item) is the only time MMQ contacts tarkov.dev for quests. Nothing here runs on a timer.
 // 1. POST the public GraphQL query to api.tarkov.dev. That endpoint was retired in 2026 and usually answers
@@ -39,6 +40,7 @@ static std::wstring QMapKeyOf(const std::wstring& name) {
     if (s == L"lab" || s == L"labs" || s == L"the lab" || s == L"the-lab" || s == L"laboratory") return L"the-lab";
     if (s == L"ground zero" || s == L"ground-zero" || s == L"ground zero 21+" || s == L"ground zero 21" || s == L"ground-zero-21") return L"ground-zero";
     if (s == L"terminal") return L"terminal";
+    if (s == L"icebreaker" || s == L"69af492a4819ea4ba10a69c5") return L"icebreaker";
     if (s == L"labyrinth" || s == L"the labyrinth" || s == L"the-labyrinth") return L"the-labyrinth";
     if (s == L"end of the line" || s == L"end-of-the-line" || s == L"end_of_line" || s == L"end_of_line_preset") return L"end-of-the-line";
     return L"";
@@ -47,7 +49,7 @@ static std::wstring QMapTitleOf(const std::wstring& key) {
     if (key == L"factory") return L"Factory"; if (key == L"customs") return L"Customs"; if (key == L"woods") return L"Woods";
     if (key == L"lighthouse") return L"Lighthouse"; if (key == L"shoreline") return L"Shoreline"; if (key == L"reserve") return L"Reserve";
     if (key == L"interchange") return L"Interchange"; if (key == L"streets-of-tarkov") return L"Streets of Tarkov"; if (key == L"the-lab") return L"The Lab";
-    if (key == L"ground-zero") return L"Ground Zero"; if (key == L"terminal") return L"Terminal"; if (key == L"the-labyrinth") return L"The Labyrinth"; if (key == L"end-of-the-line") return L"End of the Line";
+    if (key == L"ground-zero") return L"Ground Zero"; if (key == L"terminal") return L"Terminal"; if (key == L"the-labyrinth") return L"The Labyrinth"; if (key == L"end-of-the-line") return L"End of the Line"; if (key == L"icebreaker") return L"Icebreaker";
     return L"";
 }
 static void QRAddLoc(std::vector<QRLoc>& v, QRLoc L) {
@@ -81,7 +83,7 @@ static void QRReadLocs(const JV& o, const std::map<std::string, std::wstring>* n
 static bool QRParseTask(const JV& o, const std::map<std::string, std::wstring>* names, QRTask& t) {
     if (o.t != JV::OBJ) return false; t = QRTask(); t.id = JS(o, "id"); if (t.id.empty()) return false;
     std::string rawName; if (const JV* n = o.get("name")) if (n->t == JV::STR) rawName = n->s;
-    t.name = QTrim(QRLookup(names, rawName)); if (t.name.empty() && !names) t.name = QTrim(QW(rawName));
+    t.name = QTrim(QRLookup(names, rawName)); StripArenaSuffix096(t.name);   if (t.name.empty() && !names) t.name = QTrim(QW(rawName));   // v0.9.6 decision 6
     if (t.name.empty()) return false; { std::string u8 = QU8(t.name); if (u8.size() >= 24 && QIsHexId(u8.substr(0, 24))) return false; }
     if (const JV* tr = o.get("trader")) { if (tr->t == JV::OBJ) t.trader = QTrim(JS(*tr, "name")); else if (tr->t == JV::STR) { t.trader = QRLookup(names, tr->s + " Nickname"); if (t.trader.empty()) t.trader = QRLookup(names, tr->s + " Name"); } }
     if (const JV* m = o.get("map")) if (m->t == JV::OBJ || m->t == JV::STR) t.mapTitle = QMapTitleOf(QRMapNode(*m, names));
@@ -170,10 +172,9 @@ static bool QRFetchJsonMode(int c, std::vector<QRTask>& out, std::wstring& err) 
 static bool QRFetch(QRPack& out) {
     out = QRPack(); QRStatus(L"Checking tarkov.dev for new quests\u2026");
     std::string body, resp; int http = 0; std::wstring err; std::string gql = QRGqlBody();
-    bool httpOk = QHttps(L"api.tarkov.dev", L"/graphql", L"POST", &gql, resp, err, http);
-    if (httpOk && http == 200 && QRTakeGql(resp, out.cat[0], out.cat[1])) { out.fromGql = true; out.detail += L"graphql: pve " + std::to_wstring(out.cat[0].size()) + L", pvp " + std::to_wstring(out.cat[1].size()) + L"\n"; }
-    else { out.cat[0].clear(); out.cat[1].clear(); out.detail += L"graphql: " + (err.empty() ? L"HTTP " + std::to_wstring(http) : err) + L"\n";
-        for (int c = 0; c < 2; c++) if (!QRFetchJsonMode(c, out.cat[c], err)) { out.err = L"Could not read quests from tarkov.dev. " + err; return false; } }
+    (void)resp; (void)gql; (void)http;   // v0.9.6: the GraphQL API is retired; go straight to json.tarkov.dev
+    out.detail += L"json.tarkov.dev (GraphQL retired)\n";
+    { for (int c = 0; c < 2; c++) if (!QRFetchJsonMode(c, out.cat[c], err)) { out.err = L"Could not read quests from tarkov.dev. " + err; return false; } }
     for (int c = 0; c < 2; c++) if (out.cat[c].empty()) { out.err = std::wstring(g_qc[c].label) + L" quest list from tarkov.dev was empty. Your quest files were not changed."; return false; }
     std::wstring seasonErr; if (!QRFetchJsonMode(2, out.cat[2], seasonErr)) { out.warn = L"PvP Seasonal was not updated: " + seasonErr; out.detail += out.warn + L"\n"; out.cat[2].clear(); }
     else out.detail += L"json " + std::wstring(out.fromGql ? L"season" : L"all modes") + L": pve " + std::to_wstring(out.cat[0].size()) + L", pvp " + std::to_wstring(out.cat[1].size()) + L", season " + std::to_wstring(out.cat[2].size()) + L"\n";

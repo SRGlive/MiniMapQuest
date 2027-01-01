@@ -115,7 +115,7 @@ static void QuestDrawOverlay(Graphics& g, MapDef* m, double u0, double v0, doubl
     if (!g_qv.on || !m || m->key != g_qv.map) { if (full) g_qv.banner = RectF(); return; }
     auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); };
     auto in = [&](float x, float y, float pad) { return x >= mx - pad && x <= mx + mw + pad && y >= my - pad && y <= my + mh + pad; };
-    float k = (full ? 1.f : 0.75f) * LySz(LY_QUESTS); const Color QVCs = LyCol(LY_QUESTS, QVC);   // v0.5.0 Layers: quest highlight size / colour
+    float k = LySz(LY_QUESTS); const Color QVCs = NotExtractGreen(LyCol(LY_QUESTS, QVC));   // v0.5.0 Layers: quest highlight size / colour
     auto Off = [&](const QLoc& L) { return L.hasY && OffFloor(m, L.x, L.y, L.z); };   // spot on another floor than the one shown: faded
     auto Fd = [](Color c, bool off) { return off ? Color((BYTE)(c.GetA() * 0.35f), c.GetR(), c.GetG(), c.GetB()) : c; };
     for (auto& o : g_qv.objs) { Color c0 = o.done ? QVD : QVCs;   // zone outlines
@@ -162,7 +162,7 @@ struct QPinRec { int cat = 0; std::wstring key; };
 static std::vector<QPinRec> g_qPins;
 static bool g_qPinsLoaded = false;
 static const Color QPIN_COL[8] = {
-    Color(255, 255, 60, 200), Color(255, 0, 196, 255), Color(255, 255, 176, 32), Color(255, 64, 220, 96),
+    Color(255, 255, 60, 200), Color(255, 0, 196, 255), Color(255, 255, 176, 32), Color(255, 186, 120, 255),
     Color(255, 255, 96, 48), Color(255, 72, 120, 255), Color(255, 255, 214, 64), Color(255, 255, 120, 184) };
 static std::wstring QuestPinKeyOf(const Quest& q) { return q.taskId.empty() ? q.id : q.taskId; }
 static bool QuestPinSame(const QPinRec& p, int cat, const Quest& q) { return p.cat == cat && (p.key == q.id || (!q.taskId.empty() && p.key == q.taskId)); }
@@ -224,7 +224,7 @@ static void QuestPinDropDone(int cat, const Quest& q) { QuestPinDropKey(cat, q.i
 static void QuestPinDraw(Graphics& g, MapDef* m, double u0, double v0, double sc, float mx, float my, float mw, float mh, bool full) {
     if (!m || !LyOn(LY_QUESTS)) return; std::vector<QPinRow> rows; std::vector<QPinSpot> spots; QuestPinsFor(m->key, rows, spots); if (rows.empty()) return;
     auto S = [&](double x, double z, float& sx, float& sy) { double u, v; ToImg(*m, x, z, u, v); sx = (float)(mx + (u - u0) * sc); sy = (float)(my + (v - v0) * sc); MiniMapXY(sx, sy); };
-    float k = (full ? 1.f : 0.72f) * LySz(LY_QUESTS);
+    float k = LySz(LY_QUESTS);   // v0.9.6: no minimap shrink for quest pins
     for (auto& s : spots) { float x, y; S(s.x, s.z, x, y); bool off = s.hasY && OffFloor(m, s.x, s.y, s.z); Color c = off ? Color((BYTE)(s.col.GetA() * 0.35f), s.col.GetR(), s.col.GetG(), s.col.GetB()) : s.col;
         if (s.outline.size() >= 3) { std::vector<PointF> p; for (auto& q : s.outline) { float px, py; S(q.first, q.second, px, py); p.push_back(PointF(px, py)); }
             SolidBrush fb(Color(off ? 28 : 50, c.GetR(), c.GetG(), c.GetB())); g.FillPolygon(&fb, p.data(), (INT)p.size()); Pen op(c, 1.6f * k); g.DrawPolygon(&op, p.data(), (INT)p.size()); }

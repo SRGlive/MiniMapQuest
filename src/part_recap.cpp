@@ -156,52 +156,245 @@ static bool BackupRecyclePath(const std::wstring& path) {
     SHFileOperationW(&op); return GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES;
 }
 static bool BackupSamePath(const std::wstring& a, const std::wstring& b) { return Lower(RcLowerNorm(a)) == Lower(RcLowerNorm(b)); }
-static void BackupLimitEnforce(const std::wstring& keepDir) {
-    if (g_backupLimitGb <= 0) return;
-    std::wstring root = BackupRootDir(), why;
-    if (!ClearBackupFolderOk(root, &why)) { Log(L"raid save size cap skipped: %ls", why.c_str()); return; }
-    ULONGLONG cap = (ULONGLONG)g_backupLimitGb << 30, used = BackupDirSize(root);
-    if (used <= cap) return;
-    std::wstring usedLab = BackupSizeLabel(used), capLab = std::to_wstring(g_backupLimitGb) + L" GB";
-    if (!g_backupLimitAuto) {
-        Notice(L"Raid saves are over the " + capLab + L" limit (" + usedLab + L"). Oldest raids were not deleted (Warn Only).");
-        Log(L"raid save size cap: %ls used, limit %ls, warn only", usedLab.c_str(), capLab.c_str());
-        return;
+static const ULONGLONG BACKUP_GB = 1ull << 30;
+static bool g_backupFakeDisk = false, g_backupFakeDiskOk = true;
+static ULONGLONG g_backupFakeFree = 0, g_backupFakeTotal = 0;
+static bool g_backupLowWarned = false;
+
+static bool BackupDiskInfo(const std::wstring& root, ULONGLONG& freeB, ULONGLONG& totalB) {
+    if (g_backupFakeDisk) { freeB = g_backupFakeFree; totalB = g_backupFakeTotal; return g_backupFakeDiskOk; }
+    wchar_t buf[2048]; DWORD n = GetFullPathNameW(root.c_str(), 2048, buf, nullptr);
+    std::wstring p = n && n < 2048 ? std::wstring(buf, n) : root;
+    for (int guard = 0; guard < 256 && !p.empty(); guard++) {
+        std::wstring q = p; if (q.back() != L'\\' && q.back() != L'/') q += L'\\';
+        if (DirExists(q)) {
+            ULARGE_INTEGER avail{}, total{}, totalFree{};
+            if (!GetDiskFreeSpaceExW(q.c_str(), &avail, &total, &totalFree)) return false;
+            freeB = avail.QuadPart; totalB = total.QuadPart; return true;
+        }
+        while (p.size() > 3 && (p.back() == L'\\' || p.back() == L'/')) p.pop_back();
+        size_t sl = p.find_last_of(L"\\/");
+        if (sl == std::wstring::npos || sl == 0) return false;
+        std::wstring parent = (sl == 2 && p[1] == L':') ? p.substr(0, 3) : p.substr(0, sl);
+        if (parent == p) return false;
+        p = parent;
     }
-    struct RaidDir { std::wstring path; FILETIME created, written; };
-    std::vector<RaidDir> raids; WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    return false;
+}
+static ULONGLONG BackupDiskFloor(ULONGLONG totalB) { return std::max(10 * BACKUP_GB, totalB / 20); }
+static bool BackupDiskFits(ULONGLONG freeB, ULONGLONG totalB, ULONGLONG need) {
+    ULONGLONG floor = BackupDiskFloor(totalB);
+    return freeB >= floor && freeB - floor >= need;
+}
+static bool BackupInside(const std::wstring& parent, const std::wstring& child) {
+    if (parent.empty() || child.empty()) return false;
+    std::wstring a = RcLowerNorm(parent), b = RcLowerNorm(child);
+    while (!a.empty() && a.back() == L'\\') a.pop_back();
+    return b == a || (b.size() > a.size() && b.compare(0, a.size(), a) == 0 && b[a.size()] == L'\\');
+}
+// Automatic deletion only touches folders that MMQ itself created as raid backups.
+static bool BackupIsRaidFolder(const std::wstring& p) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+    if (BackupPathForbidden(p)) return false;
+    std::wstring fin = RcFinalPath(p); if (fin.empty() || BackupPathForbidden(fin)) return false;
+    if (BackupInside(p, g_dir) || BackupInside(p, g_shotDir) || BackupInside(p, g_ini)) return false;
+    std::wstring info = p + L"\\info.txt";
+    DWORD ia = GetFileAttributesW(info.c_str());
+    if (ia == INVALID_FILE_ATTRIBUTES || (ia & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))) return false;
+    std::string raw; if (!ReadAll(info, raw)) return false;
+    std::wstring w = Utf8(raw);
+    return w.rfind(L"map=", 0) == 0 && w.find(L"\ndate=") != std::wstring::npos &&
+           (w.find(L"\nraid_id=") != std::wstring::npos || w.find(L"\nbacked_up=") != std::wstring::npos);
+}
+// Permanent deletion actually frees space; moving backups to the Recycle Bin on the same drive would not.
+static bool BackupRemoveTree(const std::wstring& p, int depth = 0) {
+    DWORD a = GetFileAttributesW(p.c_str());
+    if (a == INVALID_FILE_ATTRIBUTES) return true;
+    if (depth > 64) return false;
+    if (a & FILE_ATTRIBUTE_REPARSE_POINT) return (a & FILE_ATTRIBUTE_DIRECTORY) ? RemoveDirectoryW(p.c_str()) != 0 : DeleteFileW(p.c_str()) != 0;
+    if (!(a & FILE_ATTRIBUTE_DIRECTORY)) {
+        if (a & FILE_ATTRIBUTE_READONLY) SetFileAttributesW(p.c_str(), a & ~FILE_ATTRIBUTE_READONLY);
+        return DeleteFileW(p.c_str()) != 0;
+    }
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((p + L"\\*").c_str(), &fd); bool ok = true;
     if (h != INVALID_HANDLE_VALUE) {
         do {
-            if (wcscmp(fd.cFileName, L".") == 0 || wcscmp(fd.cFileName, L"..") == 0) continue;
-            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
-            std::wstring p = root + L"\\" + fd.cFileName;
-            if (!keepDir.empty()) {
-                size_t sl = keepDir.find_last_of(L"\\/"); std::wstring keepName = sl == std::wstring::npos ? keepDir : keepDir.substr(sl + 1);
-                if (BackupSamePath(p, keepDir) || Lower(fd.cFileName) == Lower(keepName)) continue;   // never recycle the raid folder just written
-            }
-            if (BackupPathForbidden(p)) continue;
-            RaidDir r; r.path = p; r.created = fd.ftCreationTime; r.written = fd.ftLastWriteTime; raids.push_back(r);
+            if (!wcscmp(fd.cFileName, L".") || !wcscmp(fd.cFileName, L"..")) continue;
+            if (!BackupRemoveTree(p + L"\\" + fd.cFileName, depth + 1)) ok = false;
         } while (FindNextFileW(h, &fd));
         FindClose(h);
     }
-    std::sort(raids.begin(), raids.end(), [](const RaidDir& a, const RaidDir& b) {
+    return RemoveDirectoryW(p.c_str()) != 0 && ok;
+}
+struct BackupRaidDir { std::wstring path; FILETIME created, written; };
+static std::vector<BackupRaidDir> BackupOldRaids(const std::wstring& root, const std::wstring& keepDir) {
+    std::vector<BackupRaidDir> raids; std::wstring why;
+    if (!ClearBackupFolderOk(root, &why) || RecapBusy()) return raids;
+    WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
+    if (h != INVALID_HANDLE_VALUE) {
+        do {
+            if (fd.cFileName[0] == L'.') continue;
+            if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || (fd.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
+            std::wstring p = root + L"\\" + fd.cFileName;
+            if (!keepDir.empty() && BackupSamePath(p, keepDir)) continue;
+            if (!BackupIsRaidFolder(p)) continue;
+            raids.push_back({p, fd.ftCreationTime, fd.ftLastWriteTime});
+        } while (FindNextFileW(h, &fd));
+        FindClose(h);
+    }
+    std::sort(raids.begin(), raids.end(), [](const BackupRaidDir& a, const BackupRaidDir& b) {
         LONG c = CompareFileTime(&a.created, &b.created); if (c) return c < 0;
         LONG w = CompareFileTime(&a.written, &b.written); if (w) return w < 0;
         return Lower(a.path) < Lower(b.path);
     });
-    int n = 0;
-    for (auto& r : raids) {
-        if (BackupDirSize(root) <= cap) break;
-        if (!ClearBackupFolderOk(root, &why)) break;
-        if (GetFileAttributesW(r.path.c_str()) == INVALID_FILE_ATTRIBUTES) continue;
-        DWORD a = GetFileAttributesW(r.path.c_str()); if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_DIRECTORY) || (a & FILE_ATTRIBUTE_REPARSE_POINT)) continue;
-        if (BackupRecyclePath(r.path)) { n++; Log(L"raid save size cap: recycled oldest raid folder %ls", r.path.c_str()); }
-        else Log(L"raid save size cap: could not recycle %ls", r.path.c_str());
+    return raids;
+}
+static bool BackupDeleteOld(const std::wstring& root, const std::wstring& p, const wchar_t* why) {
+    std::wstring err;
+    if (!ClearBackupFolderOk(root, &err) || !BackupIsRaidFolder(p)) return false;
+    ULONGLONG before = BackupDirSize(p);
+    bool ok = BackupRemoveTree(p);
+    if (g_backupFakeDisk && g_backupFakeDiskOk) {
+        ULONGLONG after = DirExists(p) ? BackupDirSize(p) : 0;
+        if (before > after) g_backupFakeFree = std::min(g_backupFakeTotal, g_backupFakeFree + (before - after));
     }
-    used = BackupDirSize(root); usedLab = BackupSizeLabel(used);
-    if (n > 0) Notice(L"Raid saves were over " + capLab + L": " + std::to_wstring(n) + L" oldest raid folder(s) moved to the Recycle Bin (" + usedLab + L" left).");
-    if (used > cap) Notice(L"Raid saves are still over " + capLab + L" (" + usedLab + L"). The newest raid folder was kept.");
-    else if (n == 0) Notice(L"Raid saves are over the " + capLab + L" limit (" + usedLab + L"). No older raid folder could be recycled.");
+    Log(L"raid backup automatic deletion (%ls): %ls -> %ls", why, ok ? L"deleted" : L"could not fully delete", p.c_str());
+    return ok;
+}
+static bool BackupEnsureDisk(const std::wstring& keepDir, ULONGLONG need) {
+    if (!g_autoSaveRaid) return false;
+    std::wstring root = BackupRootDir(); ULONGLONG freeB = 0, totalB = 0;
+    if (!BackupDiskInfo(root, freeB, totalB)) return false;
+    if (BackupDiskFits(freeB, totalB, need)) { g_backupLowWarned = false; return true; }
+    for (auto& r : BackupOldRaids(root, keepDir)) {
+        BackupDeleteOld(root, r.path, L"low disk space");
+        if (!BackupDiskInfo(root, freeB, totalB)) return false;
+        if (BackupDiskFits(freeB, totalB, need)) { g_backupLowWarned = false; return true; }
+    }
+    return false;
+}
+static std::wstring BackupGbText(ULONGLONG bytes) {
+    wchar_t t[40]; swprintf(t, 40, L"%.1f", (double)bytes / (double)BACKUP_GB);
+    std::wstring s = t; if (s.size() > 2 && s.compare(s.size() - 2, 2, L".0") == 0) s.resize(s.size() - 2);
+    return s + L" GB";
+}
+// Read-only: opening the menu never deletes anything.
+static std::wstring BackupLimitText() {
+    std::wstring cap = g_backupLimitGb ? (L"Size limit: " + std::to_wstring(g_backupLimitGb) + L" GB" + (g_backupLimitAuto ? L" (auto-delete)" : L" (warn only)")) : L"Size limit: Off";
+    std::wstring root = BackupRootDir(); ULONGLONG freeB = 0, totalB = 0;
+    if (!BackupDiskInfo(root, freeB, totalB)) return cap + L" \u00B7 disk space unknown";
+    ULONGLONG used = BackupDirSize(root), floor = BackupDiskFloor(totalB);
+    ULONGLONG diskCap = freeB >= floor ? used + (freeB - floor) : (used > floor - freeB ? used - (floor - freeB) : 0);
+    if (!g_backupLimitGb || diskCap < ((ULONGLONG)g_backupLimitGb << 30))
+        cap += L" \u00B7 effective " + BackupGbText(diskCap) + L" (disk space)";
+    return cap;
+}
+static ULONGLONG BackupImageReserve() {
+    ULONGLONG r = 32ull << 20;
+    if (g_rc.enabled && !g_rcSkipOnce && g_rc.summary != L"off") r += 32ull << 20;
+    return r;
+}
+static ULONGLONG BackupFileBytes(const std::wstring& p) {
+    WIN32_FILE_ATTRIBUTE_DATA d; if (!GetFileAttributesExW(p.c_str(), GetFileExInfoStandard, &d)) return 0;
+    ULONGLONG n = ((ULONGLONG)d.nFileSizeHigh << 32) | d.nFileSizeLow;
+    return (n + 4095) & ~4095ull;
+}
+static ULONGLONG BackupEstimate(const std::wstring& k, const std::vector<Pin>& pins, bool withTrack) {
+    ULONGLONG n = BackupImageReserve() + 65536;
+    for (auto& p : pins) n += 256 + p.when.size() * 4;
+    if (withTrack && !g_trk.empty()) n += BackupFileBytes(TrackFile(k));
+    if (!g_shotDir.empty()) {
+        WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_shotDir + L"\\*").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            auto near3 = [](double a, double b) { return fabs(a - b) < 0.006; };
+            do {
+                if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue;
+                double x, y, z, q[4]; if (!ParseScreenshot(fd.cFileName, x, y, z, q)) continue;
+                bool hit = false;
+                for (auto& p : pins) if (near3(p.x, x) && near3(p.y, y) && near3(p.z, z)) { hit = true; break; }
+                if (!hit && withTrack) for (auto& t : g_trk) if (near3(t.x, x) && near3(t.y, y) && near3(t.z, z)) { hit = true; break; }
+                if (hit) n += BackupFileBytes(g_shotDir + L"\\" + fd.cFileName);
+            } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+    }
+    return n;
+}
+static void BackupLimitCheck(const std::wstring& keepDir, ULONGLONG incoming, bool beforeWrite) {
+    if (!g_autoSaveRaid) return;
+    std::wstring root = BackupRootDir(), why;
+    if (g_backupLimitGb > 0 && ClearBackupFolderOk(root, &why)) {
+        ULONGLONG cap = (ULONGLONG)g_backupLimitGb << 30, used = BackupDirSize(root) + incoming;
+        if (used > cap && (!beforeWrite || g_backupLimitAuto)) {
+            std::wstring usedLab = BackupSizeLabel(used), capLab = std::to_wstring(g_backupLimitGb) + L" GB";
+            if (!g_backupLimitAuto) {
+                Notice(L"Raid saves are over the " + capLab + L" limit (" + usedLab + L"). Oldest raids were not deleted (Warn Only).");
+            } else {
+                int n = 0;
+                for (auto& r : BackupOldRaids(root, keepDir)) {
+                    if (BackupDirSize(root) + incoming <= cap) break;
+                    if (BackupDeleteOld(root, r.path, L"size limit")) n++;
+                }
+                used = BackupDirSize(root) + incoming; usedLab = BackupSizeLabel(used);
+                if (n > 0) Notice(L"Raid saves were over " + capLab + L": " + std::to_wstring(n) + L" oldest raid folder(s) deleted (" + usedLab + L" left).");
+                if (used > cap) Notice(L"Raid saves are still over " + capLab + L" (" + usedLab + L"). The newest raid folder was kept.");
+            }
+        }
+    }
+    if (!beforeWrite) {
+        ULONGLONG need = keepDir.empty() ? 0 : BackupImageReserve();
+        if (!BackupEnsureDisk(keepDir, need)) {
+            if (!keepDir.empty() || !g_backupLowWarned) BackupLowNotice(L"Low disk space on the raid backup drive");
+            g_backupLowWarned = true;
+        }
+    }
+}
+static void BackupLimitEnforce(const std::wstring& keepDir) { BackupLimitCheck(keepDir, 0, false); }
+static bool BackupPreflight(const std::wstring& k, const std::vector<Pin>& pins, bool withTrack) {
+    if (!g_autoSaveRaid) return false;
+    ULONGLONG need = BackupEstimate(k, pins, withTrack);
+    BackupLimitCheck(L"", need, true);
+    if (BackupEnsureDisk(L"", need)) return true;
+    BackupLowNotice(L"Raid backup skipped: low disk space");
+    g_backupLowWarned = true;
+    return false;
+}
+static bool BackupRenderAllowed(const std::wstring& dir) {
+    std::wstring pending = g_ini + L".pending-raid-backups-off";
+    if (GetFileAttributesW(pending.c_str()) != INVALID_FILE_ATTRIBUTES || IniD(L"pins", L"auto_save_raid", 0) == 0) {
+        Log(L"overview: raid backups are off - image not saved"); return false;
+    }
+    if (!DirExists(dir)) { Log(L"overview: raid backup folder no longer exists - image not saved"); return false; }
+    g_autoSaveRaid = true;
+    ULONGLONG freeB = 0, totalB = 0;
+    if (BackupDiskInfo(dir, freeB, totalB)) {
+        // The image is reserved before the backup starts; only reclaim if the drive has since dropped.
+        if (freeB >= BackupDiskFloor(totalB)) return true;
+    }
+    if (BackupEnsureDisk(dir, 0)) return true;
+    Log(L"overview: low disk space - image not saved");
+    return false;
+}
+static void BackupDeleteNew(const std::wstring& dir) {
+    std::wstring root = BackupRootDir(), why;
+    DWORD a = GetFileAttributesW(dir.c_str());
+    if (!ClearBackupFolderOk(root, &why) || a == INVALID_FILE_ATTRIBUTES || (a & FILE_ATTRIBUTE_REPARSE_POINT)) return;
+    if (!BackupInside(root, dir) || BackupSamePath(root, dir) || BackupPathForbidden(dir)) return;
+    BackupRemoveTree(dir);
+}
+
+static void BackupDiskTick() {
+    static ULONGLONG last = 0; ULONGLONG now = GetTickCount64();
+    if (!g_autoSaveRaid || (last && now - last < 60000)) return;
+    last = now;
+    ULONGLONG freeB = 0, totalB = 0;
+    if (BackupDiskInfo(BackupRootDir(), freeB, totalB) && freeB >= BackupDiskFloor(totalB)) { g_backupLowWarned = false; return; }
+    if (!BackupEnsureDisk(L"", 0) && !g_backupLowWarned) {
+        BackupLowNotice(L"Low disk space on the raid backup drive");
+        g_backupLowWarned = true;
+    }
+    Present();
 }
 
 // ---- summary map filters: "<mode>,<loot layers>,<poi mask>,<layer-style on mask>" given to the background renderer
@@ -246,10 +439,12 @@ static bool RcStartSummary(const std::wstring& dir, const std::wstring& k, const
     CloseHandle(pi.hThread); CloseHandle(pi.hProcess); return true; }
 // BackupPins hook: only for a finished raid (new raid auto-clear, Clear pins), only when the add-on is switched on
 static void RecapOnBackup(const std::wstring& dir, const std::wstring& k, const std::wstring& caption, const wchar_t* reason) {
+    if (!g_autoSaveRaid) { if (g_rc.enabled && !g_rcSkipOnce) Log(L"recap: raid backups are off - no recap made"); return; }
     if (!g_rc.enabled || g_rcSkipOnce) return; std::wstring r = reason ? reason : L""; if (r.rfind(L"new raid", 0) != 0 && r != L"Clear pins") return;
     bool sum = g_rc.summary != L"off"; if (sum) RcStartSummary(dir, k, caption + L"   (raid summary)"); RcLaunch(dir, sum); }
 // MMQ start: raid folders made since the add-on was switched on (e.g. MMQ was closed when the raid ended), newest 5, only where no output folder exists yet
 static void RecapCatchUp() {
+    if (!g_autoSaveRaid) { if (g_rc.enabled) Log(L"recap: raid backups are off - startup catch-up skipped"); return; }
     if (!g_rc.enabled || !RcInstalled()) return; ULONGLONG since = (ULONGLONG)_wtoi64(IniGet(g_ini, L"recap", L"since", L"0").c_str()); if (!since) return;
     std::vector<std::pair<ULONGLONG, std::wstring>> v; WIN32_FIND_DATAW fd; std::wstring root = BackupRootDir(); HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return;
     do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue; ULONGLONG t = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime;
@@ -260,7 +455,7 @@ static void RecapCatchUp() {
 // ---- tray: Options (advanced)
 static std::wstring RcStatusText() {
     std::wstring t = g_rc.enabled ? L"ON" : L"off"; if (!RcInstalled()) return L"Add-on files not found in addons\\RaidRecap - cannot be turned on";
-    std::wstring ff = RcFfmpeg(); t += L"   output " + RcOutRoot(); if (g_rc.output != L"shots") t += ff.empty() ? L"   (ffmpeg.exe not found - needed for the video)" : L"   ffmpeg ok"; if (RecapBusy()) t += L"   (rendering now)"; return t; }
+    std::wstring ff = RcFfmpeg(); if (!g_autoSaveRaid) t += L"   raid backups are off - new raids are not recapped; existing backups can still be recapped"; t += L"   output " + RcOutRoot(); if (g_rc.output != L"shots") t += ff.empty() ? L"   (ffmpeg.exe not found - needed for the video)" : L"   ffmpeg ok"; if (RecapBusy()) t += L"   (rendering now)"; return t; }
 static void RecapTrayAppend(HMENU m) {
 #if defined(MMQ_OSS) && !defined(MMQ_PRIVATE)
     (void)m; return;   // v0.7.0: the Raid recap add-on is not part of the open-source build (no menu entry)
@@ -291,10 +486,10 @@ static void ClearShotsUi() {
     ULONGLONG tot = 0; for (auto& f : v) tot += f.size; bool rec = GetDriveTypeW((g_shotDir.substr(0, 3)).c_str()) == DRIVE_FIXED; bool pend = !g_pins.empty() || !g_trk.empty();
     std::wstring q = L"Delete " + std::to_wstring(v.size()) + L" screenshot image(s), " + RcFmtSize(tot) + L", from\n" + g_shotDir + L"\n\n" + (rec ? L"They go to the Recycle Bin (you can restore them from there)." : L"This drive has no Recycle Bin: they are deleted PERMANENTLY.");
     q += L"\nOnly .png / .jpg files directly in that folder are removed. Nothing else is touched.";
-    if (pend) q += L"\n\nYour current pins / route are backed up first (with their screenshots) so a later recap does not lose its frames.";
+    if (pend) q += g_autoSaveRaid ? L"\n\nYour current pins / route are backed up first (with their screenshots) so a later recap does not lose its frames." : L"\n\nRaid backups are off: your pins / route and these screenshots will not be backed up first.";
     q += L"\n\nDelete them?"; if (MessageBoxW(g_hwnd, q.c_str(), L"Mini Map Quest - Clear screenshots", MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) != IDYES) { Notice(L"Clear screenshots: cancelled"); return; }
     if (RecapBusy()) { Notice(L"Clear screenshots: a recap started meanwhile - nothing deleted"); return; }
-    if (pend) { g_rcSkipOnce = true; BackupPins(g_pinsMap, g_pins, true, g_raid, L"Clear screenshots"); g_rcSkipOnce = false; }
+    if (pend && g_autoSaveRaid) { g_rcSkipOnce = true; BackupPins(g_pinsMap, g_pins, true, g_raid, L"Clear screenshots"); g_rcSkipOnce = false; }
     v = ClearShotsList(g_shotDir); int n = 0; bool ok = ClearShotsDelete(v, rec, n); Notice(ok ? L"Clear screenshots: " + std::to_wstring(n) + (rec ? L" image(s) sent to the Recycle Bin" : L" image(s) deleted") : L"Clear screenshots: not everything could be removed (see the log)"); Present(); }
 static bool RecapTrayCmd(int id) {
     if (id == ID_RC_CLEARSHOTS) { ClearShotsUi(); return true; }
@@ -302,6 +497,7 @@ static bool RecapTrayCmd(int id) {
     auto S = [&](const wchar_t* k, const wchar_t* v) { IniSet(L"recap", k, v); };
     if (id == ID_RC_ENABLE) { if (!g_rc.enabled) { if (!RcInstalled()) { Notice(L"Raid recap add-on files are missing (addons\\RaidRecap)"); return true; }
             g_rc.enabled = true; S(L"enabled", L"1"); FILETIME ft; GetSystemTimeAsFileTime(&ft); S(L"since", std::to_wstring(((ULONGLONG)ft.dwHighDateTime << 32) | ft.dwLowDateTime).c_str());
+            if (!g_autoSaveRaid) { Notice(L"Raid recap is on, but raid backups are off. Turn on Save raid backups in Map Control to recap new raids."); return true; }
             Notice(L"Raid recap ON: after each finished raid a recap is made in " + RcOutRoot() + (g_rc.output != L"shots" && RcFfmpeg().empty() ? L"  (ffmpeg.exe not found - the video needs it)" : L"")); }
         else { g_rc.enabled = false; S(L"enabled", L"0"); Notice(L"Raid recap OFF (a recap already rendering finishes on its own)"); } return true; }
     if (id == ID_RC_OUT_VIDEO || id == ID_RC_OUT_SHOTS || id == ID_RC_OUT_BOTH) { g_rc.output = id == ID_RC_OUT_VIDEO ? L"video" : id == ID_RC_OUT_SHOTS ? L"shots" : L"both"; S(L"output", g_rc.output.c_str()); Notice(L"Raid recap output: " + g_rc.output); return true; }
@@ -312,7 +508,7 @@ static bool RecapTrayCmd(int id) {
     if (id == ID_RC_OPEN) { std::wstring o = RcOutRoot(); QMkDirs(o); ShellExecuteW(nullptr, L"open", o.c_str(), nullptr, nullptr, SW_SHOWNORMAL); return true; }
     if (id == ID_RC_NOW) { std::wstring best; ULONGLONG bt = 0; WIN32_FIND_DATAW fd; std::wstring root = BackupRootDir(); HANDLE h = FindFirstFileW((root + L"\\*").c_str(), &fd);
         if (h != INVALID_HANDLE_VALUE) { do { if (!(fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) || fd.cFileName[0] == L'.') continue; ULONGLONG t = ((ULONGLONG)fd.ftCreationTime.dwHighDateTime << 32) | fd.ftCreationTime.dwLowDateTime; if (t > bt) { bt = t; best = fd.cFileName; } } while (FindNextFileW(h, &fd)); FindClose(h); }
-        std::wstring why; if (best.empty()) Notice(L"No raid backups yet (the raid save folder is empty)"); else if (RcLaunch(root + L"\\" + best, GetFileAttributesW((root + L"\\" + best + L"\\raid_summary_map.png").c_str()) != INVALID_FILE_ATTRIBUTES, &why)) Notice(L"Recap started for " + best + L" (runs quietly in the background; waits while Tarkov is running)"); else Notice(L"Recap not started: " + why); return true; }
+        std::wstring why; if (best.empty()) Notice(g_autoSaveRaid ? L"No raid backups yet (the raid save folder is empty)" : L"Raid backups are off, and there are no saved raid backups to recap. Turn on Save raid backups in Map Control."); else if (RcLaunch(root + L"\\" + best, GetFileAttributesW((root + L"\\" + best + L"\\raid_summary_map.png").c_str()) != INVALID_FILE_ATTRIBUTES, &why)) Notice(L"Recap started for " + best + (g_autoSaveRaid ? L"" : L" (existing backup; raid backups are off)") + L" (runs quietly in the background; waits while Tarkov is running)"); else Notice(L"Recap not started: " + why); return true; }
     return true; }
 
 // ---- self-tests: --clearshots-selftest <dir> (temp folders only) and --recap-selftest <dir>
@@ -468,7 +664,7 @@ static void StorageTick() {
     if (!g_storeTrim) return;
     ULONGLONG cap = (ULONGLONG)g_storeCapGb << 30; int skip = 0;
     if (g_storeEft.ok && g_storeEft.bytes > cap) StorageDeleteOldest(g_storeEft.path, true, cap, skip);
-    if (g_storePin.ok && g_storePin.bytes > cap) { StorageDeleteOldest(g_storePin.path, false, cap, skip); StorageRemoveEmptyDirs(g_storePin.path); }
+    if (g_autoSaveRaid && g_storePin.ok && g_storePin.bytes > cap) { StorageDeleteOldest(g_storePin.path, false, cap, skip); StorageRemoveEmptyDirs(g_storePin.path); }
     g_storeEft = StorageScan(g_shotDir, true); g_storePin = StorageScan(BackupRootDir(), false);
 }
 static bool StorageOverCap() {

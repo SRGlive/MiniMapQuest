@@ -24,6 +24,7 @@ static std::wstring NormalizeLoc(std::wstring s) {
     if (s.find(L"end_of_line") != std::wstring::npos || s.find(L"end-of-the-line") != std::wstring::npos || s.find(L"endoftheline") != std::wstring::npos) return L"end-of-the-line";
     return s;
 }
+static bool g_extModeOnly097 = false;
 static bool DetectFromLogs() {   // returns true if map or raid changed
     if (g_logsDir.empty() || !DirExists(g_logsDir)) { g_logsDir = FindLogsDir(); if (g_logsDir.empty()) return false; }
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_logsDir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return false;
@@ -35,6 +36,33 @@ static bool DetectFromLogs() {   // returns true if map or raid changed
     if (h != INVALID_HANDLE_VALUE) { do { if (CompareFileTime(&fd.ftLastWriteTime, &at) > 0) { at = fd.ftLastWriteTime; app = fd.cFileName; } } while (FindNextFileW(h, &fd)); FindClose(h); }
     if (app.empty()) return false;
     std::string s; if (!ReadAll(folder + L"\\" + app, s, 8 << 20)) return false;
+    int sessionMode = ParseExtMode097(s);
+    static std::wstring cachedFolder;
+    static int cachedMode = -1;
+    if (cachedFolder != folder) { cachedFolder = folder; cachedMode = -1; }
+    if (sessionMode < 0 && cachedMode >= 0) sessionMode = cachedMode;
+    if (sessionMode < 0) {
+        // The mode is written at the start of a session; later rotated or oversized logs may only hold the tail.
+        std::vector<std::wstring> older;
+        h = FindFirstFileW((folder + L"\\*application*.log").c_str(), &fd);
+        if (h != INVALID_HANDLE_VALUE) {
+            do { if (app != fd.cFileName && fd.cFileName <= app) older.push_back(fd.cFileName); } while (FindNextFileW(h, &fd));
+            FindClose(h);
+        }
+        std::sort(older.rbegin(), older.rend());
+        for (auto& name : older) {
+            std::string prior;
+            if (ReadAll(folder + L"\\" + name, prior)) sessionMode = ParseExtMode097(prior);
+            if (sessionMode >= 0) break;
+        }
+        if (sessionMode < 0 && s.size() >= (8 << 20)) {
+            std::string full;
+            if (ReadAll(folder + L"\\" + app, full)) sessionMode = ParseExtMode097(full);
+        }
+    }
+    if (sessionMode >= 0) { g_extDetected097 = sessionMode; cachedMode = sessionMode; }
+    SyncExtModes097();
+    if (g_extModeOnly097) return false;
     // newest raid marker: "scene preset path:maps/<x>_preset.bundle" (PvP + PvE) or "TRACE-NetworkGameCreate ... Location: <id>," (PvP)
     size_t p1 = s.rfind("scene preset path:maps/"), p2 = s.rfind("Location: "), p = std::string::npos; std::string loc;
     if (p1 != std::string::npos && (p2 == std::string::npos || p1 > p2)) { p = p1; size_t a = p1 + 23, e = s.find_first_of(".\r\n", a); loc = s.substr(a, e - a); size_t u = loc.find("_preset"); if (u != std::string::npos) loc = loc.substr(0, u); }

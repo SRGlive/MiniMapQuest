@@ -105,14 +105,40 @@ static void LoadTrack(const std::wstring& k) {
 // ---- pin backups: before any clear, copy pins\<map>.txt (+ .track.txt when the track is cleared) to the raid save folder
 // ([pins] backup_dir, or pin_backups next to the exe) as <Map>_YYYY-MM-DD_HHMM_<day|night|unknown>\
 // The copied files keep the live format, so restoring = copying them back into pins\.
-static bool g_autoSaveRaid = true;   // [pins] auto_save_raid: automatic BackupPins on new raid / Clear pins / Clear track
-static int g_backupLimitGb = 0;      // [pins] backup_limit_gb: 0 = off, or 5 / 10 / 20
-static bool g_backupLimitAuto = false;   // [pins] backup_limit_autodelete: 1 = recycle oldest raid folders when over the cap
+static bool g_autoSaveRaid = false;   // [pins] auto_save_raid: off by default; controls every raid backup
+static int g_backupLimitGb = 50;      // [pins] backup_limit_gb: 0 = off, or 5 / 10 / 20 / 50
+static bool g_backupLimitAuto = true;   // [pins] backup_limit_autodelete: 1 = delete oldest raid folders when over the cap
+static const wchar_t* RAID_BACKUP_LABEL = L"Save raid backups (copies screenshots + tracks; uses disk space)";
+static const wchar_t* RAID_BACKUP_TIP = L"Off by default. On = save pins, tracks, screenshots and a route image to the raid save folder when a new raid starts or you clear or edit a raid. Turning it on sets a 50 GB limit that deletes the oldest backups. MMQ always keeps at least 10 GB or 5% of the backup drive free while backups are on.";
+static bool g_backupLowNotice = false;
+static bool BackupLimitValid(int gb) { return gb == 5 || gb == 10 || gb == 20 || gb == 50; }
 static void BackupLimitEnforce(const std::wstring& keepDir);   // part_recap.cpp
+static std::wstring BackupLimitText(); static void BackupDiskTick();
 static void BackupLimitLoad() {
-    int gb = (int)IniD(L"pins", L"backup_limit_gb", 0);
-    g_backupLimitGb = (gb == 5 || gb == 10 || gb == 20) ? gb : 0;
-    g_backupLimitAuto = g_backupLimitGb > 0 && IniD(L"pins", L"backup_limit_autodelete", 0) != 0;
+    bool missing = IniGet(g_ini, L"pins", L"backup_limit_gb", L"").empty();
+    int gb = (int)IniD(L"pins", L"backup_limit_gb", 50);
+    g_backupLimitGb = BackupLimitValid(gb) ? gb : 0;
+    g_backupLimitAuto = g_backupLimitGb > 0 && IniD(L"pins", L"backup_limit_autodelete", missing ? 1 : 0) != 0;
+}
+static void BackupSetEnabled(bool on) {
+    g_autoSaveRaid = on;
+    IniSet(L"pins", L"auto_save_raid", on ? L"1" : L"0");
+    if (on) {
+        g_backupLimitGb = 50; g_backupLimitAuto = true;
+        IniSet(L"pins", L"backup_limit_gb", L"50");
+        IniSet(L"pins", L"backup_limit_autodelete", L"1");
+    }
+}
+// One-time change queued while an older MMQ was still running. Applied only by the main instance at startup.
+static void BackupApplyPending() {
+    std::wstring pending = g_ini + L".pending-raid-backups-off";
+    if (GetFileAttributesW(pending.c_str()) == INVALID_FILE_ATTRIBUTES) return;
+    bool ok = WritePrivateProfileStringW(L"pins", L"auto_save_raid", L"0", g_ini.c_str()) != 0;
+    ok = (WritePrivateProfileStringW(L"pins", L"backup_limit_gb", L"50", g_ini.c_str()) != 0) && ok;
+    ok = (WritePrivateProfileStringW(L"pins", L"backup_limit_autodelete", L"1", g_ini.c_str()) != 0) && ok;
+    g_autoSaveRaid = false; g_backupLimitGb = 50; g_backupLimitAuto = true;
+    if (ok && IniGet(g_ini, L"pins", L"auto_save_raid", L"") == L"0") DeleteFileW(pending.c_str());
+    Log(L"raid backups: queued change applied - backups off, limit 50 GB auto-delete%ls", ok ? L"" : L" (ini write incomplete; will retry)");
 }
 static std::wstring BackupRootDir() {
     std::wstring raw = IniGet(g_ini, L"pins", L"backup_dir", L"");
@@ -137,7 +163,7 @@ static bool StartOverview(const std::wstring& dir, const std::wstring& k, const 
 static bool ParseScreenshot(const std::wstring& name, double& x, double& y, double& z, double q[4]);
 // copy the EFT screenshots that created these pins / track points (matched by the position in the file name) into dir\screenshots
 static int CopyRaidShots(const std::wstring& dir, const std::vector<Pin>& pins, const std::vector<TPt>& trk) {
-    if (g_shotDir.empty() || (pins.empty() && trk.empty())) return 0; int n = 0; std::wstring sd = dir + L"\\screenshots";
+    if (!g_autoSaveRaid || g_shotDir.empty() || (pins.empty() && trk.empty())) return 0; int n = 0; std::wstring sd = dir + L"\\screenshots";
     WIN32_FIND_DATAW fd; HANDLE h = FindFirstFileW((g_shotDir + L"\\*").c_str(), &fd); if (h == INVALID_HANDLE_VALUE) return 0;
     auto near3 = [](double a, double b) { return fabs(a - b) < 0.006; };
     do { if (fd.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) continue; double x, y, z, q[4]; if (!ParseScreenshot(fd.cFileName, x, y, z, q)) continue;
@@ -147,11 +173,21 @@ static int CopyRaidShots(const std::wstring& dir, const std::vector<Pin>& pins, 
         if (CopyFileW((g_shotDir + L"\\" + fd.cFileName).c_str(), (sd + L"\\" + fd.cFileName).c_str(), TRUE)) n++; } while (FindNextFileW(h, &fd));
     FindClose(h); return n;
 }
+static void BackupDeleteNew(const std::wstring& dir);   // part_recap.cpp
+static bool BackupPreflight(const std::wstring& k, const std::vector<Pin>& pins, bool withTrack);   // part_recap.cpp
+static bool g_backupTestNoRender = false;
+static void BackupLowNotice(const wchar_t* text) {
+    g_notice = text; g_noticeUntil = GetTickCount64() + 10000; g_backupLowNotice = true;
+    Log(L"%ls", text);
+}
 static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pins, bool withTrack, const std::wstring& raid, const wchar_t* reason) {
+    g_backupLowNotice = false;
+    if (!g_autoSaveRaid) return L"";   // nothing is created, copied or written while raid backups are off
     if (k.empty() || (pins.empty() && !(withTrack && !g_trk.empty()))) return L"";
     std::vector<double> hrs; for (auto& p : pins) hrs.push_back(p.gh); if (withTrack) for (auto& t : g_trk) hrs.push_back(t.gh);
     std::wstring dn = DayNight(hrs), M = k; if (!M.empty()) M[0] = towupper(M[0]);
     SYSTEMTIME st; GetLocalTime(&st); wchar_t nb[96]; swprintf(nb, 96, L"%ls_%04d-%02d-%02d_%02d%02d_%ls", M.c_str(), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, dn.c_str());
+    if (!BackupPreflight(k, pins, withTrack)) return L"";
     std::wstring root = BackupRootDir(); if (!EnsureBackupRoot()) { Log(L"pin backup FAILED: cannot create %ls", root.c_str()); return L""; } std::wstring dir = root + L"\\" + nb;
     for (int i = 2; GetFileAttributesW(dir.c_str()) != INVALID_FILE_ATTRIBUTES; i++) dir = root + L"\\" + nb + L"_" + std::to_wstring(i);
     if (!CreateDirectoryW(dir.c_str(), nullptr)) { Log(L"pin backup FAILED: cannot create %ls", dir.c_str()); return L""; }
@@ -170,10 +206,17 @@ static std::wstring BackupPins(const std::wstring& k, const std::vector<Pin>& pi
     std::vector<TPt> trk; if (withTrack) trk = g_trk;
     int shots = CopyRaidShots(dir, pins, trk);   // before any recycle (Clear pins recycles only after this returns)
     wchar_t cap[160]; swprintf(cap, 160, L"%ls   %04d-%02d-%02d %02d:%02d   %ls   pins %d   track %d", M.c_str(), st.wYear, st.wMonth, st.wDay, st.wHour, st.wMinute, dn.c_str(), (int)pins.size(), (int)trk.size());
-    bool png = StartOverview(dir, k, cap);   // full-map route_overview_fullmap.png, rendered by a background copy of this exe (UI never waits)
+    g_backupLowNotice = false;
+    BackupLimitEnforce(dir);   // size cap and free-disk reserve (never deletes this new folder)
+    if (g_backupLowNotice) {
+        // The drive dropped below its reserve while writing. Remove only the backup just created.
+        BackupDeleteNew(dir);
+        BackupLowNotice(L"Raid backup skipped: low disk space");
+        return L"";
+    }
+    bool png = g_backupTestNoRender || StartOverview(dir, k, cap);   // full-map route_overview_fullmap.png, rendered by a background copy of this exe (UI never waits)
     Log(L"pin backup (%ls): %d pins%ls, %d screenshot(s) copied, full-map overview %ls -> %ls%ls", reason, (int)pins.size(), withTrack ? L" + track" : L"", shots, png ? L"rendering in background" : L"could NOT be started", dir.c_str(), ok ? L"" : L"  (INCOMPLETE)");
     RecapOnBackup(dir, k, cap, reason);   // v0.6.5: optional raid recap add-on (does nothing unless switched on)
-    BackupLimitEnforce(dir);   // size cap: warn, or recycle oldest raid folders (never this new folder)
     return dir;
 }
 static void LoadPins(const std::wstring& k) {

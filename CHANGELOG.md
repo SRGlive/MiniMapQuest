@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.9.7
+- Num Lock indicator: The Numpad Lock button at the top turns red when the keyboard's Num Lock is off. Hover over it for a reminder to turn Num Lock on. The button returns to normal when Num Lock is on.
+- Bigger, separate minimap markers: Quest highlights and Extracts now start at 150% on a fresh install, and quest markers are no longer shrunk on the minimap. Open Lyr (Layers) and uncheck Match main map to set minimap-only sizes for each layer, or use Minimap scale to change all minimap markers at once. You can also adjust indicator size, glow strength, and edge glow width, or turn the edge glow off.
+- Rectangle minimap: Right-click the mini HUD and choose Shape > Rectangle, or use Map Control. Drag any edge or corner to change its width and height independently, swap width and height, or place it as a wide strip along the bottom of the screen. Its size is saved.
+- Extracts for each game mode: Extracts and their requirements are updated from tarkov.dev as of December 31, 2026, separately for PvP, PvE, and PvP Seasonal. The Extracts menu follows your Tarkov log automatically, or you can choose a game mode yourself. Lighthouse now includes Road to Reserve V-Ex in PvP and PvE, and UN Road to Reserve V-Ex in PvP Seasonal.
+- Raid backups off by default: Mini Map Quest no longer copies screenshots or saves raid backups unless you turn on Save raid backups (copies screenshots + tracks; uses disk space) in Map Control, Markers, or Tray > Raid saves. Turning it on sets a 50 GB limit, and the oldest raid backups are permanently deleted when needed. While backups are on, the app also keeps at least 10 GB or 5% of the backup drive free, whichever is larger. If it can't free enough space, it skips the backup and shows a silent notice.
+- Clearer quest list: Quests with the same name now show their level or map to help tell them apart, and quests no longer listed on tarkov.dev are marked instead of being removed. Unnecessary PvE and PvP zone suffixes are removed from quest names.
+- Merged off-screen indicators: Each off-screen extract, Go To point, quest, ping, or Find and SOS result now gets one combined arrow and distance pill on the edge of the minimap, pointing in the exact direction of the target.
+- Easier-to-read colors: Green is reserved for extracts. Quest markers and squad pings that would have been green now use other colors, such as violet.
+- Routes on the main map are thinner and their points are smaller, so they cover less of the map. Destination rings are bigger.
+- Map points are updated to match tarkov.dev: three removed BTR stops are gone from Woods, the unused Factory emergency exit marker is gone from Customs, and the Customs Old Gas Station (Scav) extract has moved.
+- Settings saved by earlier versions keep their existing values. If you keep your MiniMapQuest.ini from 0.9.5 and it has raid backups turned on, backups stay on until you uncheck Save raid backups. Existing backups are kept when you turn them off. Saved marker sizes also stay as they are; you can enlarge them in Lyr.
+- The main window can now be resized from every edge and corner, including the bottom-right grip, while the mini HUD is open. The top-right exit button remains clickable.
+- Off-screen indicators now stay in the correct direction when the minimap rotates in Compass mode, and targets already visible on the rotated minimap no longer get an extra edge indicator.
+- The rectangular minimap now fills its corners when rotating, and long titles are shortened to fit.
+- The Layers panel no longer cuts off content above its header while scrolling, and the raid backup checkbox fits in narrower menus.
+- Quest updates now go directly to tarkov.dev's JSON service, replacing the retired GraphQL API, and recognize the Icebreaker map.
+- Work Smarter now points to Customs only. Temporary Season 2 quests are no longer removed just because several official quests share the same name.
+- Changing maps or game modes keeps your own edits to map extracts. Resetting a map to its stock data also restores the updated extracts.
+
 ## 0.9.5
 - Compass minimap: North-Up or Compass. Compass rotates the minimap so the facing direction is up, and labels and controls stay upright. New screenshots update the heading in both Tracks and Pins modes.
 - Off-screen targets show an outer-edge glow and a distance pill. Extracts pinned by clicking the map use the same pills.

@@ -48,7 +48,21 @@ static void WinSoftClamp(RECT* r) {
     r->left = x; r->top = y; r->right = x + w; r->bottom = y + h; }
 static void WinClampMini() {
     if (!g_miniHwnd) return; int W = g_mW, H = MiniTotalH(); if (g_mX == -1 && g_mY == -1) return;
-    auto ws = WinWorkAreas(); int x = g_mX, y = g_mY, w = W, h = H; WinFitCore(x, y, w, h, W, H, ws, nullptr);   // the HUD keeps its size (w / h are only shrunk on screens smaller than the HUD)
+    auto ws = WinWorkAreas(); int x = g_mX, y = g_mY, w = W, h = H;
+    if (g_mShape == 4) {   // Rectangle overlay may sit anywhere on the physical screen, including the very bottom.
+        std::vector<RECT> full;
+        EnumDisplayMonitors(nullptr, nullptr, [](HMONITOR hm, HDC, LPRECT, LPARAM lp) -> BOOL {
+            MONITORINFO mi = {sizeof mi}; if (GetMonitorInfoW(hm, &mi)) ((std::vector<RECT>*)lp)->push_back(mi.rcMonitor); return TRUE;
+        }, (LPARAM)&full);
+        if (!full.empty()) ws.swap(full);
+    }
+    WinFitCore(x, y, w, h, W, H, ws, nullptr);
+    if (g_mShape == 4 && (w != W || h != H)) {
+        g_mW = std::max(120, w);
+        g_mH = std::max(120, h - (g_mInfoOn ? MINFO_H : 0));
+        IniSet(L"mini", L"w", std::to_wstring(g_mW)); IniSet(L"mini", L"h", std::to_wstring(g_mH));
+        if (IsWindowVisible(g_miniHwnd)) PresentMini();
+    }   // the HUD keeps its size (w / h are only shrunk on screens smaller than the HUD)
     if (x != g_mX || y != g_mY) { Log(L"mini HUD placement: %d,%d was outside the monitors -> %d,%d", g_mX, g_mY, x, y); g_mX = x; g_mY = y; IniSet(L"mini", L"x", std::to_wstring(g_mX)); IniSet(L"mini", L"y", std::to_wstring(g_mY)); if (IsWindowVisible(g_miniHwnd)) PresentMini(); } }
 static void WinResetPos() {   // tray > Reset window position
     if (!g_hwnd) return; if (g_ig) IngameSet(false, L"reset window position"); if (g_full) SetFull(false);
@@ -111,7 +125,7 @@ static RECT WinDpiAdoptRect(const RECT& suggested, bool full) {   // WM_DPICHANG
     return out;
 }
 static void WinApplyDpiChanged(HWND h, const RECT* prc) {
-    if (!h || h != g_hwnd || g_ig || IsIconic(h) || !g_visible) return;
+    if (!h || h != g_hwnd || g_ig || g_rsz || IsIconic(h) || !g_visible) return;
     if (!WinRectOk(prc)) { WinAdoptHwndPlacement(h); return; }
     if (g_full) {
         RECT mon = WinDpiAdoptRect(*prc, true);
@@ -204,6 +218,79 @@ static int WinSelfTest(const std::wstring& dir) {
         };
         checkBar(1100, 400); checkBar(760, 260); checkBar(1920, 400);
         g_collapsed = oldCol; g_curW = oldW; g_curH = oldH; }
+    {   // keyboard Num Lock indicator: simulated states only; never changes the keyboard
+        bool oldCol = g_collapsed, oldLock = g_keysLocked, oldHelp = g_helpOn, oldFind = g_findOn;
+        int oldHover = g_hover, oldMenu = g_menu, oldCache = g_numLockCached, oldTest = g_numLockTestKey;
+        SHORT actual = GetKeyState(VK_NUMLOCK);
+        g_collapsed = false; g_helpOn = false; g_findOn = false; g_menu = 0; g_hover = 0;
+        C(NumLockOff(0) && NumLockOff((SHORT)0x8000) && !NumLockOff(1) && !NumLockOff((SHORT)0x8001),
+          L"keyboard Num Lock indicator reads the toggle bit, including when the key is held down");
+        int state = -1; int changes = 0;
+        for (SHORT key : {(SHORT)1, (SHORT)1, (SHORT)0, (SHORT)0, (SHORT)1, (SHORT)1}) if (NumLockApply(state, key)) changes++;
+        C(changes == 3 && state == 0, L"keyboard Num Lock indicator changes only when the toggle state changes");
+
+        for (int locked = 0; locked < 2; locked++) {
+            g_keysLocked = locked != 0;
+            g_numLockTestKey = 1; g_numLockCached = -1; auto on = Buttons(1100, 400, nullptr);
+            Bitmap bon(1100, 400, PixelFormat32bppARGB); Render(bon, 1100, 400, nullptr, {});
+            g_numLockTestKey = 0; NumLockApply(g_numLockCached, NumLockRead()); auto off = Buttons(1100, 400, nullptr);
+            Bitmap boff(1100, 400, PixelFormat32bppARGB); Render(boff, 1100, 400, nullptr, {});
+            bool same = on.size() == off.size(); const Btn* lon = nullptr; const Btn* loff = nullptr;
+            for (size_t i = 0; i < on.size() && same; i++) {
+                same = on[i].id == off[i].id && on[i].r.Equals(off[i].r) && on[i].label == off[i].label && on[i].lit == off[i].lit;
+                if (on[i].id == B_NLOCK) { lon = &on[i]; loff = &off[i]; }
+                else if (on[i].tip != off[i].tip) same = false;
+            }
+            std::wstring suffix = locked ? L" (MMQ Numpad Lock on)" : L" (MMQ Numpad Lock off)";
+            C(same && lon && loff, L"keyboard Num Lock indicator preserves button layout and other tooltips" + suffix);
+            if (!lon || !loff) continue;
+            int px = (int)lon->r.X + 2, py = (int)lon->r.Y + 2;
+            Color con, coff, restored; bon.GetPixel(px, py, &con); boff.GetPixel(px, py, &coff);
+            C(coff.GetR() > coff.GetG() + 25 && coff.GetR() > coff.GetB() + 25, L"keyboard Num Lock OFF draws a red Numpad Lock button" + suffix);
+            Color normal = locked ? Color(255, (BYTE)(255 * 0.30), (BYTE)(196 * 0.30), (BYTE)(90 * 0.30)) : Color(255, 36, 38, 42);
+            C(con.GetR() == normal.GetR() && con.GetG() == normal.GetG() && con.GetB() == normal.GetB(), L"keyboard Num Lock ON keeps the normal Numpad Lock button" + suffix);
+            C(loff->tip.find(NUMLOCK_WARNING) == 0 && loff->tip.find(lon->tip) != std::wstring::npos && lon->tip.find(NUMLOCK_WARNING) == std::wstring::npos,
+              L"keyboard Num Lock warning tooltip appears only when Num Lock is OFF" + suffix);
+            bool others = true;
+            for (int y = 0; y < HEAD; y++) for (int x = 0; x < 1100; x++) {
+                if (x >= (int)floor(lon->r.X) - 2 && x <= (int)ceil(lon->r.GetRight()) + 2) continue;
+                Color c1, c2; bon.GetPixel(x, y, &c1); boff.GetPixel(x, y, &c2);
+                if (c1.GetValue() != c2.GetValue()) others = false;
+            }
+            C(others, L"keyboard Num Lock indicator does not change the rest of the top bar" + suffix);
+
+            if (!locked) {
+                C(SavePng(boff, dir + L"\\numlock_off.png") && SavePng(bon, dir + L"\\numlock_on.png"), L"keyboard Num Lock preview images saved");
+                g_hover = B_NLOCK;
+                Bitmap tipoff(1100, 400, PixelFormat32bppARGB), tipon(1100, 400, PixelFormat32bppARGB);
+                Bitmap ntip(480, 300, PixelFormat32bppARGB);
+                Render(tipoff, 1100, 400, nullptr, {});
+                Render(ntip, 480, 300, nullptr, {});
+                SavePng(tipoff, dir + L"\\numlock_off_tooltip.png");
+                SavePng(ntip, dir + L"\\numlock_narrow_tooltip.png");
+                auto visibleTip = [&](Bitmap& bmp, int W) {
+                    int count = 0;
+                    for (int y = HEAD; y < HEAD + 20; y++) for (int x = 0; x < W; x++) {
+                        Color c; bmp.GetPixel(x, y, &c);
+                        if (c.GetR() >= 235 && c.GetG() >= 230 && c.GetB() >= 185 && c.GetB() <= 215) count++;
+                    }
+                    return count > 100;
+                };
+                C(visibleTip(tipoff, 1100) && visibleTip(ntip, 480), L"keyboard Num Lock tooltip is visible below the top bar in wide and narrow windows");
+                g_numLockTestKey = 1; NumLockApply(g_numLockCached, NumLockRead());
+                Render(tipon, 1100, 400, nullptr, {}); SavePng(tipon, dir + L"\\numlock_on_tooltip.png");
+                g_hover = 0;
+            }
+            g_numLockTestKey = 1; NumLockApply(g_numLockCached, NumLockRead());
+            Bitmap back(1100, 400, PixelFormat32bppARGB); Render(back, 1100, 400, nullptr, {}); back.GetPixel(px, py, &restored);
+            C(restored.GetValue() == con.GetValue(), L"turning keyboard Num Lock back ON restores the normal button" + suffix);
+        }
+        g_numLockTestKey = -1; g_numLockCached = -1;
+        SHORT after = GetKeyState(VK_NUMLOCK);
+        C(NumLockWarning() == NumLockOff(after) || NumLockOff(actual) != NumLockOff(after), L"keyboard Num Lock indicator reads the actual Windows state");
+        g_collapsed = oldCol; g_keysLocked = oldLock; g_helpOn = oldHelp; g_findOn = oldFind;
+        g_hover = oldHover; g_menu = oldMenu; g_numLockCached = oldCache; g_numLockTestKey = oldTest;
+    }
     {   // WM_DPICHANGED must follow the suggested rect onto the new monitor, not the stale old-monitor rect
         RECT oldMon = {0, 0, 5120, 2088}, newMon = {5120, -14, 7040, 1066};
         RECT stale = {2726, 200, 2726 + 1783, 200 + 1109};   // still on the 5K2K

@@ -1,10 +1,10 @@
-// Mini Map Quest 0.9.5 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
+// Mini Map Quest 0.9.7 - free, unofficial, open-source map overlay for Escape from Tarkov (MIT licence, see LICENSE).
 // It reads the EFT log files and screenshot file names only: no injection, no game-memory access, no input sending.
 // Map data is NOT part of this repository: it is downloaded on first run (docs/MAPDATA.md). Source layout: build.sh concatenates the part*.cpp files.
 #define MMQ_PUBLIC 1   // shared code paths of the public builds (help text, generic names)
 #define MMQ_OSS 1      // open-source build: no PowerShell add-on, first-run privacy choice, map-data download
-#define MMQ_VER L"0.9.5"
-#define MMQ_VER_A "0.9.5"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
+#define MMQ_VER L"0.9.7"
+#define MMQ_VER_A "0.9.7"   // same version as a narrow string   // single source of the app version string (log, help, About); keep in step with MiniMapQuest.rc / manifest
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -98,6 +98,9 @@ struct MapDef {
     struct FloorExt { double h0, h1; std::vector<std::array<double, 4>> b; };   // height range + optional boxes (game x0,z0,x1,z1)
     struct FloorDef { std::wstring id, name, src; int level = 1; std::vector<FloorExt> ext; std::vector<int> levels; int covZ = -1; std::set<long long> cov; };   // cov = overlay tiles at level covZ (~10-25 m squares): where this floor has a plan
     std::vector<FloorDef> floors; bool ptsY = false;   // floor overlays (maps\floors\<key>\floors.txt); ptsY = loot has usable floor (height or own-data floor field)
+    int extMode097 = -1;
+    std::vector<std::pair<size_t, Poi>> extHidden097;
+    std::vector<Poi> extAdded097;
     bool ownLoot = false, ownPoi = false;   // true once data\loot / data\poi is the live source (edits persist there)
     int maxZoom = 25, pinZoom = 4; double fit[4] = {0, 0, 0, 0};   // fit= u0,v0,u1,v1: the image part 1x shows (whole image if empty)   // ini maxzoom= / pinzoom= (default from the map size: big maps 25x, small maps less)
 };
@@ -165,7 +168,7 @@ static int g_laUiDelayMs = 0; static std::string g_laUiFixture;   // --ui-lootap
 static void ApplyLootEdits(MapDef& m); static void ApplyLootTypes(MapDef& m); static bool MergeLootEditsFile(const std::wstring& src, const std::wstring& dst); static int LootEditSelfTest(const std::wstring& out); static int LootE2E(const std::wstring& bus, const std::wstring& role);
 static bool SaveOwnLoot(const MapDef& m, std::wstring* err);
 static void ApplyOwnPoi(MapDef& m);   // data\poi\<map>.json replaces pois when present
-static void ApplySeasonExtracts(MapDef& m);   // v0.9.3 new tarkov.dev extracts / transits built into the exe (part_extracts.cpp)
+static void ApplySeasonExtracts(MapDef& m);   // v0.9.6 new tarkov.dev extracts / transits built into the exe (part_extracts.cpp)
 static void MapSyncAfterLoad();   // 2026-12-28 tarkov.dev padlocks, extract/lock sync, End of the Line (part_mapsync.cpp)
 static bool SaveOwnPoi(const MapDef& m, std::wstring* err);
 static void ApplyOwnNotes(MapDef& m); // data\notes\<map>.json (additive user notes/pins)
@@ -176,6 +179,7 @@ static void ApplyOwnRoutes(MapDef& m); // routes\<map>.route.json (planned route
 static void RoutesDraw(Graphics& g, MapDef* m, float mx, float my, double sc, double u0, double v0);
 static void RouteDrawPreview(Graphics& g, MapDef* m);
 static void MiniEdgeGlowDraw(Graphics& g, MapDef* m, int W, int H);
+static int EdgeIndicatorSelfTest(const std::wstring& outdir);
 static void RoutePoll();
 static bool SaveOwnNotes(const MapDef& m, std::wstring* err);
 static void AssignDoorFloors(MapDef& m);
@@ -264,7 +268,7 @@ static void LoadMaps() {
         ApplyLootTypes(m);   // v0.7.7: pre-filled loose-loot type tags (maps\<map>.loottypes.txt)
         ApplyLootEdits(m);
         ApplyOwnPoi(m);
-        ApplySeasonExtracts(m);   // v0.9.3
+        ApplySeasonExtracts(m);   // v0.9.6
         ApplyOwnNotes(m);
         ApplyOwnZones(m);   // v0.9.1
         ApplyOwnRoutes(m);  // planned routes (routes\<map>.route.json)
@@ -300,3 +304,202 @@ static void Forward(const double q[4], double& fx, double& fz) {   // Unity quat
     double l = sqrt(fx * fx + fz * fz); if (std::isfinite(l) && l > 1e-6) { fx /= l; fz /= l; } else { fx = 0; fz = 0; }
 }
 
+
+// ---------------------------------------------------------------- v0.9.7: tarkov.dev extracts, December 31, 2026
+// Reversible, in-memory changes. Bits: 1 = PvE (0), 2 = PvP (1), 4 = PvP Seasonal (2).
+struct ExtDel097 { const wchar_t* map; double x, z; const wchar_t* text; int mask; };
+static const ExtDel097 EXT_DEL097[] = {
+    {L"customs", 181.08, 213.25, L"Dorms V-Ex (PMC)", 4},
+    {L"customs", 310.39, -174.12, L"Old Gas Station (PMC)", 4},
+    {L"customs", -10.25, -138.45, L"RUAF Roadblock (PMC)", 7},
+    {L"customs", 181.08, 213.25, L"UN Dorms V-Ex (PMC)", 3},
+    {L"factory", 44.89, -53.48, L"Gate 2 (PMC)", 7},
+    {L"ground-zero", -19.51, 114.94, L"Police Cordon V-Ex (PMC)", 4},
+    {L"ground-zero", -19.51, 114.94, L"UN Police Cordon V-Ex (PMC)", 3},
+    {L"ground-zero", -527.87, 288.23, L"UN Roadblock South (PMC)", 7},
+    {L"interchange", 457.20, 386.10, L"Exit to Railway (PMC)", 3},
+    {L"interchange", -219.92, -37.02, L"Hole in the Fence (PMC)", 7},
+    {L"interchange", -302.89, -367.73, L"Power Station V-Ex (PMC)", 4},
+    {L"interchange", -302.89, -367.73, L"UN Power Station V-Ex (PMC)", 3},
+    {L"lighthouse", -364.40, -121.40, L"Path to Shoreline (PMC)", 4},
+    {L"shoreline", -196.08, -360.04, L"Cliff Descent (PMC)", 7},
+    {L"shoreline", -543.13, -378.59, L"Road to North V-Ex (PMC)", 4},
+    {L"shoreline", -543.13, -378.59, L"UN Road to North V-Ex (PMC)", 3},
+    {L"streets-of-tarkov", -150.51, 500.13, L"Courtyard (PMC)", 4},
+    {L"streets-of-tarkov", -2.19, 461.23, L"Primorsky Ave Taxi V-Ex (PMC)", 4},
+    {L"streets-of-tarkov", -267.04, 219.48, L"Sewer River (PMC)", 4},
+    {L"streets-of-tarkov", -2.19, 461.23, L"UN Primorsky V-Ex (PMC)", 3},
+    {L"woods", -485.33, -504.06, L"Bridge V-Ex (PMC)", 4},
+    {L"woods", -557.32, -67.05, L"Northern UN Roadblock (PMC)", 4},
+    {L"woods", -485.33, -504.06, L"UN Bridge V-Ex (PMC)", 3},
+    {L"woods", -557.32, -67.05, L"UN Roadblock North (PMC)", 4},
+    {L"woods", -60.67, -764.79, L"Village Ford (PMC)", 3},
+};
+static const ExtDel097 EXT_KEEP097[] = {
+    {L"customs", 181.08, 213.25, L"Dorms V-Ex (PMC)", 3},
+    {L"customs", 310.71, -174.95, L"Old Gas Station (Scav)", 4},
+    {L"customs", 181.77, 214.01, L"Old Road Gate (Scav)", 7},
+    {L"customs", -9.44, -138.74, L"RUAF Roadblock (Scav)", 7},
+    {L"customs", 181.08, 213.25, L"UN Dorms V-Ex (PMC)", 4},
+    {L"ground-zero", -19.51, 114.94, L"Police Cordon V-Ex (PMC)", 3},
+    {L"ground-zero", -19.51, 114.94, L"UN Police Cordon V-Ex (PMC)", 4},
+    {L"interchange", -302.89, -367.73, L"Power Station V-Ex (PMC)", 3},
+    {L"interchange", -302.89, -367.73, L"UN Power Station V-Ex (PMC)", 4},
+    {L"lighthouse", -364.40, -121.40, L"Passage to Shoreline", 4},
+    {L"lighthouse", -364.40, -121.40, L"Path to Shoreline (Scav)", 4},
+    {L"shoreline", -543.13, -378.59, L"Road to North V-Ex (PMC)", 3},
+    {L"shoreline", -200.80, -358.34, L"Rock Passage (PMC)", 7},
+    {L"shoreline", -543.13, -378.59, L"UN Road to North V-Ex (PMC)", 4},
+    {L"streets-of-tarkov", -2.19, 461.23, L"Primorsky Ave Taxi V-Ex (PMC)", 3},
+    {L"streets-of-tarkov", -267.04, 219.48, L"Sewer River", 4},
+    {L"streets-of-tarkov", -2.19, 461.23, L"UN Primorsky V-Ex (PMC)", 4},
+    {L"woods", -557.32, -67.05, L"Abandoned UN Post", 4},
+    {L"woods", -485.33, -504.06, L"Bridge V-Ex (PMC)", 3},
+    {L"woods", -485.33, -504.06, L"UN Bridge V-Ex (PMC)", 4},
+};
+struct ExtReq097 { const wchar_t* map; double x, z; const wchar_t* name; const wchar_t* req; int mask; };
+static const ExtReq097 EXT_REQ097[] = {
+    {L"customs", -336.33, -86.39, L"UN Checkpoint", L"No item needed", 7},
+    {L"customs", -336.18, -86.27, L"Crossroads", L"No item needed", 7},
+    {L"customs", -316.05, -233.13, L"Trailer Park", L"No item needed", 7},
+    {L"customs", -315.79, -231.76, L"Trailer Park", L"No item needed", 7},
+    {L"customs", -153.36, -217.71, L"Railroad to Tarkov", L"No item needed", 7},
+    {L"customs", -149.11, 46.68, L"Railroad to Port", L"No item needed", 7},
+    {L"customs", -9.44, -138.74, L"RUAF Roadblock", L"No item needed", 7},
+    {L"customs", 15.08, 126.29, L"Sniper Roadblock", L"No item needed", 7},
+    {L"customs", 62.26, -174.48, L"Gate Near Medblock", L"No item needed", 7},
+    {L"customs", 181.08, 213.25, L"Dorms V-Ex", L"Cash (V-Ex)", 3},
+    {L"customs", 181.08, 213.25, L"UN Dorms V-Ex", L"Cash (V-Ex)", 4},
+    {L"customs", 181.77, 214.01, L"Old Road Gate", L"No item needed", 7},
+    {L"customs", 205.59, 3.31, L"Factory Shacks", L"No item needed", 7},
+    {L"customs", 310.39, -174.12, L"Old Gas Station", L"No item needed", 3},
+    {L"customs", 310.71, -174.95, L"Old Gas Station", L"No item needed", 7},
+    {L"customs", 341.57, -25.85, L"Warehouse 4", L"No item needed", 7},
+    {L"customs", 489.06, 221.39, L"Railroad to Military Base", L"No item needed", 7},
+    {L"customs", 489.06, 221.39, L"Railroad to Reserve", L"No item needed", 7},
+    {L"customs", 539.39, 200.34, L"Passage Between Rocks", L"No item needed", 7},
+    {L"customs", 621.50, -126.48, L"ZB-1011", L"No item needed", 7},
+    {L"customs", 625.57, -127.71, L"ZB-1011", L"No item needed", 7},
+    {L"customs", 644.88, 126.87, L"Military Base CP", L"No item needed", 7},
+    {L"customs", 644.88, 126.87, L"Reserve Checkpoint", L"No item needed", 7},
+    {L"customs", 664.71, -55.33, L"Administration Gate", L"No item needed", 7},
+    {L"ground-zero", -19.51, 114.94, L"Police Cordon V-Ex", L"Cash (V-Ex)", 3},
+    {L"ground-zero", -19.51, 114.94, L"UN Police Cordon V-Ex", L"Cash (V-Ex)", 4},
+    {L"interchange", -302.89, -367.73, L"Power Station V-Ex", L"Cash (V-Ex)", 3},
+    {L"interchange", -302.89, -367.73, L"UN Power Station V-Ex", L"Cash (V-Ex)", 4},
+    {L"interchange", -47.73, 44.06, L"Saferoom Exfil", L"Switch required", 7},
+    {L"lighthouse", -328.95, -784.36, L"Road to Reserve V-Ex", L"Cash (V-Ex)", 3},
+    {L"lighthouse", -328.95, -784.36, L"UN Road to Reserve V-Ex", L"Cash (V-Ex)", 4},
+    {L"reserve", -121.48, 172.25, L"D-2", L"Switch required", 7},
+    {L"reserve", 61.92, -190.54, L"Bunker Hermetic Door", L"Switch required", 7},
+    {L"shoreline", -543.13, -378.59, L"Road to North V-Ex", L"Cash (V-Ex)", 3},
+    {L"shoreline", -543.13, -378.59, L"UN Road to North V-Ex", L"Cash (V-Ex)", 4},
+    {L"streets-of-tarkov", -2.19, 461.23, L"Primorsky Ave Taxi V-Ex", L"Cash (V-Ex)", 3},
+    {L"streets-of-tarkov", -2.19, 461.23, L"UN Primorsky V-Ex", L"Cash (V-Ex)", 4},
+    {L"the-lab", -145.06, -396.83, L"Ventilation Shaft", L"No item needed", 7},
+    {L"woods", -485.33, -504.06, L"Bridge V-Ex", L"Cash (V-Ex)", 3},
+    {L"woods", -485.33, -504.06, L"UN Bridge V-Ex", L"Cash (V-Ex)", 4},
+};
+static int g_extDetected097 = -1;     // last Session mode in the EFT application log
+static int g_extChoice097 = -2;       // -2 = not loaded, -1 = automatic, 0..2 = manual choice
+static bool g_extRedraw097 = false;
+static bool ExtSame097(const Poi& a, const Poi& b) {
+    return a.kind == b.kind && a.tier == b.tier && a.x == b.x && a.z == b.z && a.text == b.text && a.y == b.y && a.fl == b.fl;
+}
+static const wchar_t* ExtModeName097(int c) { return c == 0 ? L"PvE" : c == 2 ? L"PvP Seasonal" : L"PvP"; }
+static int ExtMode097() {
+    if (g_extChoice097 == -2) {
+        std::wstring s = g_ini.empty() ? L"auto" : Lower(IniGet(g_ini, L"poi", L"extract_mode", L"auto"));
+        g_extChoice097 = s == L"pve" ? 0 : s == L"pvp" ? 1 : s == L"seasonal" ? 2 : -1;
+    }
+    if (g_extChoice097 >= 0 && g_extChoice097 <= 2) return g_extChoice097;
+    if (g_extDetected097 >= 0) return g_extDetected097;
+    int t = g_ini.empty() ? 1 : (int)IniD(L"quests", L"tab", 1);
+    return t >= 0 && t <= 2 ? t : 1;
+}
+static int ParseExtMode097(const std::string& s) {
+    int mode = -1;
+    size_t start = 0;
+    while (start < s.size()) {
+        size_t end = s.find('\n', start);
+        if (end == std::string::npos) end = s.size();
+        if (end - start >= 24 && isdigit((unsigned char)s[start]) && s[start + 4] == '-' && s[start + 10] == ' ') {
+            size_t app = s.find("|application|", start);
+            size_t a = s.find("Session mode: ", start);
+            if (app != std::string::npos && app < end && a != std::string::npos && a < end) {
+                a += 14;
+                size_t b = a;
+                while (b < end && s[b] != ' ' && s[b] != '|' && s[b] != '\r') b++;
+                std::string v = s.substr(a, b - a);
+                for (auto& ch : v) ch = (char)tolower((unsigned char)ch);
+                int n = v == "pve" ? 0 : (v == "regular" || v == "pvp") ? 1 : (v == "pvpseason" || v == "seasonal" || v == "szn") ? 2 : -1;
+                if (n >= 0) mode = n;
+            }
+        }
+        start = end + 1;
+    }
+    return mode;
+}
+static bool ExtRemoved097(const std::wstring& map, int kind, double x, double z, const std::wstring& text, int mode) {
+    if (kind != P_EXIT || mode < 0 || mode > 2) return false;
+    for (auto& d : EXT_DEL097)
+        if ((d.mask & (1 << mode)) && map == d.map && text == d.text && std::hypot(x - d.x, z - d.z) <= 15.0) return true;
+    if (map == L"lighthouse" && std::hypot(x + 328.95, z + 784.36) <= 15.0) {
+        const wchar_t* other = mode == 2 ? L"Road to Reserve V-Ex (PMC)" : L"UN Road to Reserve V-Ex (PMC)";
+        if (text == other) return true;
+    }
+    return false;
+}
+static bool ExtHas097(const std::vector<Poi>& v, int kind, double x, double z, const std::wstring& text) {
+    for (auto& p : v) if (p.kind == kind && p.text == text && std::hypot(p.x - x, p.z - z) <= 15.0) return true;
+    return false;
+}
+// Undo only this update's changes; keep any edits the player made while the mode was active.
+static std::vector<Poi> ExtBaseline097(const MapDef& m) {
+    std::vector<Poi> v = m.pois;
+    if (m.extMode097 < 0) return v;
+    for (auto& a : m.extAdded097) {
+        for (size_t i = v.size(); i-- > 0;) if (ExtSame097(v[i], a)) { v.erase(v.begin() + i); break; }
+    }
+    for (size_t i = m.extHidden097.size(); i-- > 0;) {
+        auto& h = m.extHidden097[i];
+        v.insert(v.begin() + std::min(h.first, v.size()), h.second);
+    }
+    return v;
+}
+static void ApplyExtModeMap097(MapDef& m, int mode) {
+    if (m.extMode097 >= 0) m.pois = ExtBaseline097(m);
+    m.extHidden097.clear(); m.extAdded097.clear();
+    m.extMode097 = mode;
+    if (mode < 0 || mode > 2) { m.extMode097 = -1; return; }
+    for (size_t i = 0; i < m.pois.size();) {
+        const Poi& p = m.pois[i];
+        if (ExtRemoved097(m.key, p.kind, p.x, p.z, p.text, mode)) {
+            m.extHidden097.push_back({i, p});
+            m.pois.erase(m.pois.begin() + i);
+        } else i++;
+    }
+    auto add = [&](double x, double z, const wchar_t* text) {
+        if (ExtHas097(m.pois, P_EXIT, x, z, text)) return;
+        Poi p{}; p.kind = P_EXIT; p.tier = 0; p.x = x; p.z = z; p.text = text;
+        m.pois.push_back(p); m.extAdded097.push_back(p);
+    };
+    if (m.key == L"lighthouse") add(-328.95, -784.36, mode == 2 ? L"UN Road to Reserve V-Ex (PMC)" : L"Road to Reserve V-Ex (PMC)");
+    if (m.key == L"streets-of-tarkov" && mode == 2) {
+        // Older builds merged the shared Sewer River marker into the PMC marker at the same spot.
+        if (!ExtHas097(m.pois, P_EXIT, -267.04, 219.48, L"Sewer River (Shared)")) add(-267.04, 219.48, L"Sewer River");
+    }
+}
+static bool SyncExtModes097(bool force = false) {
+    if (g_maps.empty()) return false;
+    int mode = ExtMode097(); bool changed = false;
+    for (auto& m : g_maps) if (force || m.extMode097 != mode) {
+        if (m.extMode097 != mode) changed = true;
+        ApplyExtModeMap097(m, mode);
+    }
+    if (changed) {
+        g_extRedraw097 = true;
+        Log(L"extracts: using %ls data (tarkov.dev 2026-12-31, %ls)", ExtModeName097(mode), g_extChoice097 >= 0 ? L"manual" : g_extDetected097 >= 0 ? L"EFT log" : L"saved quest mode");
+    }
+    return changed;
+}

@@ -1,6 +1,6 @@
 # Mini Map Quest - guide
 
-This guide matches the in-app help (the `?` button) with more detail. Version 0.9.5.
+This guide matches the in-app help (the `?` button) with more detail. Version 0.9.7.
 
 ## 1. What Mini Map Quest is
 Mini Map Quest (MMQ) is a Tarkov map overlay for Windows. It shows the current map with loot,
@@ -28,13 +28,24 @@ still opens it after that.
 bottom and pick it.
 - Markers: press your screenshot key in Tarkov (default Insert). MMQ reads the position from the
 screenshot name. Tracks (the default) extends your route. Pins drops a pin. Off pauses capture.
-The Markers button on the bottom bar is where you choose. The same menu has Save every raid
-(on by default), Open save location, and two-click Clear save location / Clear Tarkov screenshot
-folder (items go to the Recycle Bin). Tray > Raid saves shows the folder size, can change the
-folder, and can set a size limit (Off, 5 GB, 10 GB, 20 GB). A limit asks you to type AUTO DELETE
-to recycle the oldest raid folders when over the cap, or Warn Only.
+The Markers button on the bottom bar is where you choose. The same menu has Open save location,
+and two-click Clear save location / Clear Tarkov screenshot folder (items go to the Recycle Bin).
+**Save raid backups (copies screenshots + tracks; uses disk space)** is in Map Control, Markers and
+Tray > Raid saves. It is off by default ([pins] auto_save_raid=0), including when an existing ini
+does not have the key. When off, Clear pins, Clear track and new raids still work, but nothing is
+saved to pin_backups. Existing backups remain, and you can still open them.
+Turning raid backups on sets the size limit to 50 GB with automatic deletion of the oldest raid
+backups. Tray > Raid saves shows the folder size and the effective limit, can change the folder,
+and can set a size limit (Off, 5 GB, 10 GB, 20 GB, 50 GB). Choosing a limit lets you type AUTO DELETE
+or choose Warn Only. While backups are on, MMQ also always keeps at least 10 GB or 5% of the backup
+drive free, whichever is larger. It deletes the oldest raid backups when needed to stay above this
+reserve, even if the size limit is Off or Warn Only. If that is not enough, it skips the backup and
+shows a silent notice. Automatic cleanup permanently deletes old raid backup folders to free disk
+space. Raid Recap in private builds needs raid backups for new raids; it can still recap an existing
+backup manually.
 - Settings live in MiniMapQuest.ini. Exit MMQ (tray icon > Exit) before editing it by hand, then
 start it again.
+- Minimap markers and extracts: Lyr > Match main map is on by default. Uncheck it to set separate minimap sizes for each layer. Lyr also has Minimap scale and indicator size and glow settings. The Extracts menu > Game mode follows the Tarkov log automatically or lets you choose PvE, PvP or PvP Seasonal.
 - Updating: unzip the new version over/next to the old one; keep your MiniMapQuest.ini, pins, data
 and tracks folders.
 
@@ -77,7 +88,7 @@ point the mini-map edge glow at it.
 
 Mini HUD. Num* (or the Mini button) shows a small always-on-top map with the same pins and route as
 the main window, including the name and floor labels (`Name -g`). Right-click it for shape, zoom
-and Sync zoom. Opacity is
+and Sync zoom. Shapes: Circle, Square, Rectangle, Rounded rectangle and Hexagon. Square stays 1:1. Rectangle has sharp corners; drag any edge or corner to change its width and height independently, or use Shape > Width / Height or Map Control. Saved separately as w and h under [mini], with shape=rectangle. Opacity is
 only `[mini] opacity` in the ini, and only while OBS mode is off. Hovering a marker shows its
 description in a fixed bar at the bottom (or a corner on square shapes). [mini] tip = bar | corner | follow.
 
@@ -262,7 +273,7 @@ a backup and a question.
 Clear screenshots... Tray > Options (advanced) > Clear screenshots... shows how many images and how
 many MB are in the Tarkov screenshot folder ([tarkov] screenshots in the ini) and, after you
 confirm, sends them to the Recycle Bin. Only .png / .jpg files directly in that folder; never a
-drive root or system folder. If pins or a route are open they are backed up first with their
+drive root or system folder. If raid backups are on and pins or a route are open, they are backed up first with their
 screenshots. It waits (refuses) while a recap is being made. There is no button on the map for it on
 purpose.
 
@@ -276,6 +287,7 @@ MiniMapQuest.ini         All settings
 pins\                    Pins, tracks, party.txt, pin backups
 data\quests\             Quest files (PvE / PvP / Seasonal), locations, quest_lines.json
 tracks\                  Saved tracks (CSV + PNG)
+pin_backups\             Optional raid backups (off by default; configurable with [pins] backup_dir)
 data\team\               Team map layer per room (shared edits)
 maps\                    Map images and data (downloaded on first run, see MAPDATA.md)
 docs\                    Changelogs and this guide
